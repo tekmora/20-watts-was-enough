@@ -7,6 +7,15 @@ the exact diff; this file records why the project changed.
 
 ### Added
 
+- Add the cluster-placement protocol as a track of Candidate 001 and
+  Candidate 013: hypotheses H-CP1, H-CP0, H-CP1a and H-CP2, six arms (stock
+  kube-scheduler, Sparrow-style and Vela-style sampling, decay/conductance
+  weights with a frozen-weights ablation, and the Candidate 013 gate), a
+  bounded grid of 120 cells per arm, metrics, an equal-budget boundary, and six
+  kill criteria stated before any run. Adds the `ousterhout2013sparrow` and
+  `pusztai2023vela` references. Protocol only: no harness exists and the
+  status stays `NO_RESULT`; no claim or principle changes.
+
 - Add the F-020 ICP-T02 public-development smoke harness with vascular tree
   generation, four-regime radius optimisation via golden-section search on total
   power, calibration cell verification and track-parameterised runner within
