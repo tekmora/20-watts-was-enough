@@ -1,4 +1,4 @@
-import { mkdir, rm } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
@@ -124,10 +124,10 @@ async function runCells(block, context, cell, save) {
 
 const DEFAULT_BLOCK_OPERATIONS = Object.freeze({ prepare: prepareVm, cell: executeCell, save: saveCell });
 
-export async function runBlock(block, context, operations = {}) {
+async function attemptBlock(block, context, operations) {
   const { prepare, cell, save } = { ...DEFAULT_BLOCK_OPERATIONS, ...operations };
   const { config, clock } = context;
-  let ready = false, setupFailure = null;
+  let ready = false;
   try {
     const setupContext = { ...context, runner: boundedRunner(context.runner, clock,
       Math.min(context.end, clock.now() + config.bounds.block_setup_s * 1000)) };
@@ -135,15 +135,21 @@ export async function runBlock(block, context, operations = {}) {
     await prepare(setupContext, { ...block, nodes: nodeSet(config, block, block.seed) }); ready = true;
     await runCells(block, context, cell, save);
   } catch (error) {
-    setupFailure = error;
     if (ready) throw error;
     reportFailure(block.id ?? `n${block.n}-${block.heterogeneity}-seed${block.seed}`, error);
     for (const planned of block.cells) await save(context, block, planned, null, 'not_run', errorReason(error));
-  } finally {
-    try { await deleteVm(context.runner, context.name); }
-    catch (error) { throw new HarnessError('teardown_failed', `VM ${context.name} requires cleanup`, { cause: error }); }
+    return { ready, reason: errorReason(error) };
   }
-  return { ready, reason: setupFailure ? errorReason(setupFailure) : null };
+  return { ready, reason: null };
+}
+
+// Teardown always runs; its failure outranks the block outcome, which is rethrown or returned afterwards.
+export async function runBlock(block, context, operations = {}) {
+  const attempt = await attemptBlock(block, context, operations).then((value) => ({ value }), (error) => ({ error }));
+  try { await deleteVm(context.runner, context.name); }
+  catch (error) { throw new HarnessError('teardown_failed', `VM ${context.name} requires cleanup`, { cause: error }); }
+  if ('error' in attempt) throw attempt.error;
+  return attempt.value;
 }
 
 export async function collectCell(context, cell, directory) {

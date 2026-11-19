@@ -119,7 +119,7 @@ test('VM staging: every pushed pin and source checked; tar member and Node ident
     await prepareVm(c, { ...block, nodes: [] });
     const checks = c.calls.filter((call) => call.argv.includes('sha256sum'));
     assert.equal(checks.length, c.pins.length + c.sources.length + 5);
-    assert.ok(checks.every((call) => /^[a-f0-9]{64}  \/opt\/c001\//u.test(call.options.input)));
+    assert.ok(checks.every((call) => /^[a-f0-9]{64} {2}\/opt\/c001\//u.test(call.options.input)));
     assert.ok(c.calls.some((call) => call.argv.includes('/opt/c001/bin/etcd.tar.gz')));
     for (const key of ['libjansson4', 'libnftnl11', 'libnftables1', 'nftables']) {
       assert.ok(c.calls.some((call) => call.argv[0] === 'file' && call.argv.includes(`${name}/opt/c001/bin/${key}.deb`)));

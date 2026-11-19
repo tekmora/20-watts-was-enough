@@ -349,14 +349,18 @@ export async function replayTrace(trace, api, options) {
   const watch = api.watch(`/api/v1/namespaces/default/pods?watch=true&resourceVersion=${encodeURIComponent(listed.body.metadata.resourceVersion)}&allowWatchBookmarks=true&timeoutSeconds=180`,
     (event) => observeBinding(state, event, clock, start), 180000, { deadlineMs: end - clock.now(), now: () => clock.now(), ...watchCaps(trace.pods.length, bounds) });
   const watchDone = watch.done.catch((error) => { state.failure ??= error; });
+  let outcome;
   try {
     await replayLoop(state, trace, api, clock, start, end, partition);
-    return { start_timestamp, end_timestamp: new Date(Date.parse(start_timestamp) + (window_s + drain_s) * 1000).toISOString(),
-      watch_resumes: watch.resumes ?? 0, placements: state.placements, created_names: [...state.created].sort(), send_lags: state.lags, ...lagSummary(state.lags) };
-  } finally {
-    watch.stop(); await watchDone;
-    await Promise.all(state.inflight);
-    if (state.partitionStarted && !state.partitionEnded) await partition(false);
-    if (state.failure) throw state.failure;
+    outcome = { value: { start_timestamp, end_timestamp: new Date(Date.parse(start_timestamp) + (window_s + drain_s) * 1000).toISOString(),
+      watch_resumes: watch.resumes ?? 0, placements: state.placements, created_names: [...state.created].sort(), send_lags: state.lags, ...lagSummary(state.lags) } };
+  } catch (error) {
+    outcome = { error }; // Rethrown after cleanup; a watch failure takes precedence, as before.
   }
+  watch.stop(); await watchDone;
+  await Promise.all(state.inflight);
+  if (state.partitionStarted && !state.partitionEnded) await partition(false);
+  if (state.failure) throw state.failure;
+  if ('error' in outcome) throw outcome.error;
+  return outcome.value;
 }
