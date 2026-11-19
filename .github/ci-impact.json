@@ -559,6 +559,15 @@
       ]
     },
     {
+      "id": "workstation-candidate-001-arms",
+      "paths": [
+        "experiments/workstation/candidate-001/arms/**"
+      ],
+      "lanes": [
+        "go"
+      ]
+    },
+    {
       "id": "workstation-candidate-001-manifest",
       "paths": [
         "experiments/workstation/manifests/candidate-001.json"

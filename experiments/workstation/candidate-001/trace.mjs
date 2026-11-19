@@ -5,13 +5,13 @@ import { exactKeys } from '../lib/exact-keys.mjs';
 import { sha256, HarnessError } from './io.mjs';
 
 export function stream(seed, scope, canonicalId = '0', phase = 'development') {
-  if (!['nodes', 'arrivals', 'classes', 'lifetimes', 'order', 'analysis'].includes(scope)) {
+  if (!['nodes', 'arrivals', 'classes', 'lifetimes', 'order', 'analysis', 'probe', 'shard'].includes(scope)) {
     throw new HarnessError('trace', 'unknown stream scope');
   }
   const label = formatStreamPreimage({ version: 'c001.v1', phase, protocol: 'cluster-placement',
     seedHex: formatSeedHex(uint32SeedBytes(seed)), scope, canonicalId,
     isValidProtocol: (value) => value === 'cluster-placement',
-    validScopes: new Set(['nodes', 'arrivals', 'classes', 'lifetimes', 'order', 'analysis']) });
+    validScopes: new Set(['nodes', 'arrivals', 'classes', 'lifetimes', 'order', 'analysis', 'probe', 'shard']) });
   return new LabelSeededPcg64Dxsm(label);
 }
 

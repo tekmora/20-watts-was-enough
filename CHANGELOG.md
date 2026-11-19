@@ -7,6 +7,12 @@ the exact diff; this file records why the project changed.
 
 ### Added
 
+- Add the Candidate 001 arm core: a standard-library Go module with replica pod
+  ownership, node sampling, seeded per-label streams that share vectors with the
+  JavaScript trace generator, and A3/A3f placement weights checked against an
+  independent oracle. It is NO_RESULT development code; CI tests it on the Go
+  lane with the race detector.
+
 - Add Candidate 001 A0 cluster-placement development infrastructure: frozen pins and workload, deterministic traces, audit-based admission emulation and latency/lease metrics, scheduler CPU accounting, VM replay and teardown, receipt-bound calibration and explicit rate freeze, plus isolated unit tests and CI catalogue wiring. Confirmation seeds and overlay arms remain unavailable; outputs retain `NO_RESULT`.
 
 - Add the cluster-placement protocol as a track of Candidate 001 and

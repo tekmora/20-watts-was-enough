@@ -444,3 +444,24 @@ func TestReadStableMappingRejectsAnOversizedBodyWithAStableDiagnostic(t *testing
 		t.Fatalf("readStableMapping() error = %q, want stable oversized-body diagnostic", err)
 	}
 }
+
+func TestCandidate001ArmsAddGoLaneWithoutWideningSiblingPaths(t *testing.T) {
+	t.Parallel()
+	root := filepath.Clean(filepath.Join("..", "..", ".."))
+	for _, tc := range []struct {
+		path  string
+		lanes []string
+	}{
+		{path: "experiments/workstation/candidate-001/arms/go.mod", lanes: []string{"go", "workstation-candidate-001"}},
+		{path: "experiments/workstation/candidate-001/arms/internal/stream/stream_test.go", lanes: []string{"go", "workstation-candidate-001"}},
+		{path: "experiments/workstation/candidate-001/trace.mjs", lanes: []string{"workstation-candidate-001"}},
+		{path: "experiments/workstation/candidate-001/arms-other/future.go", lanes: []string{"workstation-candidate-001"}},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			plan := selectTestPaths(t, root, testOptions(root), []string{tc.path})
+			if plan.Mode != "impact" || !reflect.DeepEqual(plan.Lanes, tc.lanes) {
+				t.Fatalf("path %s produced %#v, want impact/%v", tc.path, plan, tc.lanes)
+			}
+		})
+	}
+}
