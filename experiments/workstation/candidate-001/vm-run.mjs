@@ -18,7 +18,7 @@ import { launchArgs, VM_ROOT, VM_NODE, GUEST } from './vm-config.mjs';
 import { prepareVm, stagePins, stageSources } from './vm-stage.mjs';
 import { runBounded } from './process.mjs';
 import { hashFile } from './files.mjs';
-import { sampleHost, hostContext } from './host-context.mjs';
+import { sampleHost, hostContext, blockStartRefusal } from './host-context.mjs';
 import { leaseExcerpt, failureEvidence, removeCellRaw } from './evidence.mjs';
 import { deadline, readBounded, writeExclusive, sha256, HarnessError } from './io.mjs';
 
@@ -91,13 +91,26 @@ function cellFailureStatus(error) {
   return bounds.has(error.code) || bounds.has(error.guest_cause_code) ? 'not_run' : 'failed';
 }
 
+async function saveCellFailure(error, context, block, planned, diagnostic, save) {
+  if (diagnostic.started) {
+    diagnostic.end ??= await context.sample();
+    error.evidence_errors = await failureEvidence(context, planned, diagnostic.directory);
+    await failedReplayCount(context, diagnostic);
+  }
+  reportFailure(planned.id, error);
+  const payload = { host_context: hostContext(diagnostic.start ?? context.blockStart,
+    diagnostic.end, diagnostic.etcdCount, diagnostic.replay) };
+  await save(context, block, planned, payload, cellFailureStatus(error), errorReason(error));
+}
+
 async function runCells(block, context, cell, save) {
   const { config, clock } = context;
   let healthy = true;
   for (const planned of block.cells) {
     const remaining = context.end - clock.now();
     if (!healthy || remaining < config.bounds.cell_wall_s * 1000) {
-      await save(context, block, planned, null, 'not_run', healthy ? 'total_wall_budget' : 'block_failed'); continue;
+      await save(context, block, planned, { host_context: hostContext(context.blockStart, null) },
+        'not_run', healthy ? 'total_wall_budget' : 'block_failed'); continue;
     }
     const diagnostic = { started: false };
     try {
@@ -111,14 +124,7 @@ async function runCells(block, context, cell, save) {
       }
     } catch (error) {
       healthy = false;
-      if (diagnostic.started) {
-        diagnostic.end ??= await sampleHost();
-        error.evidence_errors = await failureEvidence(context, planned, diagnostic.directory);
-        await failedReplayCount(context, diagnostic);
-      }
-      reportFailure(planned.id, error);
-      await save(context, block, planned, { host_context: diagnostic.started
-        ? hostContext(diagnostic.start, diagnostic.end, diagnostic.etcdCount, diagnostic.replay) : null }, cellFailureStatus(error), errorReason(error));
+      await saveCellFailure(error, context, block, planned, diagnostic, save);
     }
   }
 }
@@ -138,14 +144,26 @@ async function attemptBlock(block, context, operations) {
   } catch (error) {
     if (ready) throw error;
     reportFailure(block.id ?? `n${block.n}-${block.heterogeneity}-seed${block.seed}`, error);
-    for (const planned of block.cells) await save(context, block, planned, null, 'not_run', errorReason(error));
+    for (const planned of block.cells) await save(context, block, planned,
+      { host_context: hostContext(context.blockStart, null) }, 'not_run', errorReason(error));
     return { ready, reason: errorReason(error) };
   }
   return { ready, reason: null };
 }
 
-// Teardown always runs; its failure outranks the block outcome, which is rethrown or returned afterwards.
+// Admitted blocks always attempt teardown; refusal never touches a VM.
 export async function runBlock(block, context, operations = {}) {
+  const sample = operations.sample ?? context.sample ?? sampleHost;
+  const start = await sample();
+  context = { ...context, sample, blockStart: start };
+  const refusal = blockStartRefusal(start, context.config.bounds);
+  if (refusal !== null) {
+    reportFailure(block.id ?? `n${block.n}-${block.heterogeneity}-seed${block.seed}`, new HarnessError('host_contention', refusal));
+    const save = operations.save ?? saveCell;
+    for (const planned of block.cells) await save(context, block, planned,
+      { host_context: hostContext(start, null) }, 'not_run', 'host_contention');
+    return { ready: false, reason: 'host_contention' };
+  }
   const attempt = await attemptBlock(block, context, operations).then((value) => ({ value }), (error) => ({ error }));
   try { await deleteVm(context.runner, context.name); }
   catch (error) { throw new HarnessError('teardown_failed', `VM ${context.name} requires cleanup`, { cause: error }); }
@@ -208,12 +226,12 @@ async function executeCell(context, block, cell) {
   await context.runner('incus', ['exec', context.name, '--', 'sha256sum', '--check', '-'],
     { timeoutMs: 30000, input: `${generated.sha256}  ${remote}\n` });
   const diagnostic = context.diagnostic ?? {};
-  Object.assign(diagnostic, { directory, cellId: cell.id, start: await sampleHost(), started: true });
+  Object.assign(diagnostic, { directory, cellId: cell.id, start: await context.sample(), started: true });
   try {
     try {
       await context.runner('incus', ['exec', context.name, '--', VM_NODE, GUEST, 'cell', remote],
         { timeoutMs: context.config.bounds.cell_wall_s * 1000 });
-    } finally { diagnostic.end = await sampleHost(); }
+    } finally { diagnostic.end = await context.sample(); }
   } catch (error) {
     if (error.code !== 'subprocess_exit') throw error;
     await raiseGuestFailure(context, cell, directory, error);
@@ -246,7 +264,7 @@ export async function saveCell(context, block, cell, payload, status, reason) {
     cell_id: cell.id, arm: 'A0', phase: 'development', seed: block.seed, cell, status, reason,
     config_sha256: context.configHash, receipt_sha256: context.receiptHash,
     trace_sha256: null, raw_segment_sha256: null, raw_segment_bytes: null, audit_offset_bytes: null,
-    metrics: null, replay: null, host_context: null, ...payload };
+    metrics: null, replay: null, host_context: hostContext(context.blockStart, null), ...payload };
   const path = resolve(context.directory, `${block.seed}-${cell.id}.metrics.json`);
   assertCandidate001Cell(record);
   await writeExclusive(path, canonicalJson(record));
@@ -255,10 +273,10 @@ export async function saveCell(context, block, cell, payload, status, reason) {
 }
 
 const DEFAULT_PROFILE_OPERATIONS = Object.freeze({ runner: runBounded, pins: stagePins,
-  sources: stageSources, blockRunner: runBlock, clock: realClock });
+  sources: stageSources, blockRunner: runBlock, clock: realClock, sample: sampleHost });
 
 export async function runProfile({ profile, out, etcdStorage }, operations) {
-  const { runner, pins, sources, blockRunner, clock } = { ...DEFAULT_PROFILE_OPERATIONS, ...operations };
+  const { runner, pins, sources, blockRunner, clock, sample } = { ...DEFAULT_PROFILE_OPERATIONS, ...operations };
   const config = withEtcdStorage(await loadConfig(), etcdStorage), blocks = planBlocks(config, profile);
   await deadline(() => mkdir(dirname(out), { recursive: true }), 30000, 'output parent');
   const lock = await acquireLock(out, 'candidate-001');
@@ -271,7 +289,7 @@ export async function runProfile({ profile, out, etcdStorage }, operations) {
       bounds: config.bounds, energy: config.energy, vm_pin: config.vm.image_fingerprint };
     await sources(out);
     receipt.source_manifest_sha256 = (await hashFile(resolve(out, 'source-manifest.json'), 1048576)).sha256;
-    const context = { runner, clock, config, directory: out, runId, outputs,
+    const context = { runner, clock, config, sample, directory: out, runId, outputs,
       configHash: receipt.config_sha256, receiptHash: sha256(canonicalJson(receipt)),
       end: clock.now() + config.bounds.total_wall_s * 1000 };
     await writeExclusive(resolve(out, 'execution-receipt.json'), canonicalJson(receipt));
@@ -282,7 +300,8 @@ export async function runProfile({ profile, out, etcdStorage }, operations) {
       pinned = await pins(config, resolve(out, 'pins'));
     }
     catch (error) {
-      for (const block of blocks) for (const cell of block.cells) await saveCell(context, block, cell, null, 'not_run', errorReason(error));
+      const payload = { host_context: hostContext(await sample(), null) };
+      for (const block of blocks) for (const cell of block.cells) await saveCell(context, block, cell, payload, 'not_run', errorReason(error));
       return { receipt, outputs };
     }
     const sourceEntries = await sourceEntriesFromManifest(out);

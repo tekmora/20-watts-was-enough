@@ -35,6 +35,13 @@ the exact diff; this file records why the project changed.
 
 ### Changed
 
+- The candidate-001 pre-registration records the host-contention amendment
+  before any frozen calibration or confirmatory block: every cell row carries a
+  `host_context` covariate, a block starts only when host CPU pressure some
+  avg10 is at most 30 % and MemAvailable is at least 12 GiB, and guest etcd runs
+  on a size-bounded tmpfs. The harness refuses a block outside those bounds and
+  records its cells as not run with reason `host_contention`.
+
 - Lock the PDF renderer to Buildx 0.39.0; the renderer cache inventory admits
   the empty ingest lock files under `ingest-locks` that its BuildKit client
   keeps in a local cache store

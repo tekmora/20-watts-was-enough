@@ -13,10 +13,12 @@ import { planBlocks } from './plan.mjs';
 import { prepareVm, stageSources, stagePins } from './vm-stage.mjs';
 import { HarnessError, deadline, writeExclusive, sha256 } from './io.mjs';
 import { runReplica, reportGuestFailure } from './guest.mjs';
+import { hostContext, HOST_CONTEXT_KEYS } from './host-context.mjs';
 const config = await loadConfig();
 const name = 'tw-c001-0123456789abcdef';
 const block = planBlocks(config, 'smoke')[0];
 const io = (operation) => deadline(operation, 1000, 'test filesystem');
+const startSample = { load1: 20, psi_cpu_some_avg10: 30, psi_io_some_avg10: 2, psi_io_full_avg10: 1, mem_available_GiB: 12 };
 for (const action of ['analyze', 'validate']) {
   test(`VM CLI: unimplemented ${action} exits nonzero before execution`, () => {
     const result = spawnSync(process.execPath, [fileURLToPath(new URL('./vm-run.mjs', import.meta.url)), action],
@@ -39,7 +41,7 @@ function context() {
     if (argv[0] === 'launch') launches += 1;
     return { stdout: Buffer.from(argv[0] === 'list' ? JSON.stringify(launches ? [{ name }] : []) : argv.includes('user.tw-c001-owner') ? name.slice(8) : ''), stderr: Buffer.alloc(0), code: 0 };
   };
-  return { calls, saved, runner, name, config, clock: { now: () => 0, wait: async () => {} }, end: 172800000,
+  return { calls, saved, runner, name, config, sample: async () => ({ ...startSample }), clock: { now: () => 0, wait: async () => {} }, end: 172800000,
     directory: '/unused-in-fake', runId: '0123456789abcdef', configHash: 'a'.repeat(64), receiptHash: 'b'.repeat(64), outputs: [] };
 }
 test('VM config: pinned launch argv, binary-only cluster, scheduler profile and UID partition', () => {
@@ -74,6 +76,61 @@ test('VM block: fake success and teardown; no incus executed', async () => {
   assert.equal(executed.length, 5); assert.equal(c.calls.at(-1).argv[0], 'delete');
   assert.ok(c.calls.every((call) => call.options.timeoutMs > 0));
 });
+test('VM block-start gate: PSI and memory positive, negative, null and equality boundaries', async () => {
+  const { blockStartRefusal } = await import('./host-context.mjs');
+  assert.equal(blockStartRefusal(startSample, config.bounds), null);
+  assert.equal(blockStartRefusal({ ...startSample, psi_cpu_some_avg10: 0, mem_available_GiB: 64 }, config.bounds), null);
+  for (const [key, value] of [['psi_cpu_some_avg10', 30.01], ['psi_cpu_some_avg10', null],
+    ['mem_available_GiB', 11.999], ['mem_available_GiB', null]]) {
+    assert.match(blockStartRefusal({ ...startSample, [key]: value }, config.bounds), new RegExp(`${key}=${value}`));
+  }
+  assert.match(blockStartRefusal(startSample, { ...config.bounds, block_start_psi_cpu_some_avg10_max: 29 }), /psi_cpu/);
+  assert.match(blockStartRefusal(startSample, { ...config.bounds, block_start_mem_available_min_GiB: 13 }), /mem_available/);
+});
+test('VM block-start refusal: every planned cell saved with context, no launch or deletion', async () => {
+  const directory = await temporary(), c = { ...context(), directory }, logs = [], original = console.error;
+  const sample = { ...startSample, psi_cpu_some_avg10: 30.01 }; let samples = 0;
+  console.error = (line) => logs.push(JSON.parse(line));
+  try {
+    const result = await runBlock({ ...block, id: 'refused-block' }, c, {
+      sample: async () => { samples += 1; return sample; },
+      prepare: async () => assert.fail('no prepare'), cell: async () => assert.fail('no cell'),
+    });
+    assert.deepEqual(result, { ready: false, reason: 'host_contention' });
+    assert.equal(samples, 1); assert.deepEqual(c.calls, []);
+    assert.equal(c.outputs.length, block.cells.length);
+    for (const [index, row] of c.outputs.entries()) {
+      assert.deepEqual(row.cell, block.cells[index]);
+      assert.equal(row.status, 'not_run'); assert.equal(row.reason, 'host_contention');
+      assert.deepEqual(row.host_context, hostContext(sample, null));
+    }
+    assert.equal(logs.length, 1); assert.equal(logs[0].id, 'refused-block');
+    assert.equal(logs[0].code, 'host_contention'); assert.match(logs[0].message, /psi_cpu_some_avg10=30.01/);
+  } finally { console.error = original; await io(() => rm(directory, { recursive: true })); }
+});
+test('VM profile: refusal resamples and continues to later blocks', async () => {
+  const parent = await temporary(), out = resolve(parent, 'run'), c = context();
+  const blocks = planBlocks(config, 'calibration'), executed = [], original = console.error;
+  let samples = 0; console.error = () => {};
+  try {
+    const result = await runProfile({ profile: 'calibration', out }, {
+      pins: async () => [], runner: c.runner, clock: c.clock,
+      sample: async () => ({ ...startSample, psi_cpu_some_avg10: samples++ === 0 ? 31 : 30 }),
+      blockRunner: (planned, ctx) => runBlock(planned, { ...ctx, name }, {
+        prepare: async () => {}, cell: async (cellCtx, b, cell) => {
+          executed.push(b.seed); await saveCell(cellCtx, b, cell, null, 'not_run', 'fixture');
+        },
+      }),
+    });
+    assert.equal(samples, blocks.length); assert.equal(blocks.length, 3);
+    const first = result.outputs.filter((row) => row.seed === blocks[0].seed);
+    assert.equal(first.length, blocks[0].cells.length);
+    assert.ok(first.every((row) => row.reason === 'host_contention' && row.host_context.psi_cpu_some_avg10_start === 31));
+    assert.deepEqual([...new Set(executed)], blocks.slice(1).map((b) => b.seed));
+    assert.equal(c.calls.filter((call) => call.argv[0] === 'launch').length, blocks.length - 1);
+    assert.equal(c.calls.filter((call) => call.argv[0] === 'delete').length, blocks.length - 1);
+  } finally { console.error = original; await io(() => rm(parent, { recursive: true })); }
+});
 test('VM block: one launch retry, setup not_run, no cell retries, poisoned block and wall refusal', async () => {
   const c = context(), base = c.runner; let tries = 0;
   c.runner = async (file, argv, options) => {
@@ -82,12 +139,16 @@ test('VM block: one launch retry, setup not_run, no cell retries, poisoned block
   };
   const saves = [];
   await runBlock(block, c, { prepare: async () => { throw new HarnessError('pin_mismatch', 'planted'); },
-    cell: async () => assert.fail('cell must not run'), save: async (...args) => saves.push(args.slice(4)) });
+    cell: async () => assert.fail('cell must not run'), save: async (...args) => {
+      assert.deepEqual(args[3].host_context, hostContext(startSample, null)); saves.push(args.slice(4));
+    } });
   assert.equal(tries, 2); assert.equal(saves.length, 5);
   assert.ok(saves.every(([status, reason]) => status === 'not_run' && reason === 'pin_mismatch'));
   const failed = context(), states = []; let cells = 0;
   await runBlock(block, failed, { prepare: async () => {}, cell: async () => { cells += 1; throw new HarnessError('planted_failure', 'planted'); },
-    save: async (...args) => states.push(args.slice(4)) });
+    save: async (...args) => {
+      assert.deepEqual(args[3].host_context, hostContext(startSample, null)); states.push(args.slice(4));
+    } });
   assert.equal(cells, 1); assert.deepEqual(states[0], ['failed', 'planted_failure']);
   assert.ok(states.slice(1).every(([status]) => status === 'not_run'));
   const bounded = [];
@@ -141,6 +202,7 @@ test('VM output: exclusive retained records, NO_RESULT and cancelled writes', as
   try {
     const row = await saveCell(c, block, block.cells[0], null, 'not_run', 'host_unavailable');
     assert.equal(row.authority, 'NO_RESULT'); assert.equal(c.outputs.length, 1);
+    assert.deepEqual(Object.keys(row.host_context).sort(), [...HOST_CONTEXT_KEYS].sort());
     await assert.rejects(saveCell(c, block, block.cells[0], null, 'not_run', 'duplicate'), /EEXIST/);
     await assert.rejects(saveCell({ ...c, signal: AbortSignal.abort() }, block, block.cells[1], null, 'failed', 'x'), /late cell/);
     const loaded = JSON.parse(await io(() => readFile(resolve(directory, `${block.seed}-${block.cells[0].id}.metrics.json`), 'utf8')));
@@ -159,10 +221,11 @@ test('VM profile: pin failure records all planned cells with no VM call; output 
   const parent = await temporary(), out = resolve(parent, 'run');
   try {
     const result = await runProfile({ profile: 'smoke', out }, { pins: async () => { throw new HarnessError('pin_mismatch', 'planted'); },
-      runner: async () => assert.fail('no incus'), blockRunner: async () => assert.fail('no block') });
+      runner: async () => assert.fail('no incus'), blockRunner: async () => assert.fail('no block'), sample: context().sample });
     assert.equal(result.outputs.length, 5); assert.ok(result.outputs.every((r) => r.status === 'not_run'));
     assert.equal(result.receipt.execution.result_authority, 'NO_RESULT');
     assert.equal(result.outputs[0].receipt_sha256.length, 64);
+    assert.ok(result.outputs.every((row) => JSON.stringify(row.host_context) === JSON.stringify(hostContext(startSample, null))));
     await assert.rejects(runProfile({ profile: 'smoke', out }), /EEXIST/);
   } finally { await io(() => rm(parent, { recursive: true })); }
 });
@@ -393,7 +456,7 @@ test('VM host context: load/PSI allow-list, missing files and malformed numbers 
   const cpu = 'some avg10=17.46 avg60=22.11 avg300=20.28 total=123\n';
   const ioPressure = 'some avg10=18.00 avg60=20.11 avg300=9.28 total=12\nfull avg10=6.70 avg60=4.11 avg300=2.28 total=3\n';
   const start = parseHostSample('37.23 35.00 34.00 1/32 123\n', cpu, ioPressure);
-  assert.deepEqual(start, { load1: 37.23, psi_cpu_some_avg10: 17.46, psi_io_some_avg10: 18, psi_io_full_avg10: 6.7 });
+  assert.deepEqual(start, { load1: 37.23, psi_cpu_some_avg10: 17.46, psi_io_some_avg10: 18, psi_io_full_avg10: 6.7, mem_available_GiB: null });
   const absent = await sampleHost(async (_path, cap, timeoutMs) => {
     assert.equal(cap, 4096); assert.equal(timeoutMs, 1000); throw new Error('missing');
   });
@@ -406,6 +469,26 @@ test('VM host context: load/PSI allow-list, missing files and malformed numbers 
   assert.deepEqual(Object.keys(record).sort(), [...HOST_CONTEXT_KEYS].sort());
   assert.equal(record.load1_start, 37.23); assert.equal(record.load1_end, null);
   assert.equal(record.etcd_slow_apply_count, 0);
+});
+
+test('VM host memory: bounded meminfo reads, valid, missing and garbage MemAvailable', async () => {
+  const { sampleHost, parseHostSample } = await import('./host-context.mjs');
+  for (const [meminfo, expected] of [['MemTotal: 99999999 kB\nMemAvailable:   12582912 kB\n', 12],
+    ['MemAvailable: 13107200 kB\n', 12.5], ['MemAvailable: 0 kB\n', 0],
+    ['MemTotal: 12582912 kB\n', null], ['MemAvailable: garbage kB\n', null],
+    ['MemAvailable: 12 GiB\n', null], ['MemAvailable: -1 kB\n', null],
+    ['MemAvailable: 1.5 kB\n', null], ['MemAvailable: 12 kB garbage\n', null]]) {
+    const paths = [];
+    const sample = await sampleHost(async (path, cap, timeoutMs) => {
+      paths.push(path); assert.equal(cap, 4096); assert.equal(timeoutMs, 1000);
+      return Buffer.from(path === '/proc/meminfo' ? meminfo : '');
+    });
+    assert.equal(paths.length, 4); assert.equal(paths.at(-1), '/proc/meminfo');
+    assert.equal(sample.mem_available_GiB, expected);
+    assert.equal(parseHostSample(null, null, null, meminfo).mem_available_GiB, expected);
+    const context = hostContext(sample, sample);
+    assert.equal(context.mem_available_GiB_start, expected); assert.equal(context.mem_available_GiB_end, expected);
+  }
 });
 
 test('VM etcd context: appended range only, missing, rotated and over-cap logs return null', async () => {
@@ -545,17 +628,17 @@ test('VM CLI: storage override binds effective config, receipt and every cell wi
         ...(storage ? ['--etcd-storage', storage] : [])]);
       if (storage) assert.equal(options.etcdStorage, storage);
       results.push(await runProfile(options, { pins: async (effective) => {
-        assert.equal(effective.cluster.etcd_storage, storage ?? 'disk'); throw new HarnessError('pin_mismatch', 'fixture');
+        assert.equal(effective.cluster.etcd_storage, storage ?? 'tmpfs'); throw new HarnessError('pin_mismatch', 'fixture');
       }, runner: async () => assert.fail('no VM') }));
       const { receipt, outputs } = results.at(-1);
-      assert.equal(receipt.etcd_storage, storage ?? 'disk');
+      assert.equal(receipt.etcd_storage, storage ?? 'tmpfs');
       assert.equal(receipt.config_sha256, sha256(canonicalJson(withEtcdStorage(config, storage))));
       assert.ok(outputs.every((row) => row.config_sha256 === receipt.config_sha256 && row.receipt_sha256 === sha256(canonicalJson(receipt))));
       const stored = JSON.parse(await io(() => readFile(resolve(options.out, 'execution-receipt.json'), 'utf8')));
       assert.deepEqual(stored, receipt);
     }
-    assert.equal(results[0].receipt.config_sha256, results[1].receipt.config_sha256);
-    assert.notEqual(results[0].receipt.config_sha256, results[2].receipt.config_sha256);
+    assert.notEqual(results[0].receipt.config_sha256, results[1].receipt.config_sha256);
+    assert.equal(results[0].receipt.config_sha256, results[2].receipt.config_sha256);
     assert.deepEqual(results[0].outputs.map((row) => row.cell), results[2].outputs.map((row) => row.cell));
     for (const suffix of [['--etcd-storage'], ['--etcd-storage', 'other'], ['--etcd-storage', 'tmpfs', 'extra']]) {
       assert.throws(() => parseArgs(['--profile', 'smoke', '--out', 'x', ...suffix]), /cli/);
@@ -608,12 +691,13 @@ test('VM storage mismatch: missing mount, wrong directory, zero/multiple process
     { args: [`--data-dir=${ETCD_DATA_DIR}`, '--data-dir=/other'] }, { args: ['--data-dir', ETCD_DATA_DIR] }]) {
     await assert.rejects(verifyEtcdStorage(tmpfs, storageFixture(options)), { code: 'etcd_storage_mismatch' });
   }
-  await assert.rejects(verifyEtcdStorage(config, storageFixture()), { code: 'etcd_storage_mismatch' });
+  const disk = withEtcdStorage(config, 'disk');
+  await assert.rejects(verifyEtcdStorage(disk, storageFixture()), { code: 'etcd_storage_mismatch' });
   for (const key of ['run', 'read', 'open']) {
     const fixture = storageFixture(); fixture[key] = async () => { throw Object.assign(new Error('fixture'), { code: 'EACCES' }); };
     await assert.rejects(verifyEtcdStorage(tmpfs, fixture), { code: 'etcd_storage_mismatch' });
   }
-  for (const filesystem of ['ext4', 'xfs']) await verifyEtcdStorage(config, storageFixture({ filesystem }));
+  for (const filesystem of ['ext4', 'xfs']) await verifyEtcdStorage(disk, storageFixture({ filesystem }));
   await verifyEtcdStorage(tmpfs, storageFixture());
 });
 
@@ -683,21 +767,22 @@ test('VM tmpfs ENOSPC: cell remains not_run with and without guest cause wrapper
   } finally { console.error = original; }
 });
 
-test('VM storage: default and tmpfs preserve base workload bytes, cell order and cluster arguments', async () => {
+test('VM storage: default and disk preserve base workload bytes, cell order and cluster arguments', async () => {
   const { generateTrace } = await import('./trace.mjs');
   const base = structuredClone(config);
   delete base.cluster.etcd_storage; delete base.bounds.etcd_tmpfs_MiB;
-  const tmpfs = withEtcdStorage(config, 'tmpfs');
+  delete base.bounds.block_start_psi_cpu_some_avg10_max; delete base.bounds.block_start_mem_available_min_GiB;
+  const disk = withEtcdStorage(config, 'disk');
   for (const profile of ['calibration', 'smoke']) {
     const blocks = planBlocks(config, profile);
-    assert.deepEqual(blocks, planBlocks(base, profile)); assert.deepEqual(blocks, planBlocks(tmpfs, profile));
+    assert.deepEqual(blocks, planBlocks(base, profile)); assert.deepEqual(blocks, planBlocks(disk, profile));
     for (const block of blocks) {
       for (const cell of [block.cells[0], block.cells.at(-1)]) {
         const expected = generateTrace(base, cell, block.seed).json;
         assert.equal(generateTrace(config, cell, block.seed).json, expected);
-        assert.equal(generateTrace(tmpfs, cell, block.seed).json, expected);
+        assert.equal(generateTrace(disk, cell, block.seed).json, expected);
       }
     }
   }
-  assert.deepEqual(clusterArgs(config), clusterArgs(base)); assert.deepEqual(clusterArgs(tmpfs), clusterArgs(base));
+  assert.deepEqual(clusterArgs(config), clusterArgs(base)); assert.deepEqual(clusterArgs(disk), clusterArgs(base));
 });

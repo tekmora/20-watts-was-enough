@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { lstat } from 'node:fs/promises';
 import { readBounded, deadline } from './io.mjs';
+import { hostContext, HOST_CONTEXT_KEYS } from './host-context.mjs';
 const schema = JSON.parse((await readBounded(new URL('./output.schema.json', import.meta.url), 65536)).toString());
 
 test('schema: closed per-cell records, metrics and nested cell identity', () => {
@@ -11,6 +12,11 @@ test('schema: closed per-cell records, metrics and nested cell identity', () => 
   assert.equal(metricSchema.additionalProperties, false);
   assert.equal(schema.properties.authority.const, 'NO_RESULT');
   assert.ok(schema.required.includes('raw_segment_sha256'));
+  assert.deepEqual(schema.properties.host_context, { $ref: '#/definitions/host_context' });
+  assert.deepEqual([...schema.definitions.host_context.required].sort(), [...HOST_CONTEXT_KEYS].sort());
+  for (const key of ['mem_available_GiB_start', 'mem_available_GiB_end']) {
+    assert.deepEqual(schema.definitions.host_context.properties[key], { anyOf: [{ type: 'number', minimum: 0 }, { type: 'null' }] });
+  }
 });
 test('schema: Ajv rejects extra, missing, negative, relabelled and incomplete success outputs', async (t) => {
   const root = new URL('../../../', import.meta.url);
@@ -27,10 +33,11 @@ test('schema: Ajv rejects extra, missing, negative, relabelled and incomplete su
     cell_id: 'x', arm: 'A0', phase: 'development', seed: 101,
     cell: { id: 'x', n: 100, heterogeneity: 'homogeneous', lambda_pods_s: 25, replicas: 1, partition: false },
     status: 'not_run', reason: 'host_unavailable', config_sha256: 'a'.repeat(64), receipt_sha256: 'b'.repeat(64),
-    trace_sha256: null, raw_segment_sha256: null, raw_segment_bytes: null, audit_offset_bytes: null, metrics: null, replay: null, host_context: null };
+    trace_sha256: null, raw_segment_sha256: null, raw_segment_bytes: null, audit_offset_bytes: null, metrics: null, replay: null, host_context: hostContext(null, null) };
   assert.equal(validate(row), true, JSON.stringify(validate.errors));
   for (const mutate of [(v) => { v.extra = 1; }, (v) => { delete v.seed; }, (v) => { v.cell.extra = 1; },
-    (v) => { v.authority = 'RESULT'; }, (v) => { v.status = 'completed'; }, (v) => { v.raw_segment_bytes = -1; }]) {
+    (v) => { v.authority = 'RESULT'; }, (v) => { v.status = 'completed'; }, (v) => { v.raw_segment_bytes = -1; },
+    (v) => { v.host_context = null; }, (v) => { delete v.host_context.mem_available_GiB_start; }]) {
     const bad = structuredClone(row); mutate(bad); assert.equal(validate(bad), false);
   }
   const success = { ...row, status: 'completed', reason: null, trace_sha256: 'c'.repeat(64), raw_segment_sha256: 'd'.repeat(64),

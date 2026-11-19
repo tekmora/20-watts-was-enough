@@ -205,14 +205,7 @@
       ]
     },
     "host_context": {
-      "anyOf": [
-        {
-          "$ref": "#/definitions/host_context"
-        },
-        {
-          "type": "null"
-        }
-      ]
+      "$ref": "#/definitions/host_context"
     }
   },
   "allOf": [
@@ -524,6 +517,8 @@
         "psi_io_some_avg10_end",
         "psi_io_full_avg10_start",
         "psi_io_full_avg10_end",
+        "mem_available_GiB_start",
+        "mem_available_GiB_end",
         "etcd_slow_apply_count",
         "etcd_db_bytes",
         "etcd_storage"
@@ -646,9 +641,31 @@
             "tmpfs",
             null
           ]
+        },
+        "mem_available_GiB_start": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mem_available_GiB_end": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
-      "description": "Per-cell host diagnostics only; unused by eligibility and metrics."
+      "description": "Recorded per-cell host covariate, including not-run cells; unused by cell eligibility and metrics."
     }
   }
 }

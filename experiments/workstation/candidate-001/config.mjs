@@ -44,10 +44,23 @@ export function validateEtcdStorage(cluster, bounds) {
   }
 }
 
+export function validateBlockStartBounds(bounds) {
+  const psi = bounds?.block_start_psi_cpu_some_avg10_max;
+  if (!Number.isFinite(psi) || psi < 0 || psi > 100) {
+    throw new HarnessError('config', 'invalid bounds.block_start_psi_cpu_some_avg10_max');
+  }
+  const memory = bounds?.block_start_mem_available_min_GiB;
+  if (!Number.isSafeInteger(memory) || memory < 1 || memory > 1024) {
+    throw new HarnessError('config', 'invalid bounds.block_start_mem_available_min_GiB');
+  }
+}
+
 export function validateConfig(value, { allowEtcdStorageOverride = false } = {}) {
   if (!exactKeys(value, CONFIG_KEYS)) throw new HarnessError('config', 'unknown or missing configuration keys');
+  if (!exactKeys(value.bounds, Object.keys(committed.bounds))) throw new HarnessError('config', 'unknown or missing bounds keys');
   validateReplayBounds(value.bounds);
   validateEtcdStorage(value.cluster, value.bounds);
+  validateBlockStartBounds(value.bounds);
   if (!validRates(value.lambda_pods_s)) throw new HarnessError('config', 'invalid frozen arrival rates');
   const immutable = { ...value, lambda_pods_s: [null, null, null] };
   if (allowEtcdStorageOverride) immutable.cluster = { ...value.cluster, etcd_storage: COMMITTED_ETCD_STORAGE };

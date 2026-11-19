@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import { lstat } from 'node:fs/promises';
 import { assertCandidate001Cell, CANDIDATE_001_CELL_CONTRACT_VERSION } from './contract.mjs';
 import { readBounded, deadline } from './io.mjs';
-import { HOST_CONTEXT_KEYS } from './host-context.mjs';
+import { HOST_CONTEXT_KEYS, hostContext } from './host-context.mjs';
 
 const row = { schema: 1, artifact: 'candidate-001', authority: 'NO_RESULT', run_id: '0123456789abcdef',
   cell_id: 'x', arm: 'A0', phase: 'development', seed: 101,
   cell: { id: 'x', n: 100, heterogeneity: 'homogeneous', lambda_pods_s: 25, replicas: 1, partition: false },
   status: 'not_run', reason: 'host_unavailable', config_sha256: 'a'.repeat(64), receipt_sha256: 'b'.repeat(64),
-  trace_sha256: null, raw_segment_sha256: null, raw_segment_bytes: null, audit_offset_bytes: null, metrics: null, replay: null, host_context: null };
+  trace_sha256: null, raw_segment_sha256: null, raw_segment_bytes: null, audit_offset_bytes: null, metrics: null, replay: null, host_context: hostContext(null, null) };
 const success = { ...structuredClone(row), status: 'completed', reason: null, trace_sha256: 'c'.repeat(64),
   raw_segment_sha256: 'd'.repeat(64), raw_segment_bytes: 0, audit_offset_bytes: 0,
   replay: { send_lag_p99_ms: 100, replay_lag: false }, metrics: {
@@ -106,6 +106,8 @@ fixture('null replay send lag', success, (v) => { v.replay.send_lag_p99_ms = nul
 fixture('nonboolean replay lag', success, (v) => { v.replay.replay_lag = 0; });
 
 const contextKeys = HOST_CONTEXT_KEYS;
+fixture('null host context', row, (v) => { v.host_context = null; });
+fixture('array host context', row, (v) => { v.host_context = []; });
 fixture('sampled host context zero boundary', row, (v) => { v.host_context = Object.fromEntries(contextKeys.map((key) => [key, key === 'etcd_storage' ? 'disk' : 0])); }, true);
 for (const storage of ['disk', 'tmpfs', null]) {
   fixture(`etcd storage ${storage}`, row, (v) => { v.host_context = { ...Object.fromEntries(contextKeys.map((key) => [key, null])), etcd_storage: storage, etcd_db_bytes: 9007199254740991 }; }, true);
@@ -121,6 +123,13 @@ for (const value of [-1, Infinity, '1', [], {}]) {
 }
 fixture('host context unknown key', row, (v) => { v.host_context = { ...Object.fromEntries(contextKeys.map((key) => [key, null])), extra: 1 }; });
 fixture('host context missing key', row, (v) => { v.host_context = Object.fromEntries(contextKeys.slice(1).map((key) => [key, null])); });
+for (const key of ['mem_available_GiB_start', 'mem_available_GiB_end']) {
+  fixture(`missing host context ${key}`, row, (v) => { delete v.host_context[key]; });
+  fixture(`fractional host context ${key}`, row, (v) => { v.host_context[key] = 12.5; }, true);
+  for (const value of [-1, Infinity, '12', {}]) {
+    fixture(`invalid host context ${key} ${String(value)}`, row, (v) => { v.host_context[key] = value; });
+  }
+}
 
 test('contract: concrete version', () => {
   assert.equal(CANDIDATE_001_CELL_CONTRACT_VERSION, 'candidate-001.a0-cell.v1');

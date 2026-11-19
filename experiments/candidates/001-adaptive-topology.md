@@ -887,6 +887,26 @@ machine; no apply to any real cluster. Wall-clock, memory, output-size, and
 retry bounds are set in the harness slice, recorded per run with seed and run
 identity.
 
+**Host contention (amendment 2026-11-19, before any frozen calibration or
+confirmatory block).** Runs share one host with other work, so contention is
+recorded rather than removed. Per-cell `host_context` is a recorded covariate:
+host 1-minute load average, CPU and I/O pressure stall information avg10 in
+percent at cell start and end, MemAvailable in GiB at cell start and end, guest
+etcd slow-apply log lines, etcd database bytes, and etcd storage type. It is
+present in every cell row, including not-run cells. Cell order is randomised per
+block from the seed, and arm order is balanced across blocks; the balancing rule
+is frozen in the harness slice that adds the overlay arms. A block starts only
+when host CPU pressure some avg10 is at most 30 % and MemAvailable is at least
+12 GiB, read just before the block starts; an unreadable value refuses the
+block. A refused block's cells are recorded as not run with reason
+`host_contention`, as the scale paragraph requires for cells the host cannot
+run. Guest etcd data lives on a size-bounded tmpfs, so measured latency excludes
+durable-storage commit cost and results bind to that boundary; a production API
+server persists etcd to disk. The virtual machine gets a CPU count and no CPU
+pinning. Whether and how the covariate enters the confirmatory analysis is
+frozen in the harness slice before the first confirmatory run; until then it is
+reported and not adjusted for.
+
 **Rejection gate.** Reject if any of (a)–(f) holds. Refine, with a new
 pre-registration, if none holds but a named mechanism or cost boundary failed.
 Proceed to a product-work proposal only if none holds, H-CP1 and H-CP1a stand,

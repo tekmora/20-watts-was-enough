@@ -94,7 +94,7 @@
     "name_prefix": "tw-c001-"
   },
   "cluster": {
-    "etcd_storage": "disk",
+    "etcd_storage": "tmpfs",
     "runtime": "binary",
     "disable_kube_scheduler": true,
     "disable_qps_limits": true,
@@ -390,6 +390,8 @@
   },
   "bounds": {
     "etcd_tmpfs_MiB": 3072,
+    "block_start_psi_cpu_some_avg10_max": 30,
+    "block_start_mem_available_min_GiB": 12,
     "cell_wall_s": 180,
     "block_setup_s": 1800,
     "total_wall_s": 172800,

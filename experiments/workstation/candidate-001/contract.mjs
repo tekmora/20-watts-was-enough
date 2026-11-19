@@ -84,6 +84,6 @@ export function assertCandidate001Cell(record) {
     && (record.raw_segment_sha256 === null || hash(record.raw_segment_sha256))
     && (record.raw_segment_bytes === null || (count(record.raw_segment_bytes) && record.raw_segment_bytes <= 4294967296))
     && (record.audit_offset_bytes === null || count(record.audit_offset_bytes)));
-  requireCell(record.host_context === null || validHostContext(record.host_context));
+  requireCell(validHostContext(record.host_context));
   assertStatus(record);
 }

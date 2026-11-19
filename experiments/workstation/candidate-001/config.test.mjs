@@ -5,7 +5,7 @@ import { readBounded } from './io.mjs';
 
 const config = await loadConfig();
 test('config: etcd storage enum and tmpfs MiB boundaries', () => {
-  assert.equal(config.cluster.etcd_storage, 'disk'); assert.equal(config.bounds.etcd_tmpfs_MiB, 3072);
+  assert.equal(config.cluster.etcd_storage, 'tmpfs'); assert.equal(config.bounds.etcd_tmpfs_MiB, 3072);
   for (const storage of ['disk', 'tmpfs']) {
     for (const size of [512, 3072, 4096]) {
       assert.doesNotThrow(() => validateEtcdStorage({ etcd_storage: storage }, { etcd_tmpfs_MiB: size }));
@@ -20,10 +20,30 @@ test('config: etcd storage enum and tmpfs MiB boundaries', () => {
     assert.throws(() => validateEtcdStorage(config.cluster, { etcd_tmpfs_MiB: size }), /bounds.etcd_tmpfs_MiB/);
     assert.throws(() => validateConfig({ ...config, bounds: { ...config.bounds, etcd_tmpfs_MiB: size } }), /bounds.etcd_tmpfs_MiB/);
   }
-  const override = withEtcdStorage(config, 'tmpfs');
+  const override = withEtcdStorage(config, 'disk');
   assert.throws(() => validateConfig(override), /frozen parameters/);
   assert.throws(() => withEtcdStorage({ ...config, analysis: {} }, 'tmpfs'), /frozen parameters/);
-  assert.equal(config.cluster.etcd_storage, 'disk'); assert.ok(Object.isFrozen(override.cluster));
+  assert.equal(config.cluster.etcd_storage, 'tmpfs'); assert.ok(Object.isFrozen(override.cluster));
+});
+test('config: block-start bounds validate positive, negative and boundary values', async () => {
+  const { validateBlockStartBounds } = await import('./config.mjs');
+  assert.equal(config.bounds.block_start_psi_cpu_some_avg10_max, 30);
+  assert.equal(config.bounds.block_start_mem_available_min_GiB, 12);
+  const cases = [
+    ['block_start_psi_cpu_some_avg10_max', [0, 30, 100], [-0.1, 100.1, NaN, Infinity, '30', null]],
+    ['block_start_mem_available_min_GiB', [1, 12, 1024], [0, 1025, 1.5, NaN, Infinity, '12', null]],
+  ];
+  for (const [key, valid, invalid] of cases) {
+    for (const value of valid) assert.doesNotThrow(() => validateBlockStartBounds({ ...config.bounds, [key]: value }));
+    for (const value of invalid) {
+      const bounds = { ...config.bounds, [key]: value };
+      assert.throws(() => validateBlockStartBounds(bounds), new RegExp(`bounds.${key}`));
+      assert.throws(() => validateConfig({ ...config, bounds }), new RegExp(`bounds.${key}`));
+    }
+    const missing = { ...config.bounds }; delete missing[key];
+    assert.throws(() => validateConfig({ ...config, bounds: missing }), /config/);
+  }
+  assert.throws(() => validateConfig({ ...config, bounds: { ...config.bounds, extra: 1 } }), /config/);
 });
 test('config: frozen pins, units, missing and unknown keys, rates boundary', () => {
   assert.equal(config.vm.memory_GiB, 8);

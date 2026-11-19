@@ -25,7 +25,7 @@ KWOK configuration. The harness starts each scheduler under its own UID,
 `c001-s1` through `c001-s4`, with a separate UTS hostname identifying the lease
 holder. Partition cells isolate the current A0 holder with an nftables output
 rule matching its socket UID and the API server's TCP port; the rule is removed
-after 20 s. The VM is deleted in `finally`, including on setup or cell failure.
+after 20 s. An admitted block's VM is deleted after execution, including on setup or cell failure.
 A teardown failure names the retained VM and terminates the run.
 
 `replay.mjs` runs under the pinned Node 26.13.0 inside that VM. It creates nodes
@@ -48,7 +48,9 @@ node experiments/workstation/candidate-001/vm-run.mjs --profile smoke --out .wor
 node experiments/workstation/candidate-001/calibrate.mjs --out .workingdir/c001-calibration-001
 ```
 
-`--etcd-storage disk|tmpfs` selects `cluster.etcd_storage` (default `disk`); `tmpfs` is development-only and frozen calibrations refuse it.
+`--etcd-storage disk|tmpfs` selects `cluster.etcd_storage` (default `tmpfs`); `disk` is development-only and frozen calibrations refuse it. The guest etcd tmpfs is capped by `bounds.etcd_tmpfs_MiB`; latency excludes durable-storage commit cost at this boundary.
+
+Before each block, the harness reads host CPU pressure some avg10 and MemAvailable. The thresholds come from `bounds.block_start_psi_cpu_some_avg10_max` (30 %) and `bounds.block_start_mem_available_min_GiB` (12 GiB). Admission fails closed when either reading is unavailable, CPU pressure exceeds its maximum, or memory falls below its minimum. Every cell in a refused block records `not_run` with reason `host_contention`; no VM is launched or deleted, and the next block samples again.
 
 Smoke uses seed 101, 100 homogeneous nodes, 25 pods/s and all five scenarios.
 Calibration uses A0, one replica, 100 homogeneous nodes, and seeds 101, 202 and
@@ -165,10 +167,15 @@ responses, lease writes and the last 2000 audit events) and `guest-logs.json`
 (API server and etcd log tails, with any evidence step that failed) when their
 bounded evidence steps succeed. Every collected cell retains `leases.jsonl.gz`
 with each kube-system lease audit event; more than 20000 such events fault the
-cell as `lease_excerpt_cap`. Per-cell `host_context` records host load and CPU
-and I/O pressure at cell start and end, and the number of etcd slow-apply log
-lines written during the cell, plus `etcd_db_bytes` (the database size in bytes, null if absent) and `etcd_storage` (`disk` or `tmpfs`, null if unavailable). It is diagnostic only and enters no metric or
-eligibility rule.
+cell as `lease_excerpt_cap`. Per-cell `host_context` is the recorded covariate in the
+[preregistration amendment](../../candidates/001-adaptive-topology.md#cluster-placement-track), present in every cell row, including not-run cells.
+It records host 1-minute load average, CPU and I/O pressure stall information avg10
+(percent of wall time in the last 10 s), and MemAvailable in GiB at cell start and end,
+plus the number of guest etcd slow-apply log lines written during the cell,
+`etcd_db_bytes` (database bytes) and `etcd_storage` (`disk` or `tmpfs`).
+Unavailable readings are null; unstarted cells use a block-start or failure-time
+sample and null end readings. This covariate enters no metric or cell eligibility
+rule, and is reported without adjustment until the confirmatory analysis is frozen.
 
 ## Validation and provenance
 

@@ -33,11 +33,11 @@ test('calibrate CLI: storage enum, default and closed arguments', () => {
   }
 });
 test('freeze: refuses storage override with specific code before recomputation', async () => {
-  const directory = await temporary(), effective = withEtcdStorage(config, 'tmpfs'), measurement = measured(effective);
+  const directory = await temporary(), effective = withEtcdStorage(config, 'disk'), measurement = measured(effective);
   try {
     const record = await calibrate(directory, async (options) => {
-      assert.equal(options.etcdStorage, 'tmpfs'); return measurement;
-    }, 'tmpfs');
+      assert.equal(options.etcdStorage, 'disk'); return measurement;
+    }, 'disk');
     assert.equal(record.config_sha256, measurement.receipt.config_sha256);
     assert.notEqual(record.config_sha256, sha256(canonicalJson(config)));
     assert.throws(() => freezeConfig(config, record, measurement.receipt, measurement.outputs), { code: 'etcd_storage_override' });
@@ -72,6 +72,7 @@ test('freeze: recomputed receipt-bound proposal, unknown/tampered record and out
     }
     const out = resolve(directory, 'frozen.config.json');
     const frozen = await writeFreeze(directory, out);
+    assert.equal(frozen.cluster.etcd_storage, 'tmpfs');
     assert.deepEqual(frozen.lambda_pods_s, record.lambda_pods_s);
     const receipt = JSON.parse((await readBounded(`${out}.freeze.json`, 65536)).toString());
     assert.equal(receipt.config_sha256, sha256(canonicalJson(frozen)));
