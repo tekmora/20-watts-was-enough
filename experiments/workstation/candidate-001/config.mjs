@@ -2,6 +2,9 @@ import { canonicalJson } from '../lib/canonical-json.mjs';
 import { exactKeys } from '../lib/exact-keys.mjs';
 import { readBounded, sha256, HarnessError } from './io.mjs';
 import identity from './config.identity.json' with { type: 'json' };
+import committed from './harness.config.json' with { type: 'json' };
+
+export const COMMITTED_ETCD_STORAGE = committed.cluster.etcd_storage;
 
 const CONFIG_KEYS = ['schema', 'artifact', 'authority', 'arms', 'pins', 'vm', 'cluster', 'scheduler',
   'audit_policy', 'node_classes', 'pod_classes', 'pod', 'arrivals', 'grid', 'calibration',
@@ -34,18 +37,32 @@ export function validateReplayBounds(bounds) {
   }
 }
 
-export function validateConfig(value) {
+export function validateEtcdStorage(cluster, bounds) {
+  if (!['disk', 'tmpfs'].includes(cluster?.etcd_storage)) throw new HarnessError('config', 'invalid cluster.etcd_storage');
+  if (!Number.isSafeInteger(bounds?.etcd_tmpfs_MiB) || bounds.etcd_tmpfs_MiB < 512 || bounds.etcd_tmpfs_MiB > 4096) {
+    throw new HarnessError('config', 'invalid bounds.etcd_tmpfs_MiB');
+  }
+}
+
+export function validateConfig(value, { allowEtcdStorageOverride = false } = {}) {
   if (!exactKeys(value, CONFIG_KEYS)) throw new HarnessError('config', 'unknown or missing configuration keys');
   validateReplayBounds(value.bounds);
+  validateEtcdStorage(value.cluster, value.bounds);
   if (!validRates(value.lambda_pods_s)) throw new HarnessError('config', 'invalid frozen arrival rates');
   const immutable = { ...value, lambda_pods_s: [null, null, null] };
+  if (allowEtcdStorageOverride) immutable.cluster = { ...value.cluster, etcd_storage: COMMITTED_ETCD_STORAGE };
   if (sha256(canonicalJson(immutable)) !== identity.sha256) {
     throw new HarnessError('config', 'frozen parameters, units, keys or pins differ');
   }
   return freezeTree(structuredClone(value));
 }
 
-export async function loadConfig(path = new URL('./harness.config.json', import.meta.url)) {
+export function withEtcdStorage(config, storage) {
+  if (storage === undefined) return config;
+  return validateConfig({ ...config, cluster: { ...config.cluster, etcd_storage: storage } }, { allowEtcdStorageOverride: true });
+}
+
+export async function loadConfig(path = new URL('./harness.config.json', import.meta.url), options) {
   const bytes = await readBounded(path, 65536);
-  return validateConfig(JSON.parse(bytes.toString('utf8')));
+  return validateConfig(JSON.parse(bytes.toString('utf8')), options);
 }

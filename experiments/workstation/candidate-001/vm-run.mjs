@@ -7,7 +7,7 @@ import { canonicalJson } from '../lib/canonical-json.mjs';
 import { exactKeys } from '../lib/exact-keys.mjs';
 import { acquireLock } from '../lib/output-lock.mjs';
 import { createExperimentExecutionReceipt } from '../lib/execution-receipt.mjs';
-import { loadConfig } from './config.mjs';
+import { loadConfig, withEtcdStorage } from './config.mjs';
 import { assertCandidate001Cell } from './contract.mjs';
 import { realClock } from './replay.mjs';
 import { readAudit, computeMetrics, timestampNs } from './audit-metrics.mjs';
@@ -23,11 +23,12 @@ import { leaseExcerpt, failureEvidence, removeCellRaw } from './evidence.mjs';
 import { deadline, readBounded, writeExclusive, sha256, HarnessError } from './io.mjs';
 
 export function parseArgs(argv) {
-  if (argv.length !== 4 || argv[0] !== '--profile' || argv[2] !== '--out'
+  if (![4, 6].includes(argv.length) || argv[0] !== '--profile' || argv[2] !== '--out'
+    || (argv.length === 6 && (argv[4] !== '--etcd-storage' || !['disk', 'tmpfs'].includes(argv[5])))
     || !['calibration', 'smoke'].includes(argv[1]) || !argv[3]) {
-    throw new HarnessError('cli', '--profile calibration|smoke --out <new-directory>; confirmation unavailable without freeze and seed release');
+    throw new HarnessError('cli', '--profile calibration|smoke --out <new-directory> [--etcd-storage disk|tmpfs]; confirmation unavailable without freeze and seed release');
   }
-  return { profile: argv[1], out: resolve(argv[3]) };
+  return { profile: argv[1], out: resolve(argv[3]), ...(argv.length === 6 ? { etcdStorage: argv[5] } : {}) };
 }
 
 function errorReason(error) { return error instanceof HarnessError ? error.code : (error.code ?? 'operational_failure'); }
@@ -117,7 +118,7 @@ async function runCells(block, context, cell, save) {
       }
       reportFailure(planned.id, error);
       await save(context, block, planned, { host_context: diagnostic.started
-        ? hostContext(diagnostic.start, diagnostic.end, diagnostic.etcdCount) : null }, cellFailureStatus(error), errorReason(error));
+        ? hostContext(diagnostic.start, diagnostic.end, diagnostic.etcdCount, diagnostic.replay) : null }, cellFailureStatus(error), errorReason(error));
     }
   }
 }
@@ -173,6 +174,7 @@ async function failedReplayCount(context, diagnostic) {
     await context.runner('incus', ['file', 'pull', `${context.name}${VM_ROOT}/cells/${diagnostic.cellId}/replay.json`, path], { timeoutMs: 10000 });
     const replay = JSON.parse((await readBounded(path, 67108864)).toString());
     diagnostic.etcdCount = validSlowCount(replay.etcd_slow_apply_count);
+    diagnostic.replay = replay;
   } catch { diagnostic.etcdCount ??= null; }
 }
 
@@ -222,13 +224,14 @@ async function executeCell(context, block, cell) {
 async function finishCell(context, block, cell, directory, generated, diagnostic) {
   const { replay, events, raw, leaseFault } = await collectCell(context, cell, directory);
   diagnostic.etcdCount = validSlowCount(replay.etcd_slow_apply_count);
+  diagnostic.replay = replay;
   const result = computeMetrics(events, { trace: generated.trace, placements: replay.placements, expectedCreates: replay.created_names,
     start_ns: timestampNs(replay.start_timestamp), end_ns: timestampNs(replay.end_timestamp) });
   Object.assign(result.metrics, cpuCost(replay.before, replay.after, result.metrics.successful_placements));
   if (leaseFault) { result.metrics.status = 'harness_fault'; result.metrics.faults.push('lease_excerpt_cap'); }
   await writeExclusive(resolve(directory, 'pods.jsonl.gz'), gzipSync(result.records.map((r) => canonicalJson(r)).join('\n') + '\n'));
   const payload = { metrics: result.metrics, replay: { send_lag_p99_ms: replay.send_lag_p99_ms,
-    replay_lag: replay.replay_lag }, host_context: hostContext(diagnostic.start, diagnostic.end, diagnostic.etcdCount),
+    replay_lag: replay.replay_lag }, host_context: hostContext(diagnostic.start, diagnostic.end, diagnostic.etcdCount, replay),
     raw_segment_sha256: raw.sha256, audit_offset_bytes: replay.audit_offset,
     raw_segment_bytes: raw.bytes, trace_sha256: generated.sha256 };
   const reason = leaseFault ? 'lease_excerpt_cap' : 'audit_consistency_or_admission_fault';
@@ -254,9 +257,9 @@ export async function saveCell(context, block, cell, payload, status, reason) {
 const DEFAULT_PROFILE_OPERATIONS = Object.freeze({ runner: runBounded, pins: stagePins,
   sources: stageSources, blockRunner: runBlock, clock: realClock });
 
-export async function runProfile({ profile, out }, operations) {
+export async function runProfile({ profile, out, etcdStorage }, operations) {
   const { runner, pins, sources, blockRunner, clock } = { ...DEFAULT_PROFILE_OPERATIONS, ...operations };
-  const config = await loadConfig(), blocks = planBlocks(config, profile);
+  const config = withEtcdStorage(await loadConfig(), etcdStorage), blocks = planBlocks(config, profile);
   await deadline(() => mkdir(dirname(out), { recursive: true }), 30000, 'output parent');
   const lock = await acquireLock(out, 'candidate-001');
   try {
@@ -264,7 +267,7 @@ export async function runProfile({ profile, out }, operations) {
     const runId = randomBytes(8).toString('hex'), outputs = [];
     const receipt = { schema: 1, artifact: 'candidate-001', profile, result_authority: 'NO_RESULT',
       execution: createExperimentExecutionReceipt({ artifact: 'candidate-001', command: 'vm-run', profile }),
-      run_id: runId, config_sha256: sha256(canonicalJson(config)), source_manifest_sha256: null,
+      run_id: runId, config_sha256: sha256(canonicalJson(config)), etcd_storage: config.cluster.etcd_storage, source_manifest_sha256: null,
       bounds: config.bounds, energy: config.energy, vm_pin: config.vm.image_fingerprint };
     await sources(out);
     receipt.source_manifest_sha256 = (await hashFile(resolve(out, 'source-manifest.json'), 1048576)).sha256;

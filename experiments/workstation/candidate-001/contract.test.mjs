@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { lstat } from 'node:fs/promises';
 import { assertCandidate001Cell, CANDIDATE_001_CELL_CONTRACT_VERSION } from './contract.mjs';
 import { readBounded, deadline } from './io.mjs';
+import { HOST_CONTEXT_KEYS } from './host-context.mjs';
 
 const row = { schema: 1, artifact: 'candidate-001', authority: 'NO_RESULT', run_id: '0123456789abcdef',
   cell_id: 'x', arm: 'A0', phase: 'development', seed: 101,
@@ -104,12 +105,19 @@ fixture('negative replay send lag', success, (v) => { v.replay.send_lag_p99_ms =
 fixture('null replay send lag', success, (v) => { v.replay.send_lag_p99_ms = null; }, true);
 fixture('nonboolean replay lag', success, (v) => { v.replay.replay_lag = 0; });
 
-const contextKeys = ['load1_start', 'load1_end', 'psi_cpu_some_avg10_start', 'psi_cpu_some_avg10_end',
-  'psi_io_some_avg10_start', 'psi_io_some_avg10_end', 'psi_io_full_avg10_start', 'psi_io_full_avg10_end', 'etcd_slow_apply_count'];
-fixture('sampled host context zero boundary', row, (v) => { v.host_context = Object.fromEntries(contextKeys.map((key) => [key, 0])); }, true);
+const contextKeys = HOST_CONTEXT_KEYS;
+fixture('sampled host context zero boundary', row, (v) => { v.host_context = Object.fromEntries(contextKeys.map((key) => [key, key === 'etcd_storage' ? 'disk' : 0])); }, true);
+for (const storage of ['disk', 'tmpfs', null]) {
+  fixture(`etcd storage ${storage}`, row, (v) => { v.host_context = { ...Object.fromEntries(contextKeys.map((key) => [key, null])), etcd_storage: storage, etcd_db_bytes: 9007199254740991 }; }, true);
+}
+for (const [key, values] of [['etcd_storage', ['other', '', 1, {}]], ['etcd_db_bytes', [-1, .5, '1', 9007199254740992]]]) {
+  for (const value of values) fixture(`invalid ${key} ${value}`, row, (v) => {
+    v.host_context = { ...Object.fromEntries(contextKeys.map((field) => [field, null])), [key]: value };
+  });
+}
 fixture('sampled host context null fields', success, (v) => { v.host_context = Object.fromEntries(contextKeys.map((key) => [key, null])); }, true);
 for (const value of [-1, Infinity, '1', [], {}]) {
-  fixture(`invalid host context ${String(value)}`, row, (v) => { v.host_context = { ...Object.fromEntries(contextKeys.map((key) => [key, 1])), load1_start: value }; });
+  fixture(`invalid host context ${String(value)}`, row, (v) => { v.host_context = { ...Object.fromEntries(contextKeys.map((key) => [key, key === 'etcd_storage' ? 'disk' : 1])), load1_start: value }; });
 }
 fixture('host context unknown key', row, (v) => { v.host_context = { ...Object.fromEntries(contextKeys.map((key) => [key, null])), extra: 1 }; });
 fixture('host context missing key', row, (v) => { v.host_context = Object.fromEntries(contextKeys.slice(1).map((key) => [key, null])); });

@@ -4,14 +4,16 @@ import { loadConfig } from './config.mjs';
 import { readBounded, writeExclusive, deadline, HarnessError } from './io.mjs';
 import { startBounded, runBounded, stderrTail } from './process.mjs';
 import { kubeTransport, createNodes, replayTrace, realClock } from './replay.mjs';
-import { schedulerConfig, nftRule, holderUid, VM_ROOT, VM_NODE } from './vm-config.mjs';
+import { schedulerConfig, nftRule, holderUid, VM_ROOT, VM_NODE, EFFECTIVE_CONFIG } from './vm-config.mjs';
 import { parseProcStat } from './cpu.mjs';
 import { copyAuditSegment } from './files.mjs';
 import { etcdOffset, slowApplyCount } from './host-context.mjs';
+import { prepareEtcdStorage, verifyEtcdStorage, etcdDbBytes } from './etcd-storage.mjs';
 
 const GUEST_PATH = fileURLToPath(import.meta.url);
 const io = (operation) => deadline(operation, 30000, 'guest filesystem');
 const command = (file, argv, timeoutMs = 30000, options = {}) => runBounded(file, argv, { timeoutMs, ...options });
+const guestConfig = () => loadConfig(EFFECTIVE_CONFIG, { allowEtcdStorageOverride: true });
 
 async function guestApi(bounds) {
   return kubeTransport(JSON.parse((await readBounded(`${VM_ROOT}/kubeconfig.json`, 1048576)).toString('utf8')), { bounds });
@@ -33,7 +35,7 @@ async function cleanupCell(api) {
 }
 
 async function configureGuest() {
-  const config = await loadConfig();
+  const config = await guestConfig();
   const result = await command(`${VM_ROOT}/bin/kubectl`, ['--kubeconfig', `${VM_ROOT}/kubeconfig.yaml`,
     'config', 'view', '--raw', '--flatten', '--minify', '-o', 'json']);
   // Generated VM-only material; never reads a host kubeconfig.
@@ -155,7 +157,7 @@ async function schedulerExits(directory, replicas, partitionEvents) {
 }
 
 async function runGuestCell(tracePath) {
-  const config = await loadConfig(), trace = JSON.parse((await readBounded(tracePath, 67108864)).toString());
+  const config = await guestConfig(), trace = JSON.parse((await readBounded(tracePath, 67108864)).toString());
   const directory = `${VM_ROOT}/cells/${trace.cell.id}`;
   await io(() => mkdir(directory));
   const etcdStart = await etcdOffset();
@@ -175,6 +177,8 @@ async function runGuestCell(tracePath) {
   } catch (error) { failure = error; }
   finally {
     result.etcd_slow_apply_count = await slowApplyCount(etcdStart);
+    result.etcd_db_bytes = await etcdDbBytes();
+    result.etcd_storage = config.cluster.etcd_storage;
     for (const operation of [() => schedulers && stopSchedulers(schedulers), () => api?.close(),
       () => writeExclusive(`${directory}/replay.json`, JSON.stringify(result)),
       () => offset !== null && copyAuditSegment(`${VM_ROOT}/audit.jsonl`, `${directory}/raw.jsonl`, offset, config.bounds.audit_segment_bytes)]) {
@@ -186,7 +190,7 @@ async function runGuestCell(tracePath) {
 
 async function setupGuestNodes(path) {
   const nodes = JSON.parse((await readBounded(path, 67108864)).toString());
-  const config = await loadConfig(), api = await guestApi(config.bounds);
+  const config = await guestConfig(), api = await guestApi(config.bounds);
   try { return await createNodes(nodes, api); } finally { api.close(); }
 }
 
@@ -204,6 +208,8 @@ async function main(argv) {
   if (process.version !== 'v26.13.0' || process.platform !== 'linux' || process.getuid() !== 0) throw new HarnessError('guest', 'pinned Node in root VM required');
   const [mode, arg, extra] = argv;
   const operations = { configure: configureGuest, 'setup-nodes': () => setupGuestNodes(arg),
+    'storage-prepare': async () => prepareEtcdStorage(await guestConfig()),
+    'storage-verify': async () => verifyEtcdStorage(await guestConfig()),
     cell: () => guestCell(arg), replica: () => runReplica(Number(arg), extra), 'remove-raw': () => removeRaw(arg) };
   if (!Object.hasOwn(operations, mode)) throw new HarnessError('guest_cli', 'unknown command');
   return operations[mode]();

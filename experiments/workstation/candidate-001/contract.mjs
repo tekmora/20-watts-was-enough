@@ -47,6 +47,13 @@ function validReplay(replay) {
     && nullableNumber(replay.send_lag_p99_ms) && typeof replay.replay_lag === 'boolean';
 }
 
+function validHostContext(context) {
+  return exactKeys(context, HOST_CONTEXT_KEYS)
+    && HOST_CONTEXT_KEYS.filter((key) => !['etcd_storage', 'etcd_db_bytes'].includes(key)).every((key) => nullableNumber(context[key]))
+    && (context.etcd_db_bytes === null || (Number.isSafeInteger(context.etcd_db_bytes) && context.etcd_db_bytes >= 0))
+    && [null, 'disk', 'tmpfs'].includes(context.etcd_storage);
+}
+
 function assertStatus(record) {
   const { status, reason, metrics, replay } = record;
   if (status === 'failed' || status === 'not_run') {
@@ -77,7 +84,6 @@ export function assertCandidate001Cell(record) {
     && (record.raw_segment_sha256 === null || hash(record.raw_segment_sha256))
     && (record.raw_segment_bytes === null || (count(record.raw_segment_bytes) && record.raw_segment_bytes <= 4294967296))
     && (record.audit_offset_bytes === null || count(record.audit_offset_bytes)));
-  requireCell(record.host_context === null || (exactKeys(record.host_context, HOST_CONTEXT_KEYS)
-    && HOST_CONTEXT_KEYS.every((key) => nullableNumber(record.host_context[key]))));
+  requireCell(record.host_context === null || validHostContext(record.host_context));
   assertStatus(record);
 }

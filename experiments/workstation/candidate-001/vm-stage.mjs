@@ -2,14 +2,14 @@ import { mkdir, chmod } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonicalJson } from '../lib/canonical-json.mjs';
-import { VM_ROOT, VM_NODE, GUEST, clusterArgs, kwokConfig } from './vm-config.mjs';
+import { VM_ROOT, VM_NODE, GUEST, EFFECTIVE_CONFIG, clusterArgs, kwokConfig } from './vm-config.mjs';
 import { deadline, readBounded, writeExclusive, sha256, HarnessError } from './io.mjs';
 import { downloadPin } from './files.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const NFT_DEBS = ['libjansson4', 'libnftnl11', 'libnftables1', 'nftables'];
 const OWN_FILES = ['config.mjs', 'config.identity.json', 'harness.config.json', 'io.mjs', 'process.mjs',
-  'evidence.mjs', 'host-context.mjs', 'files.mjs', 'guest.mjs', 'replay.mjs', 'cpu.mjs', 'vm-config.mjs', 'audit-metrics.mjs',
+  'evidence.mjs', 'host-context.mjs', 'etcd-storage.mjs', 'files.mjs', 'guest.mjs', 'replay.mjs', 'cpu.mjs', 'vm-config.mjs', 'audit-metrics.mjs',
   'trace.mjs', 'plan.mjs', 'vm-run.mjs', 'vm-stage.mjs', 'calibrate.mjs', 'freeze.mjs', 'contract.mjs',
   'output.schema.json', 'seeds/confirmation.unavailable.json'];
 const SHARED_FILES = ['canonical-json.mjs', 'exact-keys.mjs', 'percentile.mjs',
@@ -60,7 +60,8 @@ export async function prepareVm(context, block) {
     await runner('incus', ['exec', name, '--', 'sha256sum', '--check', '-'],
       { timeoutMs: 30000, input: `${source.sha256}  ${VM_ROOT}/${source.relative}\n` });
   }
-  const documents = [['kwokctl.json', kwokConfig()], ['audit-policy.json', config.audit_policy], ['nodes.json', block.nodes]];
+  const documents = [['kwokctl.json', kwokConfig()], ['audit-policy.json', config.audit_policy], ['nodes.json', block.nodes],
+    [EFFECTIVE_CONFIG.slice(VM_ROOT.length + 1), config]];
   for (const [file, value] of documents) {
     const path = resolve(directory, `${name}-${file}`);
     const bytes = canonicalJson(value);
@@ -68,9 +69,21 @@ export async function prepareVm(context, block) {
     await runner('incus', ['exec', name, '--', 'sha256sum', '--check', '-'],
       { timeoutMs: 30000, input: `${sha256(bytes)}  ${VM_ROOT}/${file}\n` });
   }
+  await storageStep(guest, 'storage-prepare');
   await guest([`${VM_ROOT}/bin/kwokctl`, ...clusterArgs(config)], config.bounds.block_setup_s * 1000);
+  await storageStep(guest, 'storage-verify');
   await guest([VM_NODE, GUEST, 'configure']);
   await guest([VM_NODE, GUEST, 'setup-nodes', `${VM_ROOT}/nodes.json`], config.bounds.block_setup_s * 1000);
+}
+
+async function storageStep(guest, mode) {
+  try { await guest([VM_NODE, GUEST, mode], 60000); }
+  catch (cause) {
+    if (/^etcd_storage_mismatch:/mu.test(cause.stderr_tail ?? '')) {
+      throw new HarnessError('etcd_storage_mismatch', 'guest storage setup verification failed', { cause });
+    }
+    throw cause;
+  }
 }
 
 async function unpackPins(context, guest) {

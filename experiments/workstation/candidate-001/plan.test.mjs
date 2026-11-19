@@ -8,6 +8,7 @@ import { canonicalJson } from '../lib/canonical-json.mjs';
 import { sha256 } from './io.mjs';
 const config = await loadConfig();
 const receipt = { artifact: 'candidate-001', profile: 'calibration', result_authority: 'NO_RESULT',
+  etcd_storage: config.cluster.etcd_storage,
   execution: createExperimentExecutionReceipt({ artifact: 'candidate-001', command: 'vm-run', profile: 'calibration', environment: {} }) };
 function rows() {
   return planBlocks(config, 'calibration').flatMap((block) => block.cells.map((cell) => ({

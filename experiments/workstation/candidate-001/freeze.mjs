@@ -2,13 +2,16 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonicalJson } from '../lib/canonical-json.mjs';
 import { exactKeys } from '../lib/exact-keys.mjs';
-import { loadConfig, validateConfig } from './config.mjs';
+import { loadConfig, validateConfig, COMMITTED_ETCD_STORAGE } from './config.mjs';
 import { calibrationResult, planBlocks } from './plan.mjs';
 import { readBounded, writeExclusive, sha256, HarnessError } from './io.mjs';
 import { assertExperimentExecutionReceipt } from '../lib/execution-receipt.mjs';
 
 export function freezeConfig(config, record, receipt, outputs) {
   assertExperimentExecutionReceipt(receipt.execution, { artifact: 'candidate-001', profile: 'calibration' });
+  if (receipt.etcd_storage !== COMMITTED_ETCD_STORAGE || config.cluster.etcd_storage !== COMMITTED_ETCD_STORAGE) {
+    throw new HarnessError('etcd_storage_override', 'calibration storage differs from committed configuration');
+  }
   const calculated = calibrationResult(config, outputs, receipt);
   if (!exactKeys(record, Object.keys(calculated)) || canonicalJson(record) !== canonicalJson(calculated)) {
     throw new HarnessError('freeze', 'calibration record does not match retained cells and receipt');

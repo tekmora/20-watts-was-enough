@@ -48,6 +48,8 @@ node experiments/workstation/candidate-001/vm-run.mjs --profile smoke --out .wor
 node experiments/workstation/candidate-001/calibrate.mjs --out .workingdir/c001-calibration-001
 ```
 
+`--etcd-storage disk|tmpfs` selects `cluster.etcd_storage` (default `disk`); `tmpfs` is development-only and frozen calibrations refuse it.
+
 Smoke uses seed 101, 100 homogeneous nodes, 25 pods/s and all five scenarios.
 Calibration uses A0, one replica, 100 homogeneous nodes, and seeds 101, 202 and
 303. Its grid is exactly `25 * 1.5^k <= 550`; 550 is the ceiling, not an extra
@@ -165,7 +167,7 @@ bounded evidence steps succeed. Every collected cell retains `leases.jsonl.gz`
 with each kube-system lease audit event; more than 20000 such events fault the
 cell as `lease_excerpt_cap`. Per-cell `host_context` records host load and CPU
 and I/O pressure at cell start and end, and the number of etcd slow-apply log
-lines written during the cell. It is diagnostic only and enters no metric or
+lines written during the cell, plus `etcd_db_bytes` (the database size in bytes, null if absent) and `etcd_storage` (`disk` or `tmpfs`, null if unavailable). It is diagnostic only and enters no metric or
 eligibility rule.
 
 ## Validation and provenance

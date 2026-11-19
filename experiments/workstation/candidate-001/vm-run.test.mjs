@@ -4,12 +4,14 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { mkdir, mkdtemp, rm, readFile, readdir } from 'node:fs/promises';
 import { resolve, posix } from 'node:path';
-import { loadConfig } from './config.mjs';
+import { loadConfig, withEtcdStorage } from './config.mjs';
 import { parseArgs, runBlock, deleteVm, saveCell, runProfile } from './vm-run.mjs';
-import { launchArgs, clusterArgs, kwokConfig, schedulerConfig, nftRule, holderUid } from './vm-config.mjs';
+import { launchArgs, clusterArgs, kwokConfig, schedulerConfig, nftRule, holderUid, ETCD_DATA_DIR, EFFECTIVE_CONFIG } from './vm-config.mjs';
+import { prepareEtcdStorage, verifyEtcdStorage, etcdDbBytes } from './etcd-storage.mjs';
+import { canonicalJson } from '../lib/canonical-json.mjs';
 import { planBlocks } from './plan.mjs';
 import { prepareVm, stageSources, stagePins } from './vm-stage.mjs';
-import { HarnessError, deadline, writeExclusive } from './io.mjs';
+import { HarnessError, deadline, writeExclusive, sha256 } from './io.mjs';
 import { runReplica, reportGuestFailure } from './guest.mjs';
 const config = await loadConfig();
 const name = 'tw-c001-0123456789abcdef';
@@ -118,7 +120,7 @@ test('VM staging: every pushed pin and source checked; tar member and Node ident
     c.runner = stagingRunner(c);
     await prepareVm(c, { ...block, nodes: [] });
     const checks = c.calls.filter((call) => call.argv.includes('sha256sum'));
-    assert.equal(checks.length, c.pins.length + c.sources.length + 5);
+    assert.equal(checks.length, c.pins.length + c.sources.length + 6);
     assert.ok(checks.every((call) => /^[a-f0-9]{64} {2}\/opt\/c001\//u.test(call.options.input)));
     assert.ok(c.calls.some((call) => call.argv.includes('/opt/c001/bin/etcd.tar.gz')));
     for (const key of ['libjansson4', 'libnftnl11', 'libnftables1', 'nftables']) {
@@ -359,7 +361,7 @@ test('VM failed-cell evidence: raw pulled, selection retained in file order, tai
       if (argv.includes('stat')) return { stdout: Buffer.from(String(Buffer.byteLength(fixture.raw))) };
       if (argv[0] === 'file' && argv[1] === 'pull') {
         if (argv[2].endsWith('raw.jsonl')) { pulled = true; await writeExclusive(argv.at(-1), fixture.raw); }
-        else await writeExclusive(argv.at(-1), JSON.stringify(argv[2].endsWith('replay.json') ? { etcd_slow_apply_count: 7 }
+        else await writeExclusive(argv.at(-1), JSON.stringify(argv[2].endsWith('replay.json') ? { etcd_slow_apply_count: 7, etcd_db_bytes: 8192, etcd_storage: 'tmpfs' }
           : { schema: 2, code: 'replay_api', cause_code: null, detail: 'POST pod p code=500 reason=InternalError' }));
         return { stdout: Buffer.alloc(0) };
       }
@@ -381,6 +383,7 @@ test('VM failed-cell evidence: raw pulled, selection retained in file order, tai
     assert.ok(guest.evidence_errors.includes('etcd_tail:subprocess_timeout'));
     assert.equal(c.outputs[0].reason, 'replay_api'); assert.equal(c.outputs[0].status, 'failed');
     assert.equal(c.outputs[0].host_context.etcd_slow_apply_count, 7);
+    assert.equal(c.outputs[0].host_context.etcd_db_bytes, 8192); assert.equal(c.outputs[0].host_context.etcd_storage, 'tmpfs');
     assert.match(JSON.parse(logs[0]).detail, /reason=InternalError/);
   } finally { console.error = originalLog; await io(() => rm(directory, { recursive: true })); }
 });
@@ -486,7 +489,7 @@ test('VM lease cap: 20001 lease events save harness_fault and failure evidence w
   const cpu = [{ pid: 1, start_ticks: '1', cpu_s: 0 }];
   const replay = { placements: {}, created_names: [], start_timestamp: '2026-11-19T11:40:23Z',
     end_timestamp: '2026-11-19T11:41:23Z', before: cpu, after: cpu,
-    send_lag_p99_ms: 0, replay_lag: false, audit_offset: 0, etcd_slow_apply_count: 10 };
+    send_lag_p99_ms: 0, replay_lag: false, audit_offset: 0, etcd_slow_apply_count: 10, etcd_db_bytes: 0, etcd_storage: 'disk' };
   let removed = false; const base = c.runner;
   c.runner = async (file, argv, options) => {
     if (argv[0] === 'file' && argv[1] === 'pull') {
@@ -504,9 +507,197 @@ test('VM lease cap: 20001 lease events save harness_fault and failure evidence w
     const row = c.outputs[0], cellDir = resolve(directory, 'cells', `${block.seed}-${block.cells[0].id}`);
     assert.equal(row.status, 'harness_fault'); assert.equal(row.reason, 'lease_excerpt_cap');
     assert.ok(row.metrics.faults.includes('lease_excerpt_cap')); assert.equal(row.host_context.etcd_slow_apply_count, 10);
+    assert.equal(row.host_context.etcd_db_bytes, 0); assert.equal(row.host_context.etcd_storage, 'disk');
     assert.equal(removed, true); await assert.rejects(readFile(resolve(cellDir, 'raw.jsonl'), { signal: AbortSignal.timeout(1000) }), { code: 'ENOENT' });
     const files = await io(() => readdir(cellDir)); assert.ok(files.includes('failure-audit.jsonl.gz')); assert.ok(!files.includes('leases.jsonl.gz'));
     const logs = JSON.parse(await readFile(resolve(cellDir, 'guest-logs.json'), { signal: AbortSignal.timeout(1000) }));
     assert.ok(logs.evidence_errors.includes('etcd_tail:subprocess_timeout'));
   } finally { await io(() => rm(directory, { recursive: true })); }
+});
+
+function storageFixture({ filesystem = 'tmpfs', pids = ['42'], args = [`--data-dir=${ETCD_DATA_DIR}`], entries = null } = {}) {
+  const calls = [];
+  return { calls,
+    run: async (file, argv, options) => {
+      calls.push({ file, argv, options });
+      assert.ok(options.timeoutMs > 0);
+      return { stdout: Buffer.from(file === 'findmnt' ? `${filesystem}\n` : '') };
+    },
+    open: async (path) => {
+      assert.equal(path, '/proc'); let index = 0;
+      return { read: async () => index < (entries ?? pids.length)
+        ? { name: pids[index++] ?? 'non-pid' } : null, close: async () => {} };
+    },
+    read: async (path, cap, timeoutMs) => {
+      assert.ok(cap <= 65536); assert.equal(timeoutMs, 1000);
+      if (/^\/proc\/[1-9][0-9]*\/comm$/u.test(path)) return Buffer.from('etcd\n');
+      assert.equal(path, `/proc/${pids[0]}/cmdline`);
+      return Buffer.from(['etcd', ...args, ''].join('\0'));
+    },
+  };
+}
+
+test('VM CLI: storage override binds effective config, receipt and every cell without changing workload', async () => {
+  const parent = await temporary(), results = [];
+  try {
+    for (const storage of [undefined, 'disk', 'tmpfs']) {
+      const options = parseArgs(['--profile', 'smoke', '--out', resolve(parent, storage ?? 'default'),
+        ...(storage ? ['--etcd-storage', storage] : [])]);
+      if (storage) assert.equal(options.etcdStorage, storage);
+      results.push(await runProfile(options, { pins: async (effective) => {
+        assert.equal(effective.cluster.etcd_storage, storage ?? 'disk'); throw new HarnessError('pin_mismatch', 'fixture');
+      }, runner: async () => assert.fail('no VM') }));
+      const { receipt, outputs } = results.at(-1);
+      assert.equal(receipt.etcd_storage, storage ?? 'disk');
+      assert.equal(receipt.config_sha256, sha256(canonicalJson(withEtcdStorage(config, storage))));
+      assert.ok(outputs.every((row) => row.config_sha256 === receipt.config_sha256 && row.receipt_sha256 === sha256(canonicalJson(receipt))));
+      const stored = JSON.parse(await io(() => readFile(resolve(options.out, 'execution-receipt.json'), 'utf8')));
+      assert.deepEqual(stored, receipt);
+    }
+    assert.equal(results[0].receipt.config_sha256, results[1].receipt.config_sha256);
+    assert.notEqual(results[0].receipt.config_sha256, results[2].receipt.config_sha256);
+    assert.deepEqual(results[0].outputs.map((row) => row.cell), results[2].outputs.map((row) => row.cell));
+    for (const suffix of [['--etcd-storage'], ['--etcd-storage', 'other'], ['--etcd-storage', 'tmpfs', 'extra']]) {
+      assert.throws(() => parseArgs(['--profile', 'smoke', '--out', 'x', ...suffix]), /cli/);
+    }
+  } finally { await io(() => rm(parent, { recursive: true })); }
+});
+
+test('VM storage plan: tmpfs mount precedes create; filesystem and process checks follow ready; disk never mounts', async () => {
+  const parent = await temporary();
+  try {
+    for (const storage of ['tmpfs', 'disk']) {
+      const directory = resolve(parent, storage); await io(() => mkdir(directory));
+      const c = { ...context(), directory, config: withEtcdStorage(config, storage), pins: [], sources: [] };
+      const original = stagingRunner(c), fixture = storageFixture({ filesystem: storage === 'tmpfs' ? 'tmpfs' : 'ext4' });
+      const run = async (file, argv, options) => { c.calls.push({ file, argv, options }); return fixture.run(file, argv, options); };
+      c.runner = async (file, argv, options) => {
+        const result = await original(file, argv, options);
+        if (argv.includes('storage-prepare')) await prepareEtcdStorage(c.config, run);
+        if (argv.includes('storage-verify')) await verifyEtcdStorage(c.config, { ...fixture, run });
+        return result;
+      };
+      await prepareVm(c, { ...block, nodes: [] });
+      const create = c.calls.findIndex((call) => call.argv.includes('/opt/c001/bin/kwokctl'));
+      const mount = c.calls.findIndex((call) => call.file === 'mount');
+      const finds = c.calls.flatMap((call, index) => call.file === 'findmnt' ? [index] : []);
+      assert.ok(create >= 0); assert.ok(c.calls[create].argv.includes('--wait'));
+      assert.ok(finds.at(-1) > create);
+      assert.equal(c.calls[create + 1].argv.at(-1), 'storage-verify');
+      if (storage === 'tmpfs') {
+        assert.ok(mount >= 0 && mount < finds[0] && finds[0] < create);
+        assert.deepEqual(c.calls[mount].argv, ['-t', 'tmpfs', '-o', 'size=3072m,mode=0700', 'tmpfs', ETCD_DATA_DIR]);
+      } else { assert.equal(mount, -1); assert.equal(finds.length, 1); }
+      const staged = JSON.parse(await io(() => readFile(resolve(directory, `${name}-effective-config.json`), 'utf8')));
+      assert.deepEqual(staged, c.config);
+      assert.ok(c.calls.some((call) => call.options.input === `${sha256(canonicalJson(c.config))}  ${EFFECTIVE_CONFIG}\n`));
+    }
+  } finally { await io(() => rm(parent, { recursive: true })); }
+});
+
+test('VM storage mismatch: missing mount, wrong directory, zero/multiple processes and failed reads refuse', async () => {
+  const tmpfs = withEtcdStorage(config, 'tmpfs');
+  await assert.rejects(prepareEtcdStorage(tmpfs, storageFixture({ filesystem: 'ext4' }).run), { code: 'etcd_storage_mismatch' });
+  const unavailable = storageFixture().run;
+  await assert.rejects(prepareEtcdStorage(tmpfs, async (file, ...args) => {
+    if (file === 'findmnt') throw new HarnessError('subprocess_exit', 'findmnt failed');
+    return unavailable(file, ...args);
+  }), { code: 'etcd_storage_mismatch' });
+  for (const options of [{ filesystem: 'ext4' }, { filesystem: '' }, { filesystem: 'tmpfs\next4' },
+    { pids: [] }, { pids: ['42', '43'] }, { args: ['--data-dir=/other'] }, { args: [] },
+    { args: [`--data-dir=${ETCD_DATA_DIR}`, '--data-dir=/other'] }, { args: ['--data-dir', ETCD_DATA_DIR] }]) {
+    await assert.rejects(verifyEtcdStorage(tmpfs, storageFixture(options)), { code: 'etcd_storage_mismatch' });
+  }
+  await assert.rejects(verifyEtcdStorage(config, storageFixture()), { code: 'etcd_storage_mismatch' });
+  for (const key of ['run', 'read', 'open']) {
+    const fixture = storageFixture(); fixture[key] = async () => { throw Object.assign(new Error('fixture'), { code: 'EACCES' }); };
+    await assert.rejects(verifyEtcdStorage(tmpfs, fixture), { code: 'etcd_storage_mismatch' });
+  }
+  for (const filesystem of ['ext4', 'xfs']) await verifyEtcdStorage(config, storageFixture({ filesystem }));
+  await verifyEtcdStorage(tmpfs, storageFixture());
+});
+
+test('VM storage process scan: 65536-read cap, last EOF boundary and transient process exit', async () => {
+  const tmpfs = withEtcdStorage(config, 'tmpfs');
+  await verifyEtcdStorage(tmpfs, storageFixture({ entries: 65535 }));
+  await assert.rejects(verifyEtcdStorage(tmpfs, storageFixture({ entries: 65536 })), { code: 'etcd_storage_mismatch' });
+  const fixture = storageFixture({ pids: ['1', '42'] }), read = fixture.read;
+  fixture.read = async (path, ...bounds) => {
+    if (path === '/proc/1/comm') throw Object.assign(new Error('exited'), { code: 'ENOENT' });
+    if (path.endsWith('/cmdline')) return Buffer.from(`etcd\0--data-dir=${ETCD_DATA_DIR}\0`);
+    return read(path, ...bounds);
+  };
+  await verifyEtcdStorage(tmpfs, fixture);
+});
+
+test('VM storage setup failure: guest mismatch code survives wrapper and prevents cells', async () => {
+  const directory = await temporary(), c = { ...context(), directory, pins: [], sources: [] }, base = stagingRunner(context());
+  const lifecycle = c.runner;
+  const original = console.error; console.error = () => {};
+  try {
+    c.runner = async (file, argv, options) => {
+      if (argv[0] === 'exec' && argv.at(-1) === 'storage-verify') {
+        const error = new HarnessError('subprocess_exit', 'guest failed'); error.stderr_tail = 'etcd_storage_mismatch: wrong filesystem\n'; throw error;
+      }
+      if (argv[0] === 'exec' || argv[0] === 'file' || (argv[0] === 'config' && argv.includes('volatile.base_image'))) return base(file, argv, options);
+      return lifecycle(file, argv, options);
+    };
+    const saved = [];
+    const outcome = await runBlock(block, c, { cell: async () => assert.fail('setup failed'), save: async (...args) => saved.push(args.slice(4)) });
+    assert.equal(outcome.reason, 'etcd_storage_mismatch'); assert.equal(saved.length, block.cells.length);
+    assert.ok(saved.every(([status, reason]) => status === 'not_run' && reason === 'etcd_storage_mismatch'));
+    assert.ok(c.calls.some((call) => call.argv[0] === 'delete'));
+  } finally { console.error = original; await io(() => rm(directory, { recursive: true })); }
+});
+
+test('VM etcd diagnostics: bounded db stat, absent files and malformed replay fields are null-safe', async () => {
+  const { hostContext } = await import('./host-context.mjs');
+  for (const size of [0, 8192, Number.MAX_SAFE_INTEGER]) {
+    assert.equal(await etcdDbBytes(async (path) => {
+      assert.equal(path, `${ETCD_DATA_DIR}/member/snap/db`); return { size, isFile: () => true };
+    }), size);
+  }
+  assert.equal(await etcdDbBytes(async () => { throw Object.assign(new Error('absent'), { code: 'ENOENT' }); }), null);
+  assert.equal(await etcdDbBytes(async () => ({ size: 1, isFile: () => false })), null);
+  for (const value of [-1, .5, '1', Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal(await etcdDbBytes(async () => ({ size: value, isFile: () => true })), null);
+    assert.equal(hostContext(null, null, null, { etcd_db_bytes: value, etcd_storage: 'invalid' }).etcd_db_bytes, null);
+  }
+  for (const replay of [undefined, null, {}, { etcd_db_bytes: 1, etcd_storage: 'invalid' }]) {
+    assert.equal(hostContext(null, null, null, replay).etcd_storage, null);
+  }
+  assert.deepEqual([hostContext(null, null, 0).etcd_db_bytes, hostContext(null, null, 0).etcd_storage], [null, null]);
+});
+
+test('VM tmpfs ENOSPC: cell remains not_run with and without guest cause wrapper', async () => {
+  const original = console.error; console.error = () => {};
+  try {
+    for (const wrapped of [false, true]) {
+      const error = new HarnessError(wrapped ? 'replay_api' : 'ENOSPC', 'tmpfs full');
+      if (wrapped) error.guest_cause_code = 'ENOSPC';
+      const saved = [];
+      await runBlock(block, { ...context(), config: withEtcdStorage(config, 'tmpfs') }, { prepare: async () => {},
+        cell: async () => { throw error; }, save: async (...args) => saved.push(args.slice(4)) });
+      assert.deepEqual(saved[0], ['not_run', wrapped ? 'replay_api' : 'ENOSPC']);
+    }
+  } finally { console.error = original; }
+});
+
+test('VM storage: default and tmpfs preserve base workload bytes, cell order and cluster arguments', async () => {
+  const { generateTrace } = await import('./trace.mjs');
+  const base = structuredClone(config);
+  delete base.cluster.etcd_storage; delete base.bounds.etcd_tmpfs_MiB;
+  const tmpfs = withEtcdStorage(config, 'tmpfs');
+  for (const profile of ['calibration', 'smoke']) {
+    const blocks = planBlocks(config, profile);
+    assert.deepEqual(blocks, planBlocks(base, profile)); assert.deepEqual(blocks, planBlocks(tmpfs, profile));
+    for (const block of blocks) {
+      for (const cell of [block.cells[0], block.cells.at(-1)]) {
+        const expected = generateTrace(base, cell, block.seed).json;
+        assert.equal(generateTrace(config, cell, block.seed).json, expected);
+        assert.equal(generateTrace(tmpfs, cell, block.seed).json, expected);
+      }
+    }
+  }
+  assert.deepEqual(clusterArgs(config), clusterArgs(base)); assert.deepEqual(clusterArgs(tmpfs), clusterArgs(base));
 });

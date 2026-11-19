@@ -2,6 +2,9 @@ import { HarnessError } from './io.mjs';
 export const VM_ROOT = '/opt/c001';
 export const VM_NODE = `${VM_ROOT}/node/bin/node`;
 export const GUEST = `${VM_ROOT}/experiments/workstation/candidate-001/guest.mjs`;
+export const KWOK_WORKDIR = '/root/.kwok/clusters/c001';
+export const ETCD_DATA_DIR = `${KWOK_WORKDIR}/etcd`;
+export const EFFECTIVE_CONFIG = `${VM_ROOT}/effective-config.json`;
 
 export function launchArgs(config, name) {
   if (!/^tw-c001-[a-f0-9]{16}$/u.test(name)) throw new HarnessError('vm_name', 'VM identity');

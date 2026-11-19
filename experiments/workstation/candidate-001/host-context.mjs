@@ -1,12 +1,13 @@
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { deadline, readBounded } from './io.mjs';
+import { KWOK_WORKDIR } from './vm-config.mjs';
 
 export const HOST_CONTEXT_KEYS = ['load1_start', 'load1_end',
   'psi_cpu_some_avg10_start', 'psi_cpu_some_avg10_end',
   'psi_io_some_avg10_start', 'psi_io_some_avg10_end',
-  'psi_io_full_avg10_start', 'psi_io_full_avg10_end', 'etcd_slow_apply_count'];
-export const ETCD_LOG = '/root/.kwok/clusters/c001/logs/etcd.log';
+  'psi_io_full_avg10_start', 'psi_io_full_avg10_end', 'etcd_slow_apply_count', 'etcd_db_bytes', 'etcd_storage'];
+export const ETCD_LOG = `${KWOK_WORKDIR}/logs/etcd.log`;
 
 function number(text) {
   if (typeof text !== 'string' || !/^\d+(?:\.\d+)?$/u.test(text)) return null;
@@ -34,8 +35,11 @@ export async function sampleHost(read = readBounded) {
   return parseHostSample(...values);
 }
 
-export function hostContext(start, end, count = null) {
-  const result = { etcd_slow_apply_count: count };
+export function hostContext(start, end, count = null, replay = null) {
+  const bytes = replay?.etcd_db_bytes;
+  const result = { etcd_slow_apply_count: count,
+    etcd_db_bytes: Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : null,
+    etcd_storage: ['disk', 'tmpfs'].includes(replay?.etcd_storage) ? replay.etcd_storage : null };
   for (const key of ['load1', 'psi_cpu_some_avg10', 'psi_io_some_avg10', 'psi_io_full_avg10']) {
     result[`${key}_start`] = start?.[key] ?? null; result[`${key}_end`] = end?.[key] ?? null;
   }

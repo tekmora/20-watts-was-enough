@@ -1,9 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadConfig, validateConfig } from './config.mjs';
+import { loadConfig, validateConfig, validateEtcdStorage, withEtcdStorage } from './config.mjs';
 import { readBounded } from './io.mjs';
 
 const config = await loadConfig();
+test('config: etcd storage enum and tmpfs MiB boundaries', () => {
+  assert.equal(config.cluster.etcd_storage, 'disk'); assert.equal(config.bounds.etcd_tmpfs_MiB, 3072);
+  for (const storage of ['disk', 'tmpfs']) {
+    for (const size of [512, 3072, 4096]) {
+      assert.doesNotThrow(() => validateEtcdStorage({ etcd_storage: storage }, { etcd_tmpfs_MiB: size }));
+    }
+    assert.equal(withEtcdStorage(config, storage).cluster.etcd_storage, storage);
+  }
+  for (const storage of [undefined, null, '', 'TMPFS', 'other', 1]) {
+    assert.throws(() => validateEtcdStorage({ etcd_storage: storage }, config.bounds), /cluster.etcd_storage/);
+    assert.throws(() => validateConfig({ ...config, cluster: { ...config.cluster, etcd_storage: storage } }), /cluster.etcd_storage/);
+  }
+  for (const size of [511, 4097, 512.5, Number.MAX_SAFE_INTEGER, Infinity, '3072', null]) {
+    assert.throws(() => validateEtcdStorage(config.cluster, { etcd_tmpfs_MiB: size }), /bounds.etcd_tmpfs_MiB/);
+    assert.throws(() => validateConfig({ ...config, bounds: { ...config.bounds, etcd_tmpfs_MiB: size } }), /bounds.etcd_tmpfs_MiB/);
+  }
+  const override = withEtcdStorage(config, 'tmpfs');
+  assert.throws(() => validateConfig(override), /frozen parameters/);
+  assert.throws(() => withEtcdStorage({ ...config, analysis: {} }, 'tmpfs'), /frozen parameters/);
+  assert.equal(config.cluster.etcd_storage, 'disk'); assert.ok(Object.isFrozen(override.cluster));
+});
 test('config: frozen pins, units, missing and unknown keys, rates boundary', () => {
   assert.equal(config.vm.memory_GiB, 8);
   assert.equal(config.pins.kwokctl.version, 'v0.8.0');

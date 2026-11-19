@@ -524,7 +524,9 @@
         "psi_io_some_avg10_end",
         "psi_io_full_avg10_start",
         "psi_io_full_avg10_end",
-        "etcd_slow_apply_count"
+        "etcd_slow_apply_count",
+        "etcd_db_bytes",
+        "etcd_storage"
       ],
       "properties": {
         "load1_start": {
@@ -624,6 +626,25 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "etcd_db_bytes": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "etcd_storage": {
+          "enum": [
+            "disk",
+            "tmpfs",
+            null
           ]
         }
       },
