@@ -6,7 +6,7 @@ import { Readable, PassThrough } from 'node:stream';
 import { EventEmitter } from 'node:events';
 import { readBounded, writeExclusive, sha256, deadline } from './io.mjs';
 import { hashFile, downloadPin, copyAuditSegment } from './files.mjs';
-import { startBounded, runBounded } from './process.mjs';
+import { startBounded, runBounded, stderrTail } from './process.mjs';
 const io = (operation) => deadline(operation, 1000, 'test I/O');
 async function temporary() {
   await io(() => mkdir('.workingdir', { recursive: true }));
@@ -102,4 +102,25 @@ test('subprocess: duplicate close events cannot repeat cleanup', async () => {
   const f = fakeProcess((c) => { c.emit('close', 0, null); c.emit('close', 0, null); });
   await runBounded('/fake', [], f.options);
   assert.deepEqual(f.kills, ['SIGKILL']);
+});
+
+test('subprocess: real nonzero child retains the last 2000 stderr bytes; success has no tail', { timeout: 15000 }, async () => {
+  for (const bytes of [0, 1999, 2000, 5000]) {
+    const text = bytes ? 'x'.repeat(Math.max(0, bytes - 4)) + 'TAIL'.slice(0, bytes) : '';
+    await assert.rejects(runBounded(process.execPath,
+      ['-e', `process.stderr.write(${JSON.stringify(text)}, () => { process.exitCode = 3; });`],
+      { timeoutMs: 2000, outputCap: 10000 }), (error) => {
+      assert.equal(error.code, 'subprocess_exit'); assert.equal(error.exit_code, 3);
+      assert.equal(error.stderr_tail, text.slice(-2000));
+      assert.ok(Buffer.byteLength(error.stderr_tail) <= 2000);
+      return true;
+    });
+  }
+  const good = await runBounded(process.execPath, ['-e', 'process.stderr.write("success")'], { timeoutMs: 2000 });
+  assert.equal(good.code, 0); assert.equal(good.stderr.toString(), 'success');
+  assert.equal(Object.hasOwn(good, 'stderr_tail'), false);
+  assert.equal(stderrTail('é'.repeat(1000)), 'é'.repeat(1000));
+  assert.ok(Buffer.byteLength(stderrTail('🦠'.repeat(1000) + 'TAIL')) <= 2000);
+  assert.ok(stderrTail(Buffer.alloc(5000, 255)).endsWith('\ufffd'));
+  assert.ok(Buffer.byteLength(stderrTail(Buffer.alloc(5000, 255))) <= 2000);
 });

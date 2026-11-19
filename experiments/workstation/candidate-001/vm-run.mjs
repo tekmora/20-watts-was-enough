@@ -30,6 +30,19 @@ export function parseArgs(argv) {
 
 function errorReason(error) { return error instanceof HarnessError ? error.code : (error.code ?? 'operational_failure'); }
 
+function reportFailure(id, error) {
+  const fields = { id: String(id).slice(0, 128), code: String(errorReason(error)).slice(0, 64),
+    message: String(error.message).slice(0, 1000), guest_cause_code: error.guest_cause_code == null ? null : String(error.guest_cause_code).slice(0, 64),
+    stderr_tail: String(error.stderr_tail ?? '').slice(-2000) };
+  let line = JSON.stringify(fields);
+  for (let trim = 0; trim < 3 && line.length > 4096; trim += 1) {
+    fields.message = fields.message.slice(0, Math.floor(fields.message.length / 2));
+    fields.stderr_tail = fields.stderr_tail.slice(Math.ceil(fields.stderr_tail.length / 2));
+    line = JSON.stringify(fields);
+  }
+  console.error(line);
+}
+
 export async function deleteVm(runner, name) {
   if (!/^tw-c001-[a-f0-9]{16}$/u.test(name)) throw new HarnessError('vm_name', 'delete refused');
   const listed = await runner('incus', ['list', name, '--format', 'json'], { timeoutMs: 10000 });
@@ -86,7 +99,10 @@ async function runCells(block, context, cell, save) {
       await deadline((signal) => cell({ ...context, signal,
         runner: boundedRunner(context.runner, clock, cellEnd, signal) }, block, planned),
       config.bounds.cell_wall_s * 1000, 'cell wall deadline');
-    } catch (error) { healthy = false; await save(context, block, planned, null, cellFailureStatus(error), errorReason(error)); }
+    } catch (error) {
+      healthy = false; reportFailure(planned.id, error);
+      await save(context, block, planned, null, cellFailureStatus(error), errorReason(error));
+    }
   }
 }
 
@@ -105,6 +121,7 @@ export async function runBlock(block, context, operations = {}) {
   } catch (error) {
     setupFailure = error;
     if (ready) throw error;
+    reportFailure(block.id ?? `n${block.n}-${block.heterogeneity}-seed${block.seed}`, error);
     for (const planned of block.cells) await save(context, block, planned, null, 'not_run', errorReason(error));
   } finally {
     try { await deleteVm(context.runner, context.name); }
@@ -140,6 +157,7 @@ async function raiseGuestFailure(context, cell, directory, original) {
     || !/^[A-Za-z0-9_-]{1,64}$/u.test(record.code)) throw new HarnessError('guest_failure_invalid', 'invalid guest failure record');
   const error = new HarnessError(record.code, 'VM cell failed', { cause: original });
   error.guest_cause_code = record.cause_code;
+  error.stderr_tail = original.stderr_tail;
   throw error;
 }
 
@@ -233,8 +251,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.error(`${argv[0]}: not implemented in the harness slice`);
     process.exitCode = 1;
   } else {
-    runProfile(parseArgs(argv)).then(({ outputs }) => {
+    Promise.resolve().then(() => runProfile(parseArgs(argv))).then(({ outputs }) => {
       if (outputs.some((r) => r.status !== 'completed')) process.exitCode = 1;
-    }).catch((error) => { console.error(error.code ?? error.message); process.exitCode = 1; });
+    }).catch((error) => { console.error(`${errorReason(error)}: ${error.message}`); process.exitCode = 1; });
   }
 }

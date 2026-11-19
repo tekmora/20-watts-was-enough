@@ -17,6 +17,7 @@ The frozen image fingerprint, eight vCPUs, 8 GiB memory and 20 GiB disk are in
 [`harness.config.json`](harness.config.json). No kubelet or container-based
 cluster runs on the host. The host's existing Kubernetes configuration is never
 used. Generated cluster certificates stay inside the VM.
+The pins include Node's `.tar.gz` archive and the `libjansson4`, `libnftnl11`, `libnftables1` and `nftables` Debian packages from `snapshot.debian.org`.
 
 Inside the VM, KWOK uses its binary runtime and the pinned API server,
 controller manager and etcd. `kubectlBinary` is a local pinned path in the
@@ -33,6 +34,7 @@ Ready. KWOK maintains those nodes. The replay uses loopback HTTPS with the VM's
 embedded CA and client certificate/key, a monotonic arrival clock and at most
 64 active pod requests. A pod watch supplies observed binding targets and
 schedules deletion at observed bind plus lifetime. Every request has a deadline.
+After a server close, the pod watch resumes from its last seen resourceVersion at most 32 times within the cell deadline; HTTP 410 or an ERROR event still faults the cell.
 
 ## Development commands
 
@@ -162,7 +164,7 @@ node --test --experimental-test-isolation=none --test-concurrency=1 experiments/
 
 Tests use Node built-ins and the shared workstation helpers. Schema compilation
 uses `lib/ajv.mjs`; that one test reports a skip when installed npm dependencies
-are absent. No test launches Incus or performs a network request.
+are absent. No test launches Incus; one HTTP framing test uses a bounded loopback socket.
 
 CLI details were checked against the SHA-256-pinned KWOK v0.8.0 binary's help and
 installed Incus help. The requested `--disable-kube-scheduler` spelling remains

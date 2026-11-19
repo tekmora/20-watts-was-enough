@@ -53,9 +53,34 @@
     "node": {
       "version": "v26.13.0",
       "platform": "linux-x64",
-      "sha256": "d28a96af6c38596f6d9d97c0ee531c13d238d757742387d1928de822d959e997",
-      "url": "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz",
-      "member": "node-v26.13.0-linux-x64/bin/node"
+      "sha256": "5848553868b402d3fabb5b09270649977780a390f832155721025a08b5104455",
+      "url": "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.gz",
+      "member": "node-v26.13.0-linux-x64/bin/node",
+      "member_sha256": "0adde40d1b7dfa57c8bc83cbc319758c3ec6ebba21363bb2fa752ea6b267ad1b"
+    },
+    "libjansson4": {
+      "version": "2.14-2+b3",
+      "platform": "amd64",
+      "sha256": "60707a62fe6c1228c3389b12a13ca4efd76defc5532473e547a29e99cf7d2a6e",
+      "url": "https://snapshot.debian.org/file/863b42d49fe03ddab657301ee6c8f4a066b3bcdf/libjansson4_2.14-2%2Bb3_amd64.deb"
+    },
+    "libnftnl11": {
+      "version": "1.2.9-1",
+      "platform": "amd64",
+      "sha256": "1b3eae46bfb9c6ab44e404797fb45278045f926d73974a84097ad47a3e27d983",
+      "url": "https://snapshot.debian.org/file/82db7be68531fa062001b57dfaee8cc100989bd2/libnftnl11_1.2.9-1_amd64.deb"
+    },
+    "libnftables1": {
+      "version": "1.1.3-1",
+      "platform": "amd64",
+      "sha256": "c7cbee3dce8452ae5c3c4269f6f52e96b896d36a46ea3c490e0e11e8ff359896",
+      "url": "https://snapshot.debian.org/file/4db1c5622a1010bb315eb437b45c4178cd121164/libnftables1_1.1.3-1_amd64.deb"
+    },
+    "nftables": {
+      "version": "1.1.3-1",
+      "platform": "amd64",
+      "sha256": "2ddfa61baaf3a76e2c499db9e521ba6affb226f85af0b6fef739f346ac5f0c39",
+      "url": "https://snapshot.debian.org/file/56d70bf0da71c8b307fc08a1d38053bb3f325a12/nftables_1.1.3-1_amd64.deb"
     }
   },
   "vm": {

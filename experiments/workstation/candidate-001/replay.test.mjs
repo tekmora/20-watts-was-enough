@@ -2,6 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
+import http from 'node:http';
+import net from 'node:net';
+import { once } from 'node:events';
+import { setImmediate as turn } from 'node:timers/promises';
 import { nodeObject, podObject, createNodes, replayTrace, lagSummary, kubeTransport } from './replay.mjs';
 const pod = { name: 'c001-x-0', cpu_m: 250, memory_Mi: 512, arrival_s: 0, lifetime_s: .02 };
 const node = { name: 'n', cpu_m: 32000, memory_Mi: 262144, pods_count: 110 };
@@ -123,4 +127,203 @@ test('replay: HTTPS request/stream adapter, deadlines and VM-origin boundary wit
     await assert.rejects(api.request('GET', '/api', undefined, 0), /request_bounds/);
     await assert.rejects(api.request('GET', '//example.com/api', undefined, 100), /request_origin/);
   } finally { api.close(); }
+});
+
+
+test('replay: DELETE JSON framing preserves the next GET on one loopback keep-alive socket', { timeout: 10000 }, async () => {
+  const sockets = new Set(), parsed = [], errors = []; let connections = 0;
+  const server = net.createServer((socket) => {
+    sockets.add(socket); connections += 1;
+    socket.setTimeout(2000, () => socket.destroy());
+    socket.on('close', () => sockets.delete(socket)); socket.on('error', (error) => errors.push(error));
+    let pending = Buffer.alloc(0);
+    socket.on('data', (chunk) => {
+      pending = Buffer.concat([pending, chunk]);
+      if (pending.length > 65536) { socket.destroy(); return; }
+      for (let message = 0; message < 16; message += 1) {
+        const end = pending.indexOf('\r\n\r\n'); if (end < 0) return;
+        const head = pending.subarray(0, end).toString('utf8');
+        if (!/^(DELETE|GET) \S+ HTTP\/1\.1\r\n/u.test(head)) {
+          socket.end('HTTP/1.1 400 Bad Request\r\nContent-Length: 3\r\nConnection: close\r\n\r\nbad'); return;
+        }
+        const length = Number(head.match(/\r\ncontent-length: (\d+)/iu)?.[1] ?? 0);
+        if (pending.length < end + 4 + length) return;
+        parsed.push({ head, body: pending.subarray(end + 4, end + 4 + length).toString('utf8') });
+        pending = pending.subarray(end + 4 + length);
+        socket.write('HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\n{}');
+      }
+      socket.destroy(new Error('fixture message cap'));
+    });
+  });
+  server.maxConnections = 1;
+  const agent = new http.Agent({ keepAlive: true, maxSockets: 1 }); let api;
+  try {
+    server.listen(0, '127.0.0.1'); await once(server, 'listening');
+    const document = transportDocument(), port = server.address().port;
+    document.clusters[0].cluster.server = `https://127.0.0.1:${port}`;
+    api = kubeTransport(document, { request: (url, options, callback) => http.request({
+      hostname: '127.0.0.1', port, method: options.method, path: url.pathname + url.search,
+      headers: options.headers, signal: options.signal, agent }, callback) });
+    const body = { kind: 'DeleteOptions', note: 'é🦠', gracePeriodSeconds: 0 }, payload = JSON.stringify(body);
+    assert.equal((await api.request('DELETE', '/api/v1/namespaces/default/pods', body, 2000)).code, 200);
+    assert.match(parsed[0].head, new RegExp(`\\r\\ncontent-length: ${Buffer.byteLength(payload)}(?:\\r\\n|$)`, 'iu'));
+    assert.equal(parsed[0].body, payload);
+    assert.equal((await api.request('GET', '/api/v1/namespaces/default/pods?limit=1', undefined, 2000)).code, 200);
+    assert.match(parsed[1].head, /^GET \/api\/v1\/namespaces\/default\/pods\?limit=1 HTTP\/1\.1/u);
+    assert.equal(parsed[1].body, ''); assert.equal(parsed.length, 2); assert.equal(connections, 1);
+    assert.deepEqual(errors, []);
+  } finally {
+    api?.close(); agent.destroy();
+    for (const socket of sockets) socket.destroy();
+    if (server.listening) await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+test('replay: every JSON body gets byte length, absent bodies omit it, serialisation occurs once', async () => {
+  const calls = [];
+  const api = kubeTransport(transportDocument(), { request: (_url, options, receive) => {
+    const req = new EventEmitter(); req.end = (payload) => queueMicrotask(() => {
+      calls.push({ options, payload });
+      const response = new PassThrough(); response.statusCode = 200; receive(response); response.end('{}');
+    }); return req;
+  } });
+  try {
+    let serialisations = 0;
+    const body = { toJSON() { serialisations += 1; return 'é'; } };
+    for (const method of ['POST', 'PATCH', 'DELETE', 'GET']) {
+      await api.request(method, '/api', body, 1000);
+      assert.equal(calls.at(-1).options.headers['content-length'], Buffer.byteLength(calls.at(-1).payload));
+    }
+    assert.equal(serialisations, 4);
+    await api.request('DELETE', '/api', null, 1000);
+    assert.equal(calls.at(-1).options.headers['content-length'], 4);
+    await api.request('GET', '/api', undefined, 1000);
+    assert.equal(Object.hasOwn(calls.at(-1).options.headers, 'content-length'), false);
+  } finally { api.close(); }
+});
+
+function watchFixture(streams) {
+  const calls = [], requests = []; let index = 0, time = 0;
+  const request = (url, options, receive) => {
+    const response = new PassThrough(), req = new EventEmitter(); requests.push(req);
+    const watching = url.searchParams.get('watch') === 'true';
+    const script = watching ? streams[index++] : null;
+    if (watching) { assert.ok(script, 'unexpected watch reopen'); calls.push({ url, options }); }
+    response.statusCode = script?.status ?? (options.method === 'POST' ? 201 : 200);
+    req.end = () => queueMicrotask(() => {
+      receive(response);
+      if (!watching) response.end(JSON.stringify({ metadata: { resourceVersion: '1' }, items: [] }));
+      else {
+        for (const chunk of script.chunks ?? [(script.events ?? []).map((event) => JSON.stringify(event) + '\n').join('')]) response.write(chunk);
+        if (script.close) response.end();
+      }
+    });
+    req.destroy = () => response.destroy(); return req;
+  };
+  const api = kubeTransport(transportDocument(), { request });
+  const clock = { now: () => time, wall: () => '2026-11-19T12:00:00.000Z',
+    wait: async (ms) => { await turn(); time += ms; } };
+  return { api, calls, clock, close() { api.close(); for (const req of requests) req.destroy(); } };
+}
+function watchEvent(version, name = 'irrelevant', type = 'MODIFIED') {
+  return { type, object: { metadata: { resourceVersion: version, name }, spec: { nodeName: 'n' } } };
+}
+
+test('replay: clean watch close resumes from the last event and completes placements', { timeout: 5000 }, async () => {
+  const f = watchFixture([{ events: [watchEvent('2'), watchEvent('3')], close: true }, { events: [watchEvent('4', pod.name)] }]);
+  try {
+    const result = await replayTrace({ pods: [pod] }, f.api, { clock: f.clock, window_s: .1, drain_s: 0 });
+    assert.equal(f.calls.length, 2); assert.equal(f.calls[1].url.searchParams.get('resourceVersion'), '3');
+    assert.ok(f.calls.every((c) => c.url.searchParams.get('allowWatchBookmarks') === 'true'));
+    assert.ok(f.calls.every((c) => c.options.signal));
+    assert.equal(result.watch_resumes, 1); assert.equal(result.placements[pod.name].nodeName, 'n');
+  } finally { f.close(); }
+});
+
+test('replay: BOOKMARK advances resume version without observing a binding', { timeout: 5000 }, async () => {
+  const f = watchFixture([{ events: [watchEvent('7', pod.name, 'BOOKMARK')], close: true }, { events: [] }]);
+  try {
+    const result = await replayTrace({ pods: [pod] }, f.api, { clock: f.clock, window_s: .1, drain_s: 0 });
+    assert.equal(f.calls[1].url.searchParams.get('resourceVersion'), '7');
+    assert.deepEqual(result.placements, {}); assert.equal(result.watch_resumes, 1);
+  } finally { f.close(); }
+});
+
+test('replay: watch refuses HTTP 410/non-200, ERROR events and malformed partial lines', { timeout: 5000 }, async () => {
+  for (const [script, code] of [[{ status: 410 }, 'watch_status'], [{ status: 503 }, 'watch_status'],
+    [{ events: [{ type: 'ERROR', object: { code: 410 } }] }, 'watch_error'], [{ chunks: ['{"type":'], close: true }, 'watch_closed']]) {
+    const f = watchFixture([{ events: [watchEvent('2')], close: true }, script]);
+    try {
+      await assert.rejects(replayTrace({ pods: [pod] }, f.api, { clock: f.clock, window_s: .1, drain_s: 0 }),
+        (error) => error.code === code);
+      assert.equal(f.calls.length, 2);
+    } finally { f.close(); }
+  }
+});
+
+test('replay: 32 clean closes resume; the 33rd close faults at the per-cell cap', { timeout: 5000 }, async () => {
+  for (const closes of [0, 32, 33]) {
+    const streams = Array.from({ length: closes }, (_, i) => ({ events: [watchEvent(String(i + 2))], close: true }));
+    streams.push({ events: [watchEvent('100', pod.name)] });
+    const f = watchFixture(streams);
+    try {
+      const run = replayTrace({ pods: [pod] }, f.api, { clock: f.clock, window_s: .1, drain_s: 0 });
+      if (closes === 33) await assert.rejects(run, (error) => error.code === 'watch_closed');
+      else { const result = await run; assert.equal(result.watch_resumes, closes); assert.ok(result.placements[pod.name]); }
+      assert.equal(f.calls.length, Math.min(closes + 1, 33));
+    } finally { f.close(); }
+  }
+});
+
+test('replay: watch line and event caps survive a stream reopen', { timeout: 10000 }, async () => {
+  const chunk = '{"type":"BOOKMARK","object":{}}\n'.repeat(500001);
+  for (const streams of [[{ chunks: [chunk], close: true }, { chunks: [chunk] }], [{ chunks: ['x'.repeat(1048577)] }]]) {
+    const f = watchFixture(streams);
+    try {
+      const watch = f.api.watch('/api/v1/pods?watch=true&resourceVersion=1', () => assert.fail('bookmark'), 5000);
+      await assert.rejects(watch.done, (error) => error.code === 'watch_cap');
+      watch.stop(); assert.ok(f.calls.length <= 2);
+    } finally { f.close(); }
+  }
+});
+
+
+test('replay: clean close at the cell deadline cannot reopen; stop prevents reopens', { timeout: 5000 }, async () => {
+  for (const stop of [false, true]) {
+    const f = watchFixture([{ events: [watchEvent('2')], close: true }]);
+    try {
+      let time = 0, watch;
+      watch = f.api.watch('/api/v1/pods?watch=true&resourceVersion=1', () => {
+        if (stop) watch.stop(); else time = 10;
+      }, 1000, { deadlineMs: 10, now: () => time });
+      if (stop) await watch.done;
+      else await assert.rejects(watch.done, (error) => error.code === 'watch_closed' && /deadline/u.test(error.message));
+      assert.equal(f.calls.length, 1); assert.equal(watch.resumes, 0);
+    } finally { f.close(); }
+  }
+});
+
+test('replay: watch preserves origin and deadline validation without making a request', async () => {
+  const api = kubeTransport(transportDocument(), { request: () => assert.fail('must refuse before request') });
+  try {
+    for (const [path, timeout, code] of [['//example.com/api', 1000, 'request_origin'], ['/api', 0, 'request_bounds']]) {
+      const watch = api.watch(path, () => {}, timeout);
+      await assert.rejects(watch.done, (error) => error.code === code);
+      assert.equal(watch.resumes, 0); watch.stop();
+    }
+  } finally { api.close(); }
+});
+
+
+test('replay: watch byte cap is per cell, including the exact 64 MiB boundary', { timeout: 15000 }, async () => {
+  const base = { type: 'BOOKMARK', object: {}, padding: '' };
+  const padding = 'x'.repeat(1048576 - Buffer.byteLength(JSON.stringify(base)) - 1);
+  const line = JSON.stringify({ ...base, padding }) + '\n';
+  assert.equal(Buffer.byteLength(line), 1048576);
+  const f = watchFixture([{ chunks: [line.repeat(32)], close: true }, { chunks: [line.repeat(32), ' '] }]);
+  try {
+    const watch = f.api.watch('/api/v1/pods?watch=true&resourceVersion=1', () => assert.fail('bookmark'), 10000);
+    await assert.rejects(watch.done, (error) => error.code === 'watch_cap' && /byte cap/u.test(error.message));
+    assert.equal(f.calls.length, 2); assert.equal(watch.resumes, 1); watch.stop();
+  } finally { f.close(); }
 });

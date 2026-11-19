@@ -1,6 +1,13 @@
 import { spawn } from 'node:child_process';
 import { HarnessError } from './io.mjs';
 
+export function stderrTail(bytes) {
+  const utf8 = Buffer.from(Buffer.from(bytes).subarray(-2000).toString('utf8'));
+  let start = Math.max(0, utf8.length - 2000);
+  for (let skip = 0; skip < 3 && start < utf8.length && (utf8[start] & 0xc0) === 0x80; skip += 1) start += 1;
+  return utf8.subarray(start).toString('utf8');
+}
+
 function killGroup(child, signal) {
   if (!Number.isInteger(child.pid) || child.pid <= 1) return;
   try { process.kill(-child.pid, signal); }
@@ -27,7 +34,7 @@ export function startBounded(file, argv, options) {
     abortSignal?.addEventListener('abort', abort, { once: true });
     if (abortSignal?.aborted) abort();
     const timer = setTimeout(() => stop(new HarnessError('subprocess_timeout', 'command deadline')), timeoutMs);
-    child.on('error', (cause) => { failure = new HarnessError('subprocess_spawn', 'command start failed', { cause }); });
+    child.on('error', (cause) => { failure = new HarnessError('subprocess_spawn', `${file}: command start failed`, { cause }); });
     for (const channel of ['stdout', 'stderr']) child[channel].on('data', (chunk) => {
       total += chunk.length;
       if (total > outputCap) stop(new HarnessError('subprocess_output_cap', 'combined output cap'));
@@ -40,8 +47,10 @@ export function startBounded(file, argv, options) {
       killImpl(child, 'SIGKILL');
       if (failure) reject(failure);
       else if (code !== 0 && !expectedStop) {
-        const error = new HarnessError('subprocess_exit', `exit ${code}, signal ${signal}`);
-        error.exit_code = code; error.signal = signal; reject(error);
+        const error = new HarnessError('subprocess_exit', `${file}: exit ${code}, signal ${signal}`);
+        error.exit_code = code; error.signal = signal;
+        error.stderr_tail = stderrTail(Buffer.concat(chunks.stderr));
+        reject(error);
       }
       else resolve({ stdout: Buffer.concat(chunks.stdout), stderr: Buffer.concat(chunks.stderr), code, signal });
     });

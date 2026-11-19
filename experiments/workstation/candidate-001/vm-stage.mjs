@@ -7,6 +7,7 @@ import { deadline, readBounded, writeExclusive, sha256, HarnessError } from './i
 import { downloadPin } from './files.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
+const NFT_DEBS = ['libjansson4', 'libnftnl11', 'libnftables1', 'nftables'];
 const OWN_FILES = ['config.mjs', 'config.identity.json', 'harness.config.json', 'io.mjs', 'process.mjs',
   'files.mjs', 'guest.mjs', 'replay.mjs', 'cpu.mjs', 'vm-config.mjs', 'audit-metrics.mjs',
   'trace.mjs', 'plan.mjs', 'vm-run.mjs', 'vm-stage.mjs', 'calibrate.mjs', 'freeze.mjs', 'contract.mjs',
@@ -43,11 +44,11 @@ export async function prepareVm(context, block) {
   const run = (args, timeoutMs = 30000) => runner('incus', args, { timeoutMs });
   const guest = (args, timeoutMs = 30000) => run(['exec', name, '--cwd', VM_ROOT, '--', ...args], timeoutMs);
   const push = (source, target, mode = '0644') => run(['file', 'push', '-p', '--mode', mode, source, `${name}${target}`]);
-  await guest(['mkdir', '-p', `${VM_ROOT}/bin`, `${VM_ROOT}/node`, `${VM_ROOT}/traces`, `${VM_ROOT}/cells`]);
+  await run(['exec', name, '--', 'mkdir', '-p', `${VM_ROOT}/bin`, `${VM_ROOT}/node`, `${VM_ROOT}/traces`, `${VM_ROOT}/cells`]);
   const image = await run(['config', 'get', name, 'volatile.base_image']);
   if (image.stdout.toString().trim() !== config.vm.image_fingerprint) throw new HarnessError('image_mismatch', 'VM base fingerprint');
   for (const pin of pins) {
-    const suffix = { etcd: '.tar.gz', node: '.tar.xz' }[pin.name] ?? '';
+    const suffix = NFT_DEBS.includes(pin.name) ? '.deb' : { etcd: '.tar.gz', node: '.tar.gz' }[pin.name] ?? '';
     const target = `${VM_ROOT}/bin/${pin.name}${suffix}`;
     await push(pin.path, target, '0755');
     await runner('incus', ['exec', name, '--', 'sha256sum', '--check', '-'],
@@ -79,7 +80,12 @@ async function unpackPins(context, guest) {
   await guest(['tar', '-xzf', `${VM_ROOT}/bin/etcd.tar.gz`, '-C', `${VM_ROOT}/bin`, '--strip-components=1', config.pins.etcd.member]);
   // Tar source and extracted member must have different names.
   await check(config.pins.etcd.member_sha256, `${VM_ROOT}/bin/etcd`);
-  await guest(['tar', '-xJf', `${VM_ROOT}/bin/node.tar.xz`, '-C', `${VM_ROOT}/node`, '--strip-components=1', config.pins.node.member]);
+  await guest(['tar', '-xzf', `${VM_ROOT}/bin/node.tar.gz`, '-C', `${VM_ROOT}/node`, '--strip-components=1', config.pins.node.member]);
+  await check(config.pins.node.member_sha256, VM_NODE);
   const version = await guest([VM_NODE, '--version']);
   if (version.stdout.toString().trim() !== config.pins.node.version) throw new HarnessError('node_mismatch', 'VM replay Node version');
+  await guest(['dpkg', '-i', ...NFT_DEBS.map((key) => `${VM_ROOT}/bin/${key}.deb`)], 120000);
+  const nft = await guest(['nft', '--version']);
+  const expected = `v${config.pins.nftables.version.split('-')[0]}`;
+  if (!nft.stdout.toString().split(/\s+/u).includes(expected)) throw new HarnessError('nft_mismatch', `VM nftables version requires ${expected}`);
 }

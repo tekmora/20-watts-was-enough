@@ -3,13 +3,14 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { mkdir, mkdtemp, rm, readFile, readdir } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { resolve, posix } from 'node:path';
 import { loadConfig } from './config.mjs';
 import { parseArgs, runBlock, deleteVm, saveCell, runProfile } from './vm-run.mjs';
 import { launchArgs, clusterArgs, kwokConfig, schedulerConfig, nftRule, holderUid } from './vm-config.mjs';
 import { planBlocks } from './plan.mjs';
 import { prepareVm, stageSources, stagePins } from './vm-stage.mjs';
 import { HarnessError, deadline, writeExclusive } from './io.mjs';
+import { runReplica, reportGuestFailure } from './guest.mjs';
 const config = await loadConfig();
 const name = 'tw-c001-0123456789abcdef';
 const block = planBlocks(config, 'smoke')[0];
@@ -114,22 +115,22 @@ test('VM staging: every pushed pin and source checked; tar member and Node ident
     c.directory = directory; c.sources = await stageSources(directory);
     assert.ok(c.sources.some((source) => source.relative === 'experiments/workstation/candidate-001/contract.mjs'));
     c.pins = Object.entries(config.pins).map(([key, pin]) => ({ ...pin, name: key, path: '/fake-pinned-input' }));
-    c.runner = async (file, argv, options) => {
-      c.calls.push({ file, argv, options });
-      const text = argv.includes('volatile.base_image') ? config.vm.image_fingerprint : argv.includes('--version') ? 'v26.13.0' : '';
-      return { stdout: Buffer.from(text) };
-    };
+    c.runner = stagingRunner(c);
     await prepareVm(c, { ...block, nodes: [] });
     const checks = c.calls.filter((call) => call.argv.includes('sha256sum'));
-    assert.equal(checks.length, c.pins.length + c.sources.length + 4);
+    assert.equal(checks.length, c.pins.length + c.sources.length + 5);
     assert.ok(checks.every((call) => /^[a-f0-9]{64}  \/opt\/c001\//u.test(call.options.input)));
     assert.ok(c.calls.some((call) => call.argv.includes('/opt/c001/bin/etcd.tar.gz')));
+    for (const key of ['libjansson4', 'libnftnl11', 'libnftables1', 'nftables']) {
+      assert.ok(c.calls.some((call) => call.argv[0] === 'file' && call.argv.includes(`${name}/opt/c001/bin/${key}.deb`)));
+      assert.ok(checks.some((call) => call.options.input === `${config.pins[key].sha256}  /opt/c001/bin/${key}.deb\n`));
+    }
     const bad = { ...c, runner: async () => ({ stdout: Buffer.from('wrong-image') }) };
     await assert.rejects(prepareVm(bad, { ...block, nodes: [] }), /image_mismatch/);
     const pinDir = resolve(directory, 'fake-download');
     await assert.rejects(stagePins(config, pinDir, async () => { throw new HarnessError('pin_mismatch', 'planted'); }), /pin_mismatch/);
     const staged = await stagePins(config, resolve(directory, 'pins-pass'), async (_pin, path) => writeExclusive(path, 'fake-download'));
-    assert.equal(staged.length, 8);
+    assert.equal(staged.length, Object.keys(config.pins).length);
     await assert.rejects(stageSources(directory), /EEXIST/);
   } finally { await io(() => rm(directory, { recursive: true })); }
 });
@@ -176,13 +177,17 @@ test('VM teardown: independent owner marker required even for an exact name', as
 
 test('VM cell: guest bound failure survives the Incus exit wrapper', async () => {
   const directory = await temporary(), c = { ...context(), directory };
+  const logs = [], originalError = console.error;
+  console.error = (line) => logs.push(line);
   try {
     await io(() => mkdir(resolve(directory, 'cells')));
     const original = c.runner;
     c.runner = async (file, argv, options) => {
-      if (argv.includes('cell')) throw new HarnessError('subprocess_exit', 'guest command failed');
+      if (argv.includes('cell')) {
+        const error = new HarnessError('subprocess_exit', 'guest command failed'); error.stderr_tail = 'guest diagnostic tail'; throw error;
+      }
       if (argv[0] === 'file' && argv[1] === 'pull') {
-        await writeExclusive(argv.at(-1), JSON.stringify({ schema: 1, code: 'subprocess_output_cap', cause_code: null }));
+        await writeExclusive(argv.at(-1), JSON.stringify({ schema: 1, code: 'subprocess_output_cap', cause_code: 'ENOENT' }));
         return { stdout: Buffer.alloc(0) };
       }
       return original(file, argv, options);
@@ -190,6 +195,125 @@ test('VM cell: guest bound failure survives the Incus exit wrapper', async () =>
     await runBlock({ ...block, cells: block.cells.slice(0, 1) }, c, { prepare: async () => {} });
     assert.equal(c.outputs[0].status, 'not_run');
     assert.equal(c.outputs[0].reason, 'subprocess_output_cap');
+    assert.equal(JSON.parse(logs[0]).stderr_tail, 'guest diagnostic tail');
+    assert.equal(JSON.parse(logs[0]).guest_cause_code, 'ENOENT');
     assert.equal(c.calls.at(-1).argv[0], 'delete');
+  } finally { console.error = originalError; await io(() => rm(directory, { recursive: true })); }
+});
+
+function stagingRunner(c, { nodeVersion = config.pins.node.version, nftVersion = 'nftables v1.1.3 (Commodore Bullmoose)' } = {}) {
+  const dirs = new Set(['/']);
+  return async (file, argv, options) => {
+    c.calls.push({ file, argv, options });
+    const cwd = argv.indexOf('--cwd'), command = argv.slice(argv.indexOf('--') + 1);
+    if (cwd >= 0 && !dirs.has(argv[cwd + 1])) {
+      const error = new HarnessError('subprocess_exit', 'cwd does not exist'); error.exit_code = 127; throw error;
+    }
+    if (argv[0] === 'exec' && command[0] === 'mkdir') {
+      for (const path of command.slice(2)) {
+        let current = path;
+        for (let parent = 0; parent < 16 && current !== '/'; parent += 1) { dirs.add(current); current = posix.dirname(current); }
+      }
+    }
+    const text = argv.includes('volatile.base_image') ? config.vm.image_fingerprint
+      : command[0] === '/opt/c001/node/bin/node' && command[1] === '--version' ? nodeVersion
+      : command[0] === 'nft' && command[1] === '--version' ? nftVersion : '';
+    return { stdout: Buffer.from(text) };
+  };
+}
+
+test('VM staging: missing cwd fails with exit 127; prepare creates root before cwd calls', async () => {
+  const directory = await temporary(), c = { ...context(), directory, pins: [], sources: [] };
+  try {
+    c.runner = stagingRunner(c);
+    await assert.rejects(c.runner('incus', ['exec', name, '--cwd', '/opt/c001', '--', 'mkdir', '-p', '/opt/c001/bin'],
+      { timeoutMs: 1000 }), (error) => error.exit_code === 127);
+    c.calls.length = 0;
+    await prepareVm(c, { ...block, nodes: [] });
+    assert.deepEqual(c.calls[0].argv.slice(0, 5), ['exec', name, '--', 'mkdir', '-p']);
+    assert.ok(c.calls.slice(1).some((call) => call.argv.includes('--cwd')));
+    const nodeTar = c.calls.find((call) => call.argv.includes('/opt/c001/bin/node.tar.gz'));
+    assert.deepEqual(nodeTar.argv.slice(nodeTar.argv.indexOf('--') + 1), ['tar', '-xzf', '/opt/c001/bin/node.tar.gz',
+      '-C', '/opt/c001/node', '--strip-components=1', config.pins.node.member]);
+    assert.ok(c.calls.some((call) => call.options.input === `${config.pins.node.member_sha256}  /opt/c001/node/bin/node\n`));
+    const dpkg = c.calls.find((call) => call.argv.includes('dpkg'));
+    assert.deepEqual(dpkg.argv.slice(dpkg.argv.indexOf('dpkg')), ['dpkg', '-i', ...['libjansson4', 'libnftnl11', 'libnftables1', 'nftables']
+      .map((key) => `/opt/c001/bin/${key}.deb`)]);
+    assert.equal(dpkg.options.timeoutMs, 120000);
   } finally { await io(() => rm(directory, { recursive: true })); }
+});
+
+test('VM staging: wrong Node and nft versions refuse, including prefix near-match', async () => {
+  for (const [versions, code] of [[{ nodeVersion: 'v26.13.1' }, 'node_mismatch'],
+    [{ nftVersion: 'nftables v1.1.2' }, 'nft_mismatch'], [{ nftVersion: 'nftables v1.1.30' }, 'nft_mismatch']]) {
+    const c = { ...context(), pins: [], sources: [] }; c.runner = stagingRunner(c, versions);
+    await assert.rejects(prepareVm(c, { ...block, nodes: [] }), (error) => error.code === code);
+    assert.equal(c.calls.some((call) => call.argv.includes('configure')), false);
+  }
+});
+
+test('VM staging: extracted Node member mismatch refuses before cluster configuration', async () => {
+  const c = { ...context(), pins: [], sources: [] }, original = stagingRunner(c);
+  c.runner = async (file, argv, options) => {
+    if (options.input === `${config.pins.node.member_sha256}  /opt/c001/node/bin/node\n`) throw new HarnessError('pin_mismatch', 'node member');
+    return original(file, argv, options);
+  };
+  await assert.rejects(prepareVm(c, { ...block, nodes: [] }), /pin_mismatch: node member/u);
+  assert.equal(c.calls.some((call) => call.argv.includes('configure')), false);
+});
+
+test('VM CLI: failure prints code and message on one line', () => {
+  const result = spawnSync(process.execPath, [fileURLToPath(new URL('./vm-run.mjs', import.meta.url)), '--invalid'],
+    { timeout: 5000, maxBuffer: 65536, encoding: 'utf8' });
+  assert.ifError(result.error); assert.equal(result.status, 1);
+  assert.match(result.stderr, /^cli: .*--profile calibration\|smoke/u);
+  assert.equal(result.stderr.trimEnd().split('\n').length, 1);
+});
+
+test('VM failures: one bounded stderr line identifies setup/cell, cause, message and tail', async () => {
+  const logs = [], original = console.error;
+  console.error = (line) => logs.push(line);
+  try {
+    for (const setup of [true, false]) {
+      const c = context(), error = new HarnessError('subprocess_exit', 'scheduler failed\nlast line');
+      error.guest_cause_code = 'watch_error'; error.stderr_tail = 'diagnostic tail';
+      await runBlock(block, c, { prepare: async () => { if (setup) throw error; },
+        cell: async () => { throw error; }, save: async () => {} });
+      const line = logs.at(-1), record = JSON.parse(line);
+      assert.ok(line.length <= 4096); assert.equal(line.includes('\n'), false);
+      assert.equal(record.id, setup ? 'n100-homogeneous-seed101' : block.cells[0].id);
+      assert.equal(record.code, 'subprocess_exit'); assert.equal(record.guest_cause_code, 'watch_error');
+      assert.match(record.message, /scheduler failed/); assert.equal(record.stderr_tail, 'diagnostic tail');
+    }
+    assert.equal(logs.length, 2);
+    const error = new HarnessError('big', '\n'.repeat(5000)); error.stderr_tail = '\n'.repeat(5000) + 'TAIL';
+    await runBlock(block, context(), { prepare: async () => { throw error; }, save: async () => {} });
+    assert.ok(logs.at(-1).length <= 4096); assert.equal(logs.at(-1).includes('\n'), false);
+    const bounded = JSON.parse(logs.at(-1));
+    assert.equal(bounded.guest_cause_code, null); assert.ok(bounded.stderr_tail.endsWith('TAIL'));
+    assert.equal(bounded.code, 'big'); assert.ok(bounded.message.length > 0);
+    const exitCode = process.exitCode;
+    try { await reportGuestFailure([], new HarnessError('watch_error', 'diagnostic\n' + 'x'.repeat(5000))); }
+    finally { process.exitCode = exitCode; }
+    assert.match(logs.at(-1), /^watch_error: .*diagnostic/u); assert.ok(logs.at(-1).length < 2100);
+    assert.equal(logs.at(-1).includes('\n'), false);
+  } finally { console.error = original; }
+});
+
+test('VM replica: scheduler failure retains bounded stderr, success omits tail, invalid invocation refuses', async () => {
+  for (const failed of [true, false]) {
+    const writes = new Map(), error = new HarnessError('subprocess_exit', 'exit 1');
+    error.exit_code = 1; error.signal = null; error.stderr_tail = 'x'.repeat(5000) + 'TAIL';
+    const run = runReplica(1, '/opt/c001/cells/fake/replica-1.pid', {
+      run: async () => {}, clock: { wait: async () => {} },
+      start: () => ({ child: { pid: 100 }, done: failed ? Promise.reject(error) : Promise.resolve(), stop() {} }),
+      write: async (path, value) => writes.set(path, JSON.parse(value)),
+    });
+    if (failed) await assert.rejects(run, /subprocess_exit/); else await run;
+    const record = writes.get('/opt/c001/cells/fake/replica-1.pid.exit');
+    assert.equal(record.code, failed ? 1 : 0);
+    if (failed) { assert.equal(record.stderr_tail.length, 2000); assert.ok(record.stderr_tail.endsWith('TAIL')); }
+    else assert.equal(Object.hasOwn(record, 'stderr_tail'), false);
+  }
+  await assert.rejects(runReplica(0, '/invalid'), /invalid replica/);
 });

@@ -20,6 +20,16 @@ test('config: frozen pins, units, missing and unknown keys, rates boundary', () 
 test('config: missing source refuses', async () => {
   await assert.rejects(loadConfig(new URL('./absent.json', import.meta.url)), /ENOENT/);
 });
+test('config: Debian pins are identity-bound, including a single changed digest byte', () => {
+  assert.equal(validateConfig(config).pins.node.member_sha256.length, 64);
+  for (const key of ['libjansson4', 'libnftnl11', 'libnftables1', 'nftables']) {
+    assert.equal(config.pins[key].platform, 'amd64');
+    assert.match(config.pins[key].url, /^https:\/\/snapshot\.debian\.org\/file\/[a-f0-9]{40}\//u);
+    const bad = structuredClone(config);
+    bad.pins[key].sha256 = (bad.pins[key].sha256[0] === '0' ? '1' : '0') + bad.pins[key].sha256.slice(1);
+    assert.throws(() => validateConfig(bad), /frozen parameters/);
+  }
+});
 test('config: manifest development seeds exactly match the frozen harness configuration', async () => {
   const seeds = JSON.parse((await readBounded(new URL('./seeds/development.json', import.meta.url), 4096)).toString());
   assert.deepEqual(seeds.seeds, config.seeds.development);

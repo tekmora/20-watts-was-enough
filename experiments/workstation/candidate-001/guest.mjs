@@ -2,7 +2,7 @@ import { chmod, chown, stat, rm, copyFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.mjs';
 import { readBounded, writeExclusive, deadline, HarnessError } from './io.mjs';
-import { startBounded, runBounded } from './process.mjs';
+import { startBounded, runBounded, stderrTail } from './process.mjs';
 import { kubeTransport, createNodes, replayTrace, realClock } from './replay.mjs';
 import { schedulerConfig, nftRule, holderUid, VM_ROOT, VM_NODE } from './vm-config.mjs';
 import { parseProcStat } from './cpu.mjs';
@@ -99,22 +99,23 @@ async function stopSchedulers({ workers, pids }) {
   await Promise.all(workers.map((state) => state.settled));
 }
 
-async function runReplica(replica, pidFile) {
+export async function runReplica(replica, pidFile, { run = command, start = startBounded, write = writeExclusive, clock = realClock } = {}) {
   if (!Number.isInteger(replica) || replica < 1 || replica > 4 || !pidFile.startsWith(`${VM_ROOT}/cells/`)) {
     throw new HarnessError('replica', 'invalid replica invocation');
   }
-  await command('hostname', [`c001-s${replica}`]);
-  const worker = startBounded(`${VM_ROOT}/bin/kube-scheduler`, ['--config', `${VM_ROOT}/scheduler-${replica}.json`,
+  await run('hostname', [`c001-s${replica}`]);
+  const worker = start(`${VM_ROOT}/bin/kube-scheduler`, ['--config', `${VM_ROOT}/scheduler-${replica}.json`,
     '--secure-port', String(10259 + replica), '--bind-address', '127.0.0.1'], { timeoutMs: 180000, uid: 2000 + replica, gid: 2000 + replica });
   let exit = null;
   const settled = worker.done.then(
-    () => writeExclusive(`${pidFile}.exit`, JSON.stringify({ replica, code: 0, signal: null, at: new Date().toISOString() })),
-    (error) => { exit = error.code; return writeExclusive(`${pidFile}.exit`, JSON.stringify({
-      replica, code: error.exit_code ?? null, signal: error.signal ?? null, reason: error.code, at: new Date().toISOString() })); });
+    () => write(`${pidFile}.exit`, JSON.stringify({ replica, code: 0, signal: null, at: new Date().toISOString() })),
+    (error) => { exit = error.code; return write(`${pidFile}.exit`, JSON.stringify({
+      replica, code: error.exit_code ?? null, signal: error.signal ?? null, reason: error.code,
+      stderr_tail: stderrTail(error.stderr_tail ?? ''), at: new Date().toISOString() })); });
   const observed = settled.catch((error) => { exit = error.code ?? 'scheduler_record_failure'; });
-  await writeExclusive(pidFile, JSON.stringify({ parent: process.pid, scheduler: worker.child.pid }));
+  await write(pidFile, JSON.stringify({ parent: process.pid, scheduler: worker.child.pid }));
   // Parent remains alive: reaped scheduler CPU is retained in cutime/cstime.
-  for (let step = 0; step < 1800; step += 1) await realClock.wait(100);
+  for (let step = 0; step < 1800; step += 1) await clock.wait(100);
   worker.stop(); await observed;
   if (exit) throw new HarnessError(exit, 'scheduler terminated');
 }
@@ -142,7 +143,7 @@ async function schedulerExits(directory, replicas, partitionEvents) {
   const exits = [], isolated = partitionEvents.find((event) => event.active);
   for (let replica = 1; replica <= replicas; replica += 1) {
     let record;
-    try { record = JSON.parse((await readBounded(`${directory}/replica-${replica}.pid.exit`, 1024)).toString()); }
+    try { record = JSON.parse((await readBounded(`${directory}/replica-${replica}.pid.exit`, 16384)).toString()); }
     catch (error) { if (error.code === 'ENOENT') continue; throw error; }
     if (['subprocess_output_cap', 'subprocess_timeout'].includes(record.reason)) throw new HarnessError(record.reason, 'scheduler process bound');
     if (isolated?.uid !== 2000 + replica || record.code !== 1 || record.signal !== null
@@ -202,7 +203,7 @@ async function main(argv) {
   return operations[mode]();
 }
 
-async function reportGuestFailure(argv, error) {
+export async function reportGuestFailure(argv, error) {
   const code = error.code ?? 'guest_failure';
   const match = argv[1]?.match(/^\/opt\/c001\/traces\/([a-z0-9-]{1,48})\.json$/u);
   if (argv[0] === 'cell' && match) {
@@ -210,7 +211,7 @@ async function reportGuestFailure(argv, error) {
       schema: 1, code, cause_code: error.cause?.code ?? null })); }
     catch (cause) { console.error(`guest_failure_record:${cause.code ?? 'unknown'}`); }
   }
-  console.error(code); process.exitCode = 1;
+  console.error(`${code}: ${String(error.message).slice(0, 2000)}`.replace(/[\r\n]/gu, ' ')); process.exitCode = 1;
 }
 
 if (process.argv[1] === GUEST_PATH) {

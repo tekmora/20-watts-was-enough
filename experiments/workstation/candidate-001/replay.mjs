@@ -19,23 +19,25 @@ export function kubeTransport(document, { request = https.request } = {}) {
     cert: Buffer.from(user['client-certificate-data'], 'base64'), key: Buffer.from(user['client-key-data'], 'base64') };
   return Object.freeze({
     request: (method, path, body, timeoutMs = 10000) => jsonRequest(request, server, tls, { method, path, body, timeoutMs }),
-    watch: (path, onEvent, timeoutMs) => watchRequest(request, server, { ...tls, agent: false }, path, onEvent, timeoutMs),
+    watch: (path, onEvent, timeoutMs, options) => watchRequest(request, server, { ...tls, agent: false }, path, onEvent, timeoutMs, options),
     close: () => agent.destroy(),
   });
 }
 
-function openRequest(request, server, tls, method, path, timeoutMs, onResponse, reject) {
+function openRequest(request, server, tls, method, path, timeoutMs, onResponse, reject, payload) {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || !path.startsWith('/')) throw new HarnessError('request_bounds', 'request deadline or path');
   const target = new URL(path, server);
   if (target.origin !== server.origin) throw new HarnessError('request_origin', 'API path escaped VM loopback');
   const req = request(target, { ...tls, method,
-    headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(timeoutMs) }, onResponse);
+    headers: { 'content-type': 'application/json', ...(payload === undefined ? {} : { 'content-length': Buffer.byteLength(payload) }) },
+    signal: AbortSignal.timeout(timeoutMs) }, onResponse);
   req.on('error', (cause) => reject(new HarnessError('https', 'VM API request failed', { cause })));
   return req;
 }
 
 function jsonRequest(request, server, tls, { method, path, body, timeoutMs }) {
   return new Promise((resolve, reject) => {
+    const payload = body === undefined ? undefined : JSON.stringify(body);
     const req = openRequest(request, server, tls, method, path, timeoutMs, (response) => {
       const chunks = []; let bytes = 0;
       response.on('data', (chunk) => {
@@ -48,38 +50,73 @@ function jsonRequest(request, server, tls, { method, path, body, timeoutMs }) {
         try { resolve({ code: response.statusCode, body: JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') }); }
         catch (cause) { reject(new HarnessError('response_json', 'API response invalid', { cause })); }
       });
-    }, reject);
-    req.end(body === undefined ? undefined : JSON.stringify(body));
+    }, reject, payload);
+    req.end(payload);
   });
 }
 
-function watchRequest(request, server, tls, path, onEvent, timeoutMs) {
-  let req, stopped = false;
-  const done = new Promise((resolve, reject) => {
-    req = openRequest(request, server, tls, 'GET', path, timeoutMs, (response) => {
-      if (response.statusCode !== 200) { reject(new HarnessError('watch_status', 'watch refused')); response.destroy(); return; }
-      let pending = '', bytes = 0, lines = 0;
+function watchStream(request, server, tls, path, onEvent, state, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    let pending = '', settled = false;
+    const finish = (error) => {
+      if (settled) return;
+      settled = true; state.finish = null;
+      if (error) { reject(error); state.req?.destroy(); } else resolve();
+    };
+    state.finish = finish;
+    state.req = openRequest(request, server, tls, 'GET', path, timeoutMs, (response) => {
+      if (response.statusCode !== 200) {
+        finish(new HarnessError('watch_status', `watch refused with HTTP ${response.statusCode}`)); response.destroy(); return;
+      }
       response.setEncoding('utf8');
       response.on('data', (chunk) => {
+        if (settled || state.stopped) return;
         try {
-          bytes += Buffer.byteLength(chunk); pending += chunk;
-          if (bytes > 67108864) throw new HarnessError('watch_cap', 'watch byte cap');
+          state.bytes += Buffer.byteLength(chunk); pending += chunk;
+          if (state.bytes > 67108864) throw new HarnessError('watch_cap', 'watch byte cap');
           const split = pending.split('\n'); pending = split.pop();
           if (Buffer.byteLength(pending) > 1048576) throw new HarnessError('watch_cap', 'watch line cap');
           for (const line of split) {
-            if (++lines > 1000000 || Buffer.byteLength(line) > 1048576) throw new HarnessError('watch_cap', 'watch event cap');
+            if (++state.lines > 1000000 || Buffer.byteLength(line) > 1048576) throw new HarnessError('watch_cap', 'watch event cap');
             const event = JSON.parse(line);
             if (event.type === 'ERROR') throw new HarnessError('watch_error', 'watch continuity lost');
-            onEvent(event);
+            const version = event.object?.metadata?.resourceVersion;
+            if (version !== undefined) state.version = version;
+            if (event.type !== 'BOOKMARK') onEvent(event);
           }
-        } catch (cause) { reject(cause); req.destroy(); }
+        } catch (cause) { finish(cause); }
       });
-      response.on('error', (error) => stopped ? resolve() : reject(error));
-      response.on('end', () => stopped ? resolve() : reject(new HarnessError('watch_closed', 'watch ended before cell')));
-    }, (error) => stopped ? resolve() : reject(error));
-    req.end();
+      response.on('error', (error) => finish(state.stopped ? null : error));
+      response.on('end', () => finish(pending && !state.stopped ? new HarnessError('watch_closed', 'incomplete watch event') : null));
+    }, (error) => finish(state.stopped ? null : error));
+    state.req.end();
   });
-  return { done, stop() { stopped = true; req.destroy(); } };
+}
+
+function watchRequest(request, server, tls, path, onEvent, timeoutMs, { deadlineMs = timeoutMs, now = () => performance.now() } = {}) {
+  const target = new URL(path, server);
+  const state = { req: null, finish: null, stopped: false, bytes: 0, lines: 0,
+    version: target.searchParams.get('resourceVersion'), resumes: 0 };
+  const end = now() + deadlineMs;
+  const done = (async () => {
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || !Number.isFinite(deadlineMs) || deadlineMs <= 0 || !path.startsWith('/')) {
+      throw new HarnessError('request_bounds', 'watch deadline or path');
+    }
+    if (target.origin !== server.origin) throw new HarnessError('request_origin', 'API path escaped VM loopback');
+    for (let stream = 0; stream <= 32; stream += 1) {
+      if (now() >= end) throw new HarnessError('watch_closed', 'watch cell deadline');
+      const resumed = new URL(path, server);
+      resumed.searchParams.set('allowWatchBookmarks', 'true');
+      if (state.version !== null) resumed.searchParams.set('resourceVersion', state.version);
+      if (stream > 0) state.resumes += 1;
+      await watchStream(request, server, tls, resumed.pathname + resumed.search, onEvent, state, timeoutMs);
+      if (state.stopped) return;
+    }
+    throw new HarnessError('watch_closed', 'watch reopen cap (32)');
+  })();
+  return { done, get resumes() { return state.resumes; }, stop() {
+    state.stopped = true; state.finish?.(); state.req?.destroy();
+  } };
 }
 
 export const realClock = Object.freeze({ now: () => performance.now(),
@@ -255,13 +292,13 @@ export async function replayTrace(trace, api, options) {
   const state = { byName: new Map(trace.pods.map((p) => [p.name, p])), placements: {}, deletions: [],
     inflight: new Set(), created: new Set(), lags: [], failure: null, partitionStarted: false, partitionEnded: false };
   const start = clock.now(), start_timestamp = clock.wall(), end = start + (window_s + drain_s) * 1000;
-  const watch = api.watch(`/api/v1/namespaces/default/pods?watch=true&resourceVersion=${encodeURIComponent(listed.body.metadata.resourceVersion)}&timeoutSeconds=180`,
-    (event) => observeBinding(state, event, clock, start), 180000);
+  const watch = api.watch(`/api/v1/namespaces/default/pods?watch=true&resourceVersion=${encodeURIComponent(listed.body.metadata.resourceVersion)}&allowWatchBookmarks=true&timeoutSeconds=180`,
+    (event) => observeBinding(state, event, clock, start), 180000, { deadlineMs: end - clock.now(), now: () => clock.now() });
   const watchDone = watch.done.catch((error) => { state.failure ??= error; });
   try {
     await replayLoop(state, trace, api, clock, start, end, partition);
     return { start_timestamp, end_timestamp: new Date(Date.parse(start_timestamp) + (window_s + drain_s) * 1000).toISOString(),
-      placements: state.placements, created_names: [...state.created].sort(), send_lags: state.lags, ...lagSummary(state.lags) };
+      watch_resumes: watch.resumes ?? 0, placements: state.placements, created_names: [...state.created].sort(), send_lags: state.lags, ...lagSummary(state.lags) };
   } finally {
     watch.stop(); await watchDone;
     await Promise.all(state.inflight);
