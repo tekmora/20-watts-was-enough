@@ -113,13 +113,72 @@
       "protocolComplete": true,
       "missingFacets": [],
       "executionReady": false,
-      "executionReadiness": "absent",
-      "executionManifest": null,
+      "executionReadiness": "scaffold",
+      "executionManifest": "experiments/workstation/manifests/candidate-001.json",
       "executionMissing": [
-        "manifest"
+        "readiness=scaffold"
       ],
-      "executionPromotionChecks": [],
-      "executionClaims": [],
+      "executionPromotionChecks": [
+        {
+          "id": "execution-claim-scope",
+          "label": "Explicit execution-track claim scope",
+          "passed": false,
+          "detail": "implementation.execution_claims must name at least one exact claim ID"
+        },
+        {
+          "id": "full-profile",
+          "label": "Frozen full profile",
+          "passed": false,
+          "detail": "data.full_profile must match its registered artifact, development profile, schema version, exact positive safe-integer workload cardinality fields, full_profile_sha256, and any declared embedded seed/config hashes"
+        },
+        {
+          "id": "full-tests",
+          "label": "Full experiment-path tests",
+          "passed": true,
+          "detail": "implementation.full_tests is part of the workstation suite executed by npm test"
+        },
+        {
+          "id": "hash-chain",
+          "label": "Corruption-evident output ledger",
+          "passed": false,
+          "detail": "outputs.hash_chain must be wired through a tested ledger implementation"
+        },
+        {
+          "id": "resume",
+          "label": "Deterministic resume",
+          "passed": false,
+          "detail": "resume must declare an existing module/test and be integrated by the runner"
+        },
+        {
+          "id": "energy-provider",
+          "label": "Measured-energy or explicit non-energy boundary",
+          "passed": false,
+          "detail": "energy provider config/module/test and frozen hash must enforce measured energy, or a non-energy claim must explicitly forbid energy conclusions"
+        },
+        {
+          "id": "confirmation-seeds",
+          "label": "Frozen confirmation seeds",
+          "passed": false,
+          "detail": "seeds.confirmation does not disclose a frozen non-empty seed list"
+        },
+        {
+          "id": "held_out-seeds",
+          "label": "Frozen held-out seeds",
+          "passed": false,
+          "detail": "seeds.held_out does not disclose a frozen non-empty seed list"
+        },
+        {
+          "id": "promotion-evidence",
+          "label": "Strict recomputed promotion evidence",
+          "passed": false,
+          "detail": "strict promotion evidence is pending and no claim-eligible bundle exists"
+        }
+      ],
+      "executionClaims": [
+        "C-027",
+        "C-034",
+        "C-578"
+      ],
       "harnessBlockers": [],
       "harnessDependencies": [],
       "claimSideClaims": [

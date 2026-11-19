@@ -2,6 +2,13 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "urn:20w:candidate-001:cell:v1",
   "title": "Candidate 001 A0 development cell, NO_RESULT",
+  "x-runtime-validator": {
+    "module": "contract.mjs",
+    "export": "assertCandidate001Cell",
+    "version_export": "CANDIDATE_001_CELL_CONTRACT_VERSION",
+    "contract_version": "candidate-001.a0-cell.v1",
+    "test": "contract.test.mjs"
+  },
   "type": "object",
   "additionalProperties": false,
   "required": [

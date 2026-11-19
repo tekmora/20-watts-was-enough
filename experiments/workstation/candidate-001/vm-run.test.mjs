@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { mkdir, mkdtemp, rm, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, readFile, readdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { loadConfig } from './config.mjs';
 import { parseArgs, runBlock, deleteVm, saveCell, runProfile } from './vm-run.mjs';
@@ -112,6 +112,7 @@ test('VM staging: every pushed pin and source checked; tar member and Node ident
   const directory = await temporary(), c = context();
   try {
     c.directory = directory; c.sources = await stageSources(directory);
+    assert.ok(c.sources.some((source) => source.relative === 'experiments/workstation/candidate-001/contract.mjs'));
     c.pins = Object.entries(config.pins).map(([key, pin]) => ({ ...pin, name: key, path: '/fake-pinned-input' }));
     c.runner = async (file, argv, options) => {
       c.calls.push({ file, argv, options });
@@ -141,6 +142,14 @@ test('VM output: exclusive retained records, NO_RESULT and cancelled writes', as
     await assert.rejects(saveCell({ ...c, signal: AbortSignal.abort() }, block, block.cells[1], null, 'failed', 'x'), /late cell/);
     const loaded = JSON.parse(await io(() => readFile(resolve(directory, `${block.seed}-${block.cells[0].id}.metrics.json`), 'utf8')));
     assert.equal(loaded.reason, 'host_unavailable');
+  } finally { await io(() => rm(directory, { recursive: true })); }
+});
+test('VM output: invalid record refused before writing any file', async () => {
+  const directory = await temporary(), c = { ...context(), directory };
+  try {
+    await assert.rejects(saveCell(c, block, block.cells[0], { authority: 'RESULT' }, 'not_run', 'host_unavailable'), /cell_contract/);
+    assert.deepEqual(await io(() => readdir(directory)), []);
+    assert.deepEqual(c.outputs, []);
   } finally { await io(() => rm(directory, { recursive: true })); }
 });
 test('VM profile: pin failure records all planned cells with no VM call; output reuse refuses', async () => {

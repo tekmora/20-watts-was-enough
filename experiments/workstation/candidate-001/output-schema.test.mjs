@@ -13,7 +13,10 @@ test('schema: closed per-cell records, metrics and nested cell identity', () => 
   assert.ok(schema.required.includes('raw_segment_sha256'));
 });
 test('schema: Ajv rejects extra, missing, negative, relabelled and incomplete success outputs', async (t) => {
-  try { await deadline(() => lstat(new URL('../../../node_modules', import.meta.url)), 1000, 'schema dependency directory'); }
+  const root = new URL('../../../', import.meta.url);
+  // A wrong root depth must fail here, not turn the Ajv check into a permanent skip.
+  await deadline(() => lstat(new URL('package.json', root)), 1000, 'repository root');
+  try { await deadline(() => lstat(new URL('node_modules', root)), 1000, 'schema dependency directory'); }
   catch (error) {
     if (error.code !== 'ENOENT') throw error;
     t.skip('node_modules absent in sandbox; host judge must validate with lib/ajv.mjs'); return;

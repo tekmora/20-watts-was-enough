@@ -8,6 +8,7 @@ import { exactKeys } from '../lib/exact-keys.mjs';
 import { acquireLock } from '../lib/output-lock.mjs';
 import { createExperimentExecutionReceipt } from '../lib/execution-receipt.mjs';
 import { loadConfig } from './config.mjs';
+import { assertCandidate001Cell } from './contract.mjs';
 import { realClock } from './replay.mjs';
 import { readAudit, computeMetrics, timestampNs } from './audit-metrics.mjs';
 import { cpuCost } from './cpu.mjs';
@@ -177,6 +178,7 @@ export async function saveCell(context, block, cell, payload, status, reason) {
     trace_sha256: null, raw_segment_sha256: null, raw_segment_bytes: null, audit_offset_bytes: null,
     metrics: null, replay: null, ...payload };
   const path = resolve(context.directory, `${block.seed}-${cell.id}.metrics.json`);
+  assertCandidate001Cell(record);
   await writeExclusive(path, canonicalJson(record));
   context.outputs.push(record);
   return record;

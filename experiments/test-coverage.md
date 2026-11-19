@@ -90,7 +90,7 @@ Smoke readiness verifies deterministic plumbing but cannot promote a claim.
 
 | Artifact | Directly related claims | Protocol status | Execution status | Harness |
 | --- | ---: | --- | --- | --- |
-| [candidate-001](candidates/001-adaptive-topology.md) | 71 | complete description | not executable | none |
+| [candidate-001](candidates/001-adaptive-topology.md) | 71 | complete description | not executable | workstation harness |
 | [candidate-002](candidates/002-multiscale-context-broadcast.md) | 93 | complete description | not executable | none |
 | [candidate-003](candidates/003-recovery-dynamics-fragility.md) | 49 | complete description | not executable | none |
 | [candidate-004](candidates/004-closed-endogenous-curriculum.md) | 116 | complete description | not executable | none |
