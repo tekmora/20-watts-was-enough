@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "artifact": "candidate-001",
+  "partition": "confirmation",
+  "state": "not-created",
+  "reason": "A0 development harness only; confirmation seeds and commitment are unavailable."
+}

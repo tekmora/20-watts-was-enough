@@ -1,0 +1,498 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:20w:candidate-001:cell:v1",
+  "title": "Candidate 001 A0 development cell, NO_RESULT",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "artifact",
+    "authority",
+    "run_id",
+    "cell_id",
+    "arm",
+    "phase",
+    "seed",
+    "cell",
+    "status",
+    "reason",
+    "config_sha256",
+    "receipt_sha256",
+    "trace_sha256",
+    "raw_segment_sha256",
+    "raw_segment_bytes",
+    "audit_offset_bytes",
+    "metrics",
+    "replay"
+  ],
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "artifact": {
+      "const": "candidate-001"
+    },
+    "authority": {
+      "const": "NO_RESULT"
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{16}$"
+    },
+    "cell_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]{1,48}$"
+    },
+    "arm": {
+      "const": "A0"
+    },
+    "phase": {
+      "const": "development"
+    },
+    "seed": {
+      "enum": [
+        101,
+        202,
+        303
+      ]
+    },
+    "cell": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "n",
+        "heterogeneity",
+        "lambda_pods_s",
+        "replicas",
+        "partition"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]{1,48}$"
+        },
+        "n": {
+          "enum": [
+            100,
+            1000,
+            5000,
+            20000
+          ]
+        },
+        "heterogeneity": {
+          "enum": [
+            "homogeneous",
+            "heterogeneous"
+          ]
+        },
+        "lambda_pods_s": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 550
+        },
+        "replicas": {
+          "enum": [
+            1,
+            2,
+            4
+          ]
+        },
+        "partition": {
+          "type": "boolean"
+        }
+      }
+    },
+    "status": {
+      "enum": [
+        "completed",
+        "harness_fault",
+        "failed",
+        "not_run"
+      ]
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "config_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "receipt_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "trace_sha256": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "raw_segment_sha256": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "raw_segment_bytes": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967296
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "audit_offset_bytes": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "metrics": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/metrics"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "replay": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/replay"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "enum": [
+              "completed",
+              "harness_fault"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "metrics": {
+            "$ref": "#/definitions/metrics"
+          },
+          "replay": {
+            "$ref": "#/definitions/replay"
+          },
+          "trace_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "raw_segment_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "raw_segment_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "audit_offset_bytes": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "enum": [
+              "failed",
+              "not_run"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "metrics": {
+            "type": "null"
+          },
+          "replay": {
+            "type": "null"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "completed"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "reason": {
+            "type": "null"
+          },
+          "metrics": {
+            "properties": {
+              "status": {
+                "const": "completed"
+              },
+              "faults": {
+                "maxItems": 0
+              },
+              "admission_rejects": {
+                "const": 0
+              },
+              "g_adm": {
+                "enum": [
+                  0,
+                  null
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "harness_fault"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          },
+          "metrics": {
+            "properties": {
+              "status": {
+                "const": "harness_fault"
+              },
+              "faults": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "definitions": {
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "L50_ms",
+        "L99_ms",
+        "kappa",
+        "g_adm",
+        "leaderless_s",
+        "c",
+        "accepted_bindings",
+        "rejected_bindings",
+        "admission_rejects",
+        "successful_placements",
+        "pending",
+        "lease_losses",
+        "scheduler_cpu_s",
+        "lease_role",
+        "status",
+        "faults"
+      ],
+      "properties": {
+        "L50_ms": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "description": "Nearest-rank median placement latency, ms."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "L99_ms": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "description": "Nearest-rank p99 placement latency, ms."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kappa": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "description": "API-rejected Bindings per 1000 accepted Bindings."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "g_adm": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "description": "Emulated admission rejections per 1000 accepted Bindings."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "leaderless_s": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "description": "Uncovered seconds after first acquire."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "c": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "description": "Scheduler CPU-seconds per successful placement."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "accepted_bindings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rejected_bindings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "admission_rejects": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "successful_placements": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pending": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lease_losses": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "scheduler_cpu_s": {
+          "type": "number",
+          "minimum": 0
+        },
+        "lease_role": {
+          "enum": [
+            "leader",
+            "no-leader"
+          ]
+        },
+        "status": {
+          "enum": [
+            "completed",
+            "harness_fault"
+          ]
+        },
+        "faults": {
+          "type": "array",
+          "maxItems": 200000,
+          "items": {
+            "type": "string",
+            "maxLength": 256
+          }
+        }
+      }
+    },
+    "replay": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "send_lag_p99_ms",
+        "replay_lag"
+      ],
+      "properties": {
+        "send_lag_p99_ms": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "replay_lag": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

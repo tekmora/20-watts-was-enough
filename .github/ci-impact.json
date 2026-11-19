@@ -550,6 +550,15 @@
       ]
     },
     {
+      "id": "workstation-candidate-001",
+      "paths": [
+        "experiments/workstation/candidate-001/**"
+      ],
+      "lanes": [
+        "workstation-candidate-001"
+      ]
+    },
+    {
       "id": "workstation-candidate-010",
       "paths": [
         "experiments/workstation/candidate-010/**"

@@ -323,3 +323,44 @@ func TestWorkstationPatternCoversOnlyOneDirectoryLevel(t *testing.T) {
 		}
 	}
 }
+
+func TestSourceOnlyInventoryRetainsCoverageAndManifestBoundaries(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"source-only", "missing adopted manifest", "source-only with manifest", "missing source test"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			root, jobs := workstationInventoryFixture(t)
+			path := "experiments/workstation/candidate-001/runner.test.mjs"
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(root, path)), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if name != "missing source test" {
+				if err := os.WriteFile(filepath.Join(root, path), []byte("export {};\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			manifest, err := loadPackageDocument(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			manifest.Scripts["test:workstation:candidate-001"] = "node --test --experimental-test-isolation=none experiments/workstation/candidate-001/*.test.mjs"
+			writeInventoryJSON(t, filepath.Join(root, "package.json"), manifest)
+			jobs = append(jobs, job{artifact: "candidate-001", script: "test:workstation:candidate-001", sourceOnly: name != "missing adopted manifest"})
+			if name == "source-only with manifest" {
+				writeInventoryJSON(t, filepath.Join(root, "experiments/workstation/manifests/candidate-001.json"), map[string]any{
+					"artifact": "candidate-001", "implementation": map[string]any{"full_tests": []string{path}},
+				})
+			}
+			frozen, err := freezeWorkstationInventory(root, jobs)
+			if (name == "source-only") != (err == nil) {
+				t.Fatalf("manifest policy %s: %v", name, err)
+			}
+			if name == "source-only" && !frozen[len(frozen)-1].sourceOnly {
+				t.Fatal("source-only authority lost during inventory freeze")
+			}
+		})
+	}
+	if _, err := manifestArtifacts([]job{{artifact: "fixture-007-shard-1", sourceOnly: true}, {artifact: "fixture-007-shard-2"}}); err == nil {
+		t.Fatal("mixed source policy accepted")
+	}
+}

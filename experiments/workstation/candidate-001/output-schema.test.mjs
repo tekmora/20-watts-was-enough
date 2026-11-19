@@ -1,0 +1,43 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { lstat } from 'node:fs/promises';
+import { readBounded, deadline } from './io.mjs';
+const schema = JSON.parse((await readBounded(new URL('./output.schema.json', import.meta.url), 65536)).toString());
+
+test('schema: closed per-cell records, metrics and nested cell identity', () => {
+  assert.equal(schema.additionalProperties, false);
+  assert.equal(schema.properties.cell.additionalProperties, false);
+  const metricSchema = schema.definitions.metrics;
+  assert.equal(metricSchema.additionalProperties, false);
+  assert.equal(schema.properties.authority.const, 'NO_RESULT');
+  assert.ok(schema.required.includes('raw_segment_sha256'));
+});
+test('schema: Ajv rejects extra, missing, negative, relabelled and incomplete success outputs', async (t) => {
+  try { await deadline(() => lstat(new URL('../../../node_modules', import.meta.url)), 1000, 'schema dependency directory'); }
+  catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    t.skip('node_modules absent in sandbox; host judge must validate with lib/ajv.mjs'); return;
+  }
+  const { createAjv } = await import('../lib/ajv.mjs');
+  const validate = createAjv({ allErrors: true, strict: true }).compile(schema);
+  const row = { schema: 1, artifact: 'candidate-001', authority: 'NO_RESULT', run_id: '0123456789abcdef',
+    cell_id: 'x', arm: 'A0', phase: 'development', seed: 101,
+    cell: { id: 'x', n: 100, heterogeneity: 'homogeneous', lambda_pods_s: 25, replicas: 1, partition: false },
+    status: 'not_run', reason: 'host_unavailable', config_sha256: 'a'.repeat(64), receipt_sha256: 'b'.repeat(64),
+    trace_sha256: null, raw_segment_sha256: null, raw_segment_bytes: null, audit_offset_bytes: null, metrics: null, replay: null };
+  assert.equal(validate(row), true, JSON.stringify(validate.errors));
+  for (const mutate of [(v) => { v.extra = 1; }, (v) => { delete v.seed; }, (v) => { v.cell.extra = 1; },
+    (v) => { v.authority = 'RESULT'; }, (v) => { v.status = 'completed'; }, (v) => { v.raw_segment_bytes = -1; }]) {
+    const bad = structuredClone(row); mutate(bad); assert.equal(validate(bad), false);
+  }
+  const success = { ...row, status: 'completed', reason: null, trace_sha256: 'c'.repeat(64), raw_segment_sha256: 'd'.repeat(64),
+    raw_segment_bytes: 0, audit_offset_bytes: 0, replay: { send_lag_p99_ms: 100, replay_lag: false }, metrics: {
+      L50_ms: 1, L99_ms: 1, kappa: 0, g_adm: 0, leaderless_s: 0, c: 0,
+      accepted_bindings: 1, rejected_bindings: 0, admission_rejects: 0, successful_placements: 1,
+      pending: 0, lease_losses: 0, scheduler_cpu_s: 0, lease_role: 'leader', status: 'completed', faults: [] } };
+  assert.equal(validate(success), true, JSON.stringify(validate.errors));
+  const negative = structuredClone(success); negative.metrics.c = -1;
+  assert.equal(validate(negative), false);
+  const fault = structuredClone(success); fault.metrics.admission_rejects = 1;
+  assert.equal(validate(fault), false);
+});

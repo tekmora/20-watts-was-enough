@@ -54,6 +54,17 @@ explicitly `NO_RESULT`: passing all eleven smoke harnesses verifies bounded
 development plumbing only; it supplies no confirmation, scientific result,
 energy comparison, or claim-promotion evidence.
 
+## Source-only cluster-placement infrastructure
+
+| Artifact | Entry point | Authority |
+| --- | --- | --- |
+| [Candidate 001](candidate-001/README.md) | `node experiments/workstation/candidate-001/vm-run.mjs --profile smoke --out <new-directory>` | A0 development infrastructure; `NO_RESULT`; no smoke manifest or workstation-readiness claim |
+
+Candidate 001 freezes the cluster-placement workload and execution bounds,
+provides calibration and stock-scheduler VM orchestration, and keeps confirmation
+seeds unavailable. Its unit tests use fake transports and runners. VM execution
+and admission-emulation accounting are described in the artifact README.
+
 ## CI scheduling
 
 `npm run check` remains the complete local merge floor and runs the workstation
@@ -61,10 +72,11 @@ inventory through one bounded Go aggregate with four active commands by
 default and a hard ceiling of eight. GitHub full CI separately runs the
 non-workstation quality gate, workstation core, and a closed test matrix. Under
 [decision 0065](../../decisions/0065-isolate-fixture-026-ledger-semantics.md),
-Fixture 026 uses eight fixed file-level jobs and Fixture 029 uses two; the other
-nine artifacts retain one job each. Impact plans expand only the selected
+Fixture 026 uses eight fixed file-level jobs and Fixture 029 uses two. The
+[catalogue](../../tooling/internal/ciplan/workstation-catalogue.json) assigns the
+remaining artifacts one job each and packs short suites into one matrix entry. Impact plans expand only the selected
 artifact, while a
-full plan requires all 19 matrix entries. The GitHub matrix retains its
+full plan requires every catalogue job, including Candidate 001 unit tests. The GitHub matrix retains its
 eight-job concurrency cap; that remote scheduling bound is not experiment
 parallelism or scientific evidence.
 

@@ -1,0 +1,85 @@
+import { mkdir, chmod } from 'node:fs/promises';
+import { resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { canonicalJson } from '../lib/canonical-json.mjs';
+import { VM_ROOT, VM_NODE, GUEST, clusterArgs, kwokConfig } from './vm-config.mjs';
+import { deadline, readBounded, writeExclusive, sha256, HarnessError } from './io.mjs';
+import { downloadPin } from './files.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const OWN_FILES = ['config.mjs', 'config.identity.json', 'harness.config.json', 'io.mjs', 'process.mjs',
+  'files.mjs', 'guest.mjs', 'replay.mjs', 'cpu.mjs', 'vm-config.mjs', 'audit-metrics.mjs',
+  'trace.mjs', 'plan.mjs', 'vm-run.mjs', 'vm-stage.mjs', 'calibrate.mjs', 'freeze.mjs',
+  'output.schema.json', 'seeds/confirmation.unavailable.json'];
+const SHARED_FILES = ['canonical-json.mjs', 'exact-keys.mjs', 'percentile.mjs',
+  'pcg64-dxsm.mjs', 'stream-seed.mjs', 'execution-receipt.mjs', 'output-lock.mjs', 'checkpoint-ledger.mjs'];
+
+export async function stageSources(directory) {
+  const entries = [];
+  for (const [base, files] of [[HERE, OWN_FILES], [resolve(HERE, '../lib'), SHARED_FILES]]) {
+    for (const file of files) {
+      const path = resolve(base, file), bytes = await readBounded(path, 1048576);
+      entries.push({ path, relative: `experiments/workstation/${base === HERE ? 'candidate-001' : 'lib'}/${file}`, sha256: sha256(bytes) });
+    }
+  }
+  await writeExclusive(resolve(directory, 'source-manifest.json'), canonicalJson(entries.map(({ relative, sha256: digest }) => ({ path: relative, sha256: digest }))));
+  return entries;
+}
+
+export async function stagePins(config, directory, download = downloadPin) {
+  const pins = [];
+  await deadline(() => mkdir(directory), 30000, 'pin directory');
+  for (const [name, pin] of Object.entries(config.pins)) {
+    const path = resolve(directory, name);
+    await download(pin, path, { cap: config.bounds.pin_bytes });
+    await deadline(() => chmod(path, 0o755), 30000, 'pin permissions');
+    pins.push({ name, path, ...pin });
+  }
+  return pins;
+}
+
+export async function prepareVm(context, block) {
+  const { runner, name, config, pins, sources, directory } = context;
+  const run = (args, timeoutMs = 30000) => runner('incus', args, { timeoutMs });
+  const guest = (args, timeoutMs = 30000) => run(['exec', name, '--cwd', VM_ROOT, '--', ...args], timeoutMs);
+  const push = (source, target, mode = '0644') => run(['file', 'push', '-p', '--mode', mode, source, `${name}${target}`]);
+  await guest(['mkdir', '-p', `${VM_ROOT}/bin`, `${VM_ROOT}/node`, `${VM_ROOT}/traces`, `${VM_ROOT}/cells`]);
+  const image = await run(['config', 'get', name, 'volatile.base_image']);
+  if (image.stdout.toString().trim() !== config.vm.image_fingerprint) throw new HarnessError('image_mismatch', 'VM base fingerprint');
+  for (const pin of pins) {
+    const suffix = { etcd: '.tar.gz', node: '.tar.xz' }[pin.name] ?? '';
+    const target = `${VM_ROOT}/bin/${pin.name}${suffix}`;
+    await push(pin.path, target, '0755');
+    await runner('incus', ['exec', name, '--', 'sha256sum', '--check', '-'],
+      { timeoutMs: 30000, input: `${pin.sha256}  ${target}\n` });
+  }
+  await unpackPins(context, guest);
+  for (const source of sources) {
+    await push(source.path, `${VM_ROOT}/${source.relative}`);
+    await runner('incus', ['exec', name, '--', 'sha256sum', '--check', '-'],
+      { timeoutMs: 30000, input: `${source.sha256}  ${VM_ROOT}/${source.relative}\n` });
+  }
+  const documents = [['kwokctl.json', kwokConfig()], ['audit-policy.json', config.audit_policy], ['nodes.json', block.nodes]];
+  for (const [file, value] of documents) {
+    const path = resolve(directory, `${name}-${file}`);
+    const bytes = canonicalJson(value);
+    await writeExclusive(path, bytes); await push(path, `${VM_ROOT}/${file}`);
+    await runner('incus', ['exec', name, '--', 'sha256sum', '--check', '-'],
+      { timeoutMs: 30000, input: `${sha256(bytes)}  ${VM_ROOT}/${file}\n` });
+  }
+  await guest([`${VM_ROOT}/bin/kwokctl`, ...clusterArgs(config)], config.bounds.block_setup_s * 1000);
+  await guest([VM_NODE, GUEST, 'configure']);
+  await guest([VM_NODE, GUEST, 'setup-nodes', `${VM_ROOT}/nodes.json`], config.bounds.block_setup_s * 1000);
+}
+
+async function unpackPins(context, guest) {
+  const { config, runner, name } = context;
+  const check = (digest, path) => runner('incus', ['exec', name, '--', 'sha256sum', '--check', '-'],
+    { timeoutMs: 30000, input: `${digest}  ${path}\n` });
+  await guest(['tar', '-xzf', `${VM_ROOT}/bin/etcd.tar.gz`, '-C', `${VM_ROOT}/bin`, '--strip-components=1', config.pins.etcd.member]);
+  // Tar source and extracted member must have different names.
+  await check(config.pins.etcd.member_sha256, `${VM_ROOT}/bin/etcd`);
+  await guest(['tar', '-xJf', `${VM_ROOT}/bin/node.tar.xz`, '-C', `${VM_ROOT}/node`, '--strip-components=1', config.pins.node.member]);
+  const version = await guest([VM_NODE, '--version']);
+  if (version.stdout.toString().trim() !== config.pins.node.version) throw new HarnessError('node_mismatch', 'VM replay Node version');
+}

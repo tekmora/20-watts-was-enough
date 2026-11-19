@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	expectedArtifactJobs         = 20
+	expectedArtifactJobs         = 21
 	maximumSuiteJobs             = 32
 	defaultConcurrency           = 4
 	maximumConcurrency           = 8
@@ -67,9 +67,10 @@ var allowedEnvironmentNames = map[string]struct{}{
 }
 
 type job struct {
-	artifact  string
-	script    string
-	arguments []string
+	artifact   string
+	script     string
+	arguments  []string
+	sourceOnly bool
 }
 
 type runOptions struct {
@@ -186,7 +187,7 @@ func productionJobs() ([]job, error) {
 	jobs := make([]job, 1, len(artifacts)+1)
 	jobs[0] = job{artifact: "core", script: coreScript}
 	for _, artifact := range artifacts {
-		jobs = append(jobs, job{artifact: artifact.Artifact, script: artifact.Script})
+		jobs = append(jobs, job{artifact: artifact.Artifact, script: artifact.Script, sourceOnly: artifact.SourceOnly})
 	}
 	return jobs, nil
 }

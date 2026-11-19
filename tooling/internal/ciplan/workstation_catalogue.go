@@ -29,6 +29,7 @@ type workstationCatalogueJob struct {
 	Script       string `json:"script"`
 	CreationRank int    `json:"creation_rank"`
 	Pack         string `json:"pack,omitempty"`
+	SourceOnly   bool   `json:"source_only,omitempty"`
 }
 
 var (
@@ -118,7 +119,7 @@ func workstationLaneDefinitions(document workstationCatalogueDocument) map[strin
 	for _, entry := range document.Jobs {
 		definition := definitions[entry.Lane]
 		definition.WorkstationJobs = append(definition.WorkstationJobs, WorkstationJob{
-			Artifact: entry.Artifact, Script: entry.Script, CreationRank: entry.CreationRank, Pack: entry.Pack,
+			Artifact: entry.Artifact, Script: entry.Script, CreationRank: entry.CreationRank, Pack: entry.Pack, SourceOnly: entry.SourceOnly,
 		})
 		definitions[entry.Lane] = definition
 	}
@@ -134,7 +135,7 @@ func WorkstationCatalogue() (string, []WorkstationJob, error) {
 	jobs := make([]WorkstationJob, len(embeddedWorkstationCatalogue.Jobs))
 	for index, entry := range embeddedWorkstationCatalogue.Jobs {
 		jobs[index] = WorkstationJob{
-			Artifact: entry.Artifact, Script: entry.Script, CreationRank: entry.CreationRank, Pack: entry.Pack,
+			Artifact: entry.Artifact, Script: entry.Script, CreationRank: entry.CreationRank, Pack: entry.Pack, SourceOnly: entry.SourceOnly,
 		}
 	}
 	return embeddedWorkstationCatalogue.CoreScript, jobs, nil

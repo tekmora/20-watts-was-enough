@@ -1,0 +1,168 @@
+# Candidate 001 cluster-placement development harness
+
+This slice implements the A0 infrastructure for the
+[pre-registered cluster-placement track](../../candidates/001-adaptive-topology.md#cluster-placement-track).
+Candidate 001 is the protocol's stable identifier for adaptive topology.
+A0 uses stock kube-scheduler with its default profile. A1–A4 and A3f have no
+implementation here; the A3 constants are frozen configuration for a later slice.
+Every output carries `NO_RESULT`. This source-only artifact has no smoke
+manifest or workstation-readiness claim. Unit tests exercise fake transports and
+fake subprocesses; they do not demonstrate that a VM run succeeds.
+
+## Execution boundary
+
+The host runs `vm-run.mjs`: downloads are SHA-256 checked, then copied into one
+Incus **virtual machine** per `(n, heterogeneity, development seed)` block.
+The frozen image fingerprint, eight vCPUs, 8 GiB memory and 20 GiB disk are in
+[`harness.config.json`](harness.config.json). No kubelet or container-based
+cluster runs on the host. The host's existing Kubernetes configuration is never
+used. Generated cluster certificates stay inside the VM.
+
+Inside the VM, KWOK uses its binary runtime and the pinned API server,
+controller manager and etcd. `kubectlBinary` is a local pinned path in the
+KWOK configuration. The harness starts each scheduler under its own UID,
+`c001-s1` through `c001-s4`, with a separate UTS hostname identifying the lease
+holder. Partition cells isolate the current A0 holder with an nftables output
+rule matching its socket UID and the API server's TCP port; the rule is removed
+after 20 s. The VM is deleted in `finally`, including on setup or cell failure.
+A teardown failure names the retained VM and terminates the run.
+
+`replay.mjs` runs under the pinned Node 26.13.0 inside that VM. It creates nodes
+through the API, with at most 32 requests active, and waits for all nodes to be
+Ready. KWOK maintains those nodes. The replay uses loopback HTTPS with the VM's
+embedded CA and client certificate/key, a monotonic arrival clock and at most
+64 active pod requests. A pod watch supplies observed binding targets and
+schedules deletion at observed bind plus lifetime. Every request has a deadline.
+
+## Development commands
+
+Choose a new output directory for each invocation; existing evidence is refused.
+These commands launch VMs and are separate from unit tests:
+
+```bash
+node experiments/workstation/candidate-001/vm-run.mjs --profile smoke --out .workingdir/c001-smoke-001
+node experiments/workstation/candidate-001/calibrate.mjs --out .workingdir/c001-calibration-001
+```
+
+Smoke uses seed 101, 100 homogeneous nodes, 25 pods/s and all five scenarios.
+Calibration uses A0, one replica, 100 homogeneous nodes, and seeds 101, 202 and
+303. Its grid is exactly `25 * 1.5^k <= 550`; 550 is the ceiling, not an extra
+grid point. It chooses the largest grid rate whose pending count is at most
+10 on all three seeds, with completed, admission-clean, lag-clean cells.
+`calibrate.mjs` writes a separate `calibration.json`, bound to the execution
+receipt and retained per-cell records. It never changes the source configuration.
+
+The explicit freeze step rechecks that record against all retained calibration
+cells and emits a proposed config plus a freeze record:
+
+```bash
+node experiments/workstation/candidate-001/freeze.mjs --from .workingdir/c001-calibration-001 --out .workingdir/c001-frozen.config.json
+```
+
+Only the three `lambda_pods_s` entries change: floor of 0.2, 0.5 and 0.9 times
+measured mu0. Replacing the source config with that reviewed proposal is a
+separate action. The shipped entries remain null. Confirmation is refused;
+[`seeds/confirmation.unavailable.json`](seeds/confirmation.unavailable.json)
+contains no confirmation seeds or commitment. Development and confirmation
+stream phases are disjoint.
+
+## Frozen workload and measurement rules
+
+`config.mjs` rejects missing or unknown keys and any change to frozen parameters,
+including units and pins; it returns a deeply frozen copy. `trace.mjs` reuses
+label-seeded PCG64-DXSM, `stream-seed.mjs` and canonical JSON from the shared
+library. Arms are not a trace input. Arrivals lie in `[0, 40)` s. Lifetimes use
+an exponential scale of 10 s, conditioned on being below 30 s, and start at the
+observed bind. The observation ends at 60 s, including a 20 s drain.
+
+The capacity check uses the selected pod-class mixture against half the
+allocatable CPU, memory and pod slots of 100 homogeneous nodes. Its untruncated
+10 s lifetime factor is conservative. The homogeneous calibration permits
+550 pods/s; the heterogeneous mixture exceeds its CPU bound at 550 and is
+refused there. Frozen comparison rates come from calibration and stay identical
+at every node count. `planCells` defines the full grid; this CLI exposes only
+the development calibration and smoke subsets.
+
+Audit acceptance uses `ResponseComplete.stageTimestamp`, preserving nanoseconds;
+only code 201 accepts pod creates and Bindings. Other Binding responses count
+as API rejection. Latencies use accepted create to successful accepted Binding.
+The shared percentile function uses nearest rank: sorted value at index
+`ceil(p * N) - 1`; empty samples yield null. Kappa divides API rejections by
+accepted Bindings and multiplies by 1000.
+
+Metadata audit events do not include Binding targets. The metrics reader joins
+them to retained pod-watch targets; missing targets, duplicate accepted Bindings,
+or Binding before/missing create are harness faults. Accepted replay creates
+missing from the audit stream also fault the cell, including pods never bound. No timestamp is inferred
+from the watch for latency measurement. The preserved
+[`audit-probe-sample.jsonl`](fixtures/audit-probe-sample.jsonl) supplies the event
+shape used by the tests.
+
+Admission emulation replays accepted Bindings in timestamp order, breaking ties
+by audit ID. It starts from the node set's allocatable CPU, memory and pod slots;
+accepted pod deletes release consumed resources. A Binding exceeding any
+remaining resource is an emulated admission rejection, consumes no resources,
+and is excluded from successful placements and latency. `g_adm` counts these
+rejections per 1000 accepted Bindings. This emulation is needed because the stock
+API server accepts over-capacity Bindings and KWOK does not reject them. Any A0
+admission rejection makes the cell `harness_fault`. Pending counts created pods
+without a successful placement by 60 s, including emulated rejects.
+
+Lease coverage is the union of `[renewTime, renewTime + leaseDurationSeconds]`,
+clipped to the cell window after first acquisition. Holder changes inside the
+window count as lease losses. No acquisition gives a null leaderless time and
+a harness fault; future lease-free arms have role `no-leader` and zero. CPU
+accounting sums scheduler user/system and child ticks using VM `CLK_TCK`.
+A replica supervisor retains reaped-child counters after scheduler exit; its own
+CPU time is excluded. The isolated stock leader may exit after lease loss; its
+exit is retained and it is not restarted within the cell. R identifies the
+initially launched replicas. Unexpected replica exits fail the cell. `c` divides scheduler CPU-seconds by successful placements.
+Zero placements gives null `c`.
+
+Energy is **not measured**: the VM shares its host. `c` is a labelled CPU proxy,
+never joules. No hardware energy conversion or scientific comparison follows
+from these development outputs.
+
+## Bounds and retained evidence
+
+The config freezes 180 s per cell, 1800 s setup per block, 48 h total wall time,
+zero cell retries and one VM-launch retry. Subprocesses use shell-free argv,
+checked exits, process-group cleanup, deadlines, and a combined 64 MiB output
+cap. Each audit segment has a 4 GiB cap, 1 MiB line cap and two-million-line cap.
+Trace generation caps pod count at 100,000. Pod reset uses deletecollection and
+waits for zero within 60 s, followed by lease deletion and an audit byte offset.
+Scheduler processes from the prior cell have already stopped.
+
+A setup or host-bound failure records each affected cell as `not_run` with its
+reason. A started cell that exceeds a resource or time bound also records `not_run`.
+Other started-cell failures record `failed`; remaining cells in that VM
+block become `not_run`, and teardown still runs. No failed cell is silently
+retried. A p99 send lag above 100 ms sets `replay_lag` and excludes a calibration
+cell from rate selection.
+
+The output directory retains the run execution receipt, source manifest, frozen
+config identity, per-cell metrics under the closed
+[`output.schema.json`](output.schema.json), traces, replay observations and
+compressed derived pod records. Raw audit segments are hashed, parsed and then
+deleted; their digest, byte count and starting offset remain. Retained output is
+exclusive and never resumed or overwritten by this slice.
+
+## Validation and provenance
+
+```bash
+node --test --experimental-test-isolation=none --test-concurrency=1 experiments/workstation/candidate-001/*.test.mjs
+```
+
+Tests use Node built-ins and the shared workstation helpers. Schema compilation
+uses `lib/ajv.mjs`; that one test reports a skip when installed npm dependencies
+are absent. No test launches Incus or performs a network request.
+
+CLI details were checked against the SHA-256-pinned KWOK v0.8.0 binary's help and
+installed Incus help. The requested `--disable-kube-scheduler` spelling remains
+accepted by that KWOK version, with a deprecation notice. Configuration fields
+follow the [KWOK API reference](https://kwok.sigs.k8s.io/docs/generated/apis/),
+[Kubernetes 1.36 scheduler schema](https://v1-36.docs.kubernetes.io/docs/reference/config-api/kube-scheduler-config.v1/)
+and [nftables UID expression reference](https://netfilter.org/projects/nftables/manpage.html).
+Downloaded tools retain their upstream licences; the harness does not redistribute
+their binaries in Git. Code and documentation were prepared with Codex assistance;
+repository review and the dispatching session's gates remain outstanding.

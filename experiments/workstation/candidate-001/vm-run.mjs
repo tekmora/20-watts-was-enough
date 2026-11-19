@@ -1,0 +1,230 @@
+import { mkdir, rm } from 'node:fs/promises';
+import { resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { randomBytes } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
+import { canonicalJson } from '../lib/canonical-json.mjs';
+import { exactKeys } from '../lib/exact-keys.mjs';
+import { acquireLock } from '../lib/output-lock.mjs';
+import { createExperimentExecutionReceipt } from '../lib/execution-receipt.mjs';
+import { loadConfig } from './config.mjs';
+import { realClock } from './replay.mjs';
+import { readAudit, computeMetrics, timestampNs } from './audit-metrics.mjs';
+import { cpuCost } from './cpu.mjs';
+import { generateTrace, nodeSet } from './trace.mjs';
+import { planBlocks } from './plan.mjs';
+import { launchArgs, VM_ROOT, VM_NODE, GUEST } from './vm-config.mjs';
+import { prepareVm, stagePins, stageSources } from './vm-stage.mjs';
+import { runBounded } from './process.mjs';
+import { hashFile } from './files.mjs';
+import { deadline, readBounded, writeExclusive, sha256, HarnessError } from './io.mjs';
+
+export function parseArgs(argv) {
+  if (argv.length !== 4 || argv[0] !== '--profile' || argv[2] !== '--out'
+    || !['calibration', 'smoke'].includes(argv[1]) || !argv[3]) {
+    throw new HarnessError('cli', '--profile calibration|smoke --out <new-directory>; confirmation unavailable without freeze and seed release');
+  }
+  return { profile: argv[1], out: resolve(argv[3]) };
+}
+
+function errorReason(error) { return error instanceof HarnessError ? error.code : (error.code ?? 'operational_failure'); }
+
+export async function deleteVm(runner, name) {
+  if (!/^tw-c001-[a-f0-9]{16}$/u.test(name)) throw new HarnessError('vm_name', 'delete refused');
+  const listed = await runner('incus', ['list', name, '--format', 'json'], { timeoutMs: 10000 });
+  const matches = JSON.parse(listed.stdout.toString()).filter((v) => v.name === name);
+  if (matches.length > 1) throw new HarnessError('teardown', 'ambiguous VM identity');
+  if (matches.length === 0) return;
+  const marker = await runner('incus', ['config', 'get', name, 'user.tw-c001-owner'], { timeoutMs: 10000 });
+  if (marker.stdout.toString().trim() !== name.slice(8)) throw new HarnessError('vm_ownership', 'VM owner marker mismatch; deletion refused');
+  await runner('incus', ['delete', name, '--force'], { timeoutMs: 60000 });
+}
+
+async function launchVm(context) {
+  for (let attempt = 0; attempt <= context.config.bounds.vm_launch_retries_count; attempt += 1) {
+    try { await context.runner('incus', launchArgs(context.config, context.name), { timeoutMs: 300000 }); return; }
+    catch (error) {
+      await deleteVm(context.runner, context.name);
+      if (attempt === context.config.bounds.vm_launch_retries_count) throw error;
+    }
+  }
+}
+
+async function waitAgent(context) {
+  for (let poll = 0; poll < 180; poll += 1) {
+    try { await context.runner('incus', ['exec', context.name, '--', 'true'], { timeoutMs: 1000 }); return; }
+    catch (error) { if (poll === 179) throw new HarnessError('agent_timeout', 'VM agent unavailable', { cause: error }); }
+    await context.clock.wait(1000);
+  }
+}
+
+function boundedRunner(runner, clock, end, signal) {
+  return (file, argv, options) => {
+    const remaining = end - clock.now();
+    if (signal?.aborted || remaining <= 0) throw new HarnessError('wall_budget', 'setup or total deadline');
+    return runner(file, argv, { ...options, signal, timeoutMs: Math.max(1, Math.min(options.timeoutMs, Math.floor(remaining))) });
+  };
+}
+
+function cellFailureStatus(error) {
+  const bounds = new Set(['timeout', 'subprocess_timeout', 'subprocess_output_cap', 'wall_budget',
+    'audit_cap', 'input_cap', 'file_cap', 'replay_steps', 'trace_cap', 'watch_cap', 'response_cap', 'ENOMEM', 'ENOSPC']);
+  return bounds.has(error.code) || bounds.has(error.guest_cause_code) ? 'not_run' : 'failed';
+}
+
+async function runCells(block, context, cell, save) {
+  const { config, clock } = context;
+  let healthy = true;
+  for (const planned of block.cells) {
+    const remaining = context.end - clock.now();
+    if (!healthy || remaining < config.bounds.cell_wall_s * 1000) {
+      await save(context, block, planned, null, 'not_run', healthy ? 'total_wall_budget' : 'block_failed'); continue;
+    }
+    try {
+      const cellEnd = clock.now() + config.bounds.cell_wall_s * 1000;
+      await deadline((signal) => cell({ ...context, signal,
+        runner: boundedRunner(context.runner, clock, cellEnd, signal) }, block, planned),
+      config.bounds.cell_wall_s * 1000, 'cell wall deadline');
+    } catch (error) { healthy = false; await save(context, block, planned, null, cellFailureStatus(error), errorReason(error)); }
+  }
+}
+
+const DEFAULT_BLOCK_OPERATIONS = Object.freeze({ prepare: prepareVm, cell: executeCell, save: saveCell });
+
+export async function runBlock(block, context, operations = {}) {
+  const { prepare, cell, save } = { ...DEFAULT_BLOCK_OPERATIONS, ...operations };
+  const { config, clock } = context;
+  let ready = false, setupFailure = null;
+  try {
+    const setupContext = { ...context, runner: boundedRunner(context.runner, clock,
+      Math.min(context.end, clock.now() + config.bounds.block_setup_s * 1000)) };
+    await launchVm(setupContext); await waitAgent(setupContext);
+    await prepare(setupContext, { ...block, nodes: nodeSet(config, block, block.seed) }); ready = true;
+    await runCells(block, context, cell, save);
+  } catch (error) {
+    setupFailure = error;
+    if (ready) throw error;
+    for (const planned of block.cells) await save(context, block, planned, null, 'not_run', errorReason(error));
+  } finally {
+    try { await deleteVm(context.runner, context.name); }
+    catch (error) { throw new HarnessError('teardown_failed', `VM ${context.name} requires cleanup`, { cause: error }); }
+  }
+  return { ready, reason: setupFailure ? errorReason(setupFailure) : null };
+}
+
+async function collectCell(context, cell, directory) {
+  const guestDirectory = `${VM_ROOT}/cells/${cell.id}`;
+  for (const file of ['replay.json', 'raw.jsonl']) await context.runner('incus',
+    ['file', 'pull', `${context.name}${guestDirectory}/${file}`, resolve(directory, file)], { timeoutMs: 60000 });
+  const rawPath = resolve(directory, 'raw.jsonl');
+  const raw = await hashFile(rawPath, context.config.bounds.audit_segment_bytes);
+  const replay = JSON.parse((await readBounded(resolve(directory, 'replay.json'), 67108864)).toString());
+  await writeExclusive(resolve(directory, 'raw-segment.json'), canonicalJson(raw));
+  try {
+    const events = await readAudit(rawPath, { byteCap: context.config.bounds.audit_segment_bytes });
+    return { replay, events, raw };
+  } finally {
+    await deadline(() => rm(rawPath), 30000, 'remove hashed raw segment');
+    await context.runner('incus', ['exec', context.name, '--', VM_NODE, GUEST, 'remove-raw', guestDirectory], { timeoutMs: 30000 });
+  }
+}
+
+async function raiseGuestFailure(context, cell, directory, original) {
+  const path = resolve(directory, 'guest-failure.json');
+  try {
+    await context.runner('incus', ['file', 'pull', `${context.name}${VM_ROOT}/failure-${cell.id}.json`, path], { timeoutMs: 10000 });
+  } catch (cause) { throw new HarnessError('guest_failure_unavailable', 'guest failure record unavailable', { cause }); }
+  const record = JSON.parse((await readBounded(path, 4096)).toString());
+  if (!exactKeys(record, ['schema', 'code', 'cause_code']) || record.schema !== 1
+    || !/^[A-Za-z0-9_-]{1,64}$/u.test(record.code)) throw new HarnessError('guest_failure_invalid', 'invalid guest failure record');
+  const error = new HarnessError(record.code, 'VM cell failed', { cause: original });
+  error.guest_cause_code = record.cause_code;
+  throw error;
+}
+
+async function executeCell(context, block, cell) {
+  const directory = resolve(context.directory, 'cells', `${block.seed}-${cell.id}`);
+  await deadline(() => mkdir(directory), 30000, 'cell directory');
+  const generated = generateTrace(context.config, cell, block.seed);
+  const path = resolve(directory, 'trace.json'); await writeExclusive(path, generated.json);
+  const remote = `${VM_ROOT}/traces/${cell.id}.json`;
+  await context.runner('incus', ['file', 'push', '-p', path, `${context.name}${remote}`], { timeoutMs: 30000 });
+  await context.runner('incus', ['exec', context.name, '--', 'sha256sum', '--check', '-'],
+    { timeoutMs: 30000, input: `${generated.sha256}  ${remote}\n` });
+  try {
+    await context.runner('incus', ['exec', context.name, '--', VM_NODE, GUEST, 'cell', remote],
+      { timeoutMs: context.config.bounds.cell_wall_s * 1000 });
+  } catch (error) {
+    if (error.code !== 'subprocess_exit') throw error;
+    await raiseGuestFailure(context, cell, directory, error);
+  }
+  const { replay, events, raw } = await collectCell(context, cell, directory);
+  const result = computeMetrics(events, { trace: generated.trace, placements: replay.placements, expectedCreates: replay.created_names,
+    start_ns: timestampNs(replay.start_timestamp), end_ns: timestampNs(replay.end_timestamp) });
+  Object.assign(result.metrics, cpuCost(replay.before, replay.after, result.metrics.successful_placements));
+  await writeExclusive(resolve(directory, 'pods.jsonl.gz'), gzipSync(result.records.map((r) => canonicalJson(r)).join('\n') + '\n'));
+  await saveCell(context, block, cell, { metrics: result.metrics, replay: { send_lag_p99_ms: replay.send_lag_p99_ms,
+    replay_lag: replay.replay_lag }, raw_segment_sha256: raw.sha256, audit_offset_bytes: replay.audit_offset,
+    raw_segment_bytes: raw.bytes, trace_sha256: generated.sha256 }, result.metrics.status,
+  result.metrics.status === 'harness_fault' ? 'audit_consistency_or_admission_fault' : null);
+}
+
+export async function saveCell(context, block, cell, payload, status, reason) {
+  if (context.signal?.aborted) throw new HarnessError('cancelled', 'late cell write refused');
+  const record = { schema: 1, artifact: 'candidate-001', authority: 'NO_RESULT', run_id: context.runId,
+    cell_id: cell.id, arm: 'A0', phase: 'development', seed: block.seed, cell, status, reason,
+    config_sha256: context.configHash, receipt_sha256: context.receiptHash,
+    trace_sha256: null, raw_segment_sha256: null, raw_segment_bytes: null, audit_offset_bytes: null,
+    metrics: null, replay: null, ...payload };
+  const path = resolve(context.directory, `${block.seed}-${cell.id}.metrics.json`);
+  await writeExclusive(path, canonicalJson(record));
+  context.outputs.push(record);
+  return record;
+}
+
+const DEFAULT_PROFILE_OPERATIONS = Object.freeze({ runner: runBounded, pins: stagePins,
+  sources: stageSources, blockRunner: runBlock, clock: realClock });
+
+export async function runProfile({ profile, out }, operations) {
+  const { runner, pins, sources, blockRunner, clock } = { ...DEFAULT_PROFILE_OPERATIONS, ...operations };
+  const config = await loadConfig(), blocks = planBlocks(config, profile);
+  await deadline(() => mkdir(dirname(out), { recursive: true }), 30000, 'output parent');
+  const lock = await acquireLock(out, 'candidate-001');
+  try {
+    await deadline(() => mkdir(out), 30000, 'new output directory');
+    const runId = randomBytes(8).toString('hex'), outputs = [];
+    const receipt = { schema: 1, artifact: 'candidate-001', profile, result_authority: 'NO_RESULT',
+      execution: createExperimentExecutionReceipt({ artifact: 'candidate-001', command: 'vm-run', profile }),
+      run_id: runId, config_sha256: sha256(canonicalJson(config)), source_manifest_sha256: null,
+      bounds: config.bounds, energy: config.energy, vm_pin: config.vm.image_fingerprint };
+    await sources(out);
+    receipt.source_manifest_sha256 = (await hashFile(resolve(out, 'source-manifest.json'), 1048576)).sha256;
+    const context = { runner, clock, config, directory: out, runId, outputs,
+      configHash: receipt.config_sha256, receiptHash: sha256(canonicalJson(receipt)),
+      end: clock.now() + config.bounds.total_wall_s * 1000 };
+    await writeExclusive(resolve(out, 'execution-receipt.json'), canonicalJson(receipt));
+    await deadline(() => mkdir(resolve(out, 'cells')), 30000, 'cells directory');
+    let pinned;
+    try {
+      if (process.platform !== 'linux' || process.arch !== 'x64') throw new HarnessError('host_platform', 'Linux amd64 Incus host required');
+      pinned = await pins(config, resolve(out, 'pins'));
+    }
+    catch (error) {
+      for (const block of blocks) for (const cell of block.cells) await saveCell(context, block, cell, null, 'not_run', errorReason(error));
+      return { receipt, outputs };
+    }
+    const sourceEntries = await sourceEntriesFromManifest(out);
+    for (const block of blocks) await blockRunner(block, { ...context, name: `tw-c001-${randomBytes(8).toString('hex')}`, pins: pinned, sources: sourceEntries });
+    return { receipt, outputs };
+  } finally { await lock.release(); }
+}
+
+async function sourceEntriesFromManifest(out) {
+  const manifest = JSON.parse((await readBounded(resolve(out, 'source-manifest.json'), 1048576)).toString());
+  return manifest.map((entry) => ({ relative: entry.path, sha256: entry.sha256,
+    path: resolve(dirname(fileURLToPath(import.meta.url)), '../../..', entry.path) }));
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) runProfile(parseArgs(process.argv.slice(2))).then(({ outputs }) => {
+  if (outputs.some((r) => r.status !== 'completed')) process.exitCode = 1;
+}).catch((error) => { console.error(error.code ?? error.message); process.exitCode = 1; });

@@ -7,6 +7,8 @@ the exact diff; this file records why the project changed.
 
 ### Added
 
+- Add Candidate 001 A0 cluster-placement development infrastructure: frozen pins and workload, deterministic traces, audit-based admission emulation and latency/lease metrics, scheduler CPU accounting, VM replay and teardown, receipt-bound calibration and explicit rate freeze, plus isolated unit tests and CI catalogue wiring. Confirmation seeds and overlay arms remain unavailable; outputs retain `NO_RESULT`.
+
 - Add the cluster-placement protocol as a track of Candidate 001 and
   Candidate 013: hypotheses H-CP1, H-CP0, H-CP1a and H-CP2, six arms (stock
   kube-scheduler, Sparrow-style and Vela-style sampling, decay/conductance
