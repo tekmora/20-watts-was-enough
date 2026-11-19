@@ -27,7 +27,7 @@ func (c *Coordinator) OnBindOutcome(out bind.Outcome, now time.Time) ([]Action, 
 }
 
 // OnReconciled consumes the result even when bind.Reconcile also returned an
-// error. Unresolved/Unbound park the pod; no second Binding is emitted.
+// error. Unresolved parks; R21 Unbound releases and follows the R4 schedule.
 func (c *Coordinator) OnReconciled(result bind.ReconcileResult, now time.Time) ([]Action, error) {
 	if c.phase != reconciling {
 		return nil, fmt.Errorf("latebind reconcile: no reconcile in flight")

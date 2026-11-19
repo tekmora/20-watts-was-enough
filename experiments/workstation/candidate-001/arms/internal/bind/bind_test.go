@@ -77,11 +77,11 @@ func TestReconcileDeadlineAndInvalid(t *testing.T) {
 
 func TestInterpret(t *testing.T) {
 	for _, tc := range []struct {
-		name                              string
-		out                               Outcome
-		rec                               ReconcileResult
-		status                            Status
-		release, api, accepted, elsewhere bool
+		name                                       string
+		out                                        Outcome
+		rec                                        ReconcileResult
+		status                                     Status
+		release, api, accepted, elsewhere, unbound bool
 	}{
 		{name: "created", out: Outcome{Class: Created}, status: Placed, accepted: true},
 		{name: "conflict", out: Outcome{Class: Conflict}, status: Stopped409, release: true, api: true},
@@ -89,13 +89,13 @@ func TestInterpret(t *testing.T) {
 		{name: "rejected", out: Outcome{Class: Rejected, Code: 500}, status: Retry, release: true, api: true},
 		{name: "here", out: Outcome{Class: Timeout}, rec: BoundHere, status: Placed, accepted: true},
 		{name: "elsewhere", out: Outcome{Class: Timeout}, rec: BoundElsewhere, status: FinishedElsewhere, release: true, elsewhere: true},
-		{name: "unbound", out: Outcome{Class: Timeout}, rec: Unbound, status: Parked},
+		{name: "unbound", out: Outcome{Class: Timeout}, rec: Unbound, status: Retry, release: true, unbound: true},
 		{name: "unresolved", out: Outcome{Class: Timeout}, rec: Unresolved, status: Parked},
 		{name: "gone", out: Outcome{Class: Timeout}, rec: Gone, status: Dropped, release: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d, err := Interpret(tc.out, tc.rec)
-			if err != nil || d != (Decision{Status: tc.status, Release: tc.release, APIRejected: tc.api, Accepted: tc.accepted, AmbiguousElsewhere: tc.elsewhere}) {
+			if err != nil || d != (Decision{Status: tc.status, Release: tc.release, APIRejected: tc.api, Accepted: tc.accepted, AmbiguousElsewhere: tc.elsewhere, AmbiguousUnbound: tc.unbound}) {
 				t.Fatalf("decision %v %v", d, err)
 			}
 		})
@@ -115,7 +115,8 @@ func TestCountersAndPod(t *testing.T) {
 	c.Record(Decision{Accepted: true})
 	c.Record(Decision{APIRejected: true})
 	c.Record(Decision{AmbiguousElsewhere: true})
-	if c.Kappa() != 1000 || c.AmbiguousElsewhere != 1 {
+	c.Record(Decision{AmbiguousUnbound: true})
+	if c.Kappa() != 1000 || c.AmbiguousElsewhere != 1 || c.AmbiguousUnbound != 1 {
 		t.Fatalf("counts %v", c)
 	}
 	now := time.Unix(0, 0)

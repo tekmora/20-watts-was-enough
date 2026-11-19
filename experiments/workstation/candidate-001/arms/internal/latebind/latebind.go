@@ -1,5 +1,7 @@
-// Package latebind implements candidate-001 A1/A3/A3f coordination. See
+// Package latebind implements candidate-001 A1/A3/A3f/A4 coordination. See
 // experiments/candidates/001-adaptive-topology.md, Cluster-placement track, Arms.
+// A4 also follows experiments/candidates/013-deficit-capability-routing.md,
+// State and units.
 // This is NO_RESULT development code; it supplies no scientific evidence.
 package latebind
 
@@ -73,19 +75,19 @@ func New(pod bind.Pod, now time.Time) (*Coordinator, error) {
 
 func (c *Coordinator) Counters() bind.Counters { return c.counts }
 
+// CanProbe validates an attempt before A4 consumes its sampling stream. Live
+// reservations, including abstained ones, block a new attempt (R14).
+func (c *Coordinator) CanProbe(attempt int, now time.Time) error {
+	if err := c.validateAttempt(attempt, now); err != nil {
+		return fmt.Errorf("latebind can probe: %w", err)
+	}
+	return nil
+}
+
 // Probe starts the next one-based attempt. The caller supplies probe-stream
 // samples. Reservations live until the cell deadline unless cancelled/expired.
 func (c *Coordinator) Probe(nodes []int, attempt int, now time.Time) ([]agent.Reservation, error) {
-	if c.phase != idle && c.phase != retrying {
-		return nil, fmt.Errorf("latebind probe: placement already active or finished")
-	}
-	if now.Before(c.retryAt) || attempt != c.attempt+1 {
-		return nil, fmt.Errorf("latebind probe: early retry or nonsequential attempt")
-	}
-	if _, err := backoff.Delay(attempt); err != nil {
-		return nil, fmt.Errorf("latebind probe: %w", err)
-	}
-	if err := c.pod.Validate(now); err != nil {
+	if err := c.validateAttempt(attempt, now); err != nil {
 		return nil, fmt.Errorf("latebind probe: %w", err)
 	}
 	reservations, err := c.reservations(nodes, attempt)
@@ -94,6 +96,7 @@ func (c *Coordinator) Probe(nodes []int, attempt int, now time.Time) ([]agent.Re
 	}
 	c.live = make(map[string]agent.Reservation, len(reservations))
 	c.order = make([]string, 0, len(reservations))
+	// reservations is bounded by sample.MaxNodes.
 	for _, r := range reservations {
 		c.live[r.ID] = r
 		c.order = append(c.order, r.ID)
@@ -101,6 +104,36 @@ func (c *Coordinator) Probe(nodes []int, attempt int, now time.Time) ([]agent.Re
 	c.attempt, c.phase = attempt, waiting
 	c.chosen = agent.Offer{}
 	return reservations, nil
+}
+
+func (c *Coordinator) validateAttempt(attempt int, now time.Time) error {
+	if c.phase != idle && c.phase != retrying {
+		return fmt.Errorf("latebind attempt: placement already active or finished")
+	}
+	if now.Before(c.retryAt) || attempt != c.attempt+1 {
+		return fmt.Errorf("latebind attempt: early retry or nonsequential attempt")
+	}
+	if _, err := backoff.Delay(attempt); err != nil {
+		return fmt.Errorf("latebind attempt: %w", err)
+	}
+	if err := c.pod.Validate(now); err != nil {
+		return fmt.Errorf("latebind attempt: %w", err)
+	}
+	return nil
+}
+
+// NoCandidates applies the same R4 schedule to an empty A4 sample. It cannot
+// re-probe while any live reservation is waiting (including abstained ones).
+func (c *Coordinator) NoCandidates(attempt int, now time.Time) ([]Action, error) {
+	if err := c.validateAttempt(attempt, now); err != nil {
+		return nil, fmt.Errorf("latebind no candidates: %w", err)
+	}
+	c.attempt = attempt
+	actions, err := c.retry(now)
+	if err != nil {
+		return nil, fmt.Errorf("latebind no candidates: %w", err)
+	}
+	return actions, nil
 }
 
 func (c *Coordinator) reservations(nodes []int, attempt int) ([]agent.Reservation, error) {

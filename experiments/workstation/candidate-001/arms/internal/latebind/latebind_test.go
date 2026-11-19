@@ -153,7 +153,7 @@ func TestTimeoutBranches(t *testing.T) {
 		{name: "here", rec: bind.BoundHere, want: Placed},
 		{name: "elsewhere", rec: bind.BoundElsewhere, want: Elsewhere, release: true},
 		{name: "gone", rec: bind.Gone, want: Dropped, release: true},
-		{name: "unbound", rec: bind.Unbound, want: Unresolved},
+		{name: "unbound", rec: bind.Unbound, want: Requeue, release: true},
 		{name: "failed", rec: bind.Unresolved, want: Unresolved},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -167,16 +167,27 @@ func TestTimeoutBranches(t *testing.T) {
 			if err != nil || !has(actions, tc.want) || has(actions, Release) != tc.release {
 				t.Fatalf("resolved %v %v", actions, err)
 			}
-			if c.Counters().APIRejected != 0 {
-				t.Fatal("timeout counted as kappa")
-			}
-			if (c.Counters().AmbiguousElsewhere == 1) != (tc.rec == bind.BoundElsewhere) {
-				t.Fatal("ambiguous elsewhere")
+			assertReconciledCounters(t, c.Counters(), tc.rec)
+			if tc.rec == bind.Unbound {
+				probe(t, c, epoch.Add(100*time.Millisecond), 2)
 			}
 			if tc.want == Unresolved {
 				assertParked(t, c)
 			}
 		})
+	}
+}
+
+func assertReconciledCounters(t *testing.T, counts bind.Counters, result bind.ReconcileResult) {
+	t.Helper()
+	if counts.APIRejected != 0 {
+		t.Fatal("timeout counted as kappa")
+	}
+	if (counts.AmbiguousElsewhere == 1) != (result == bind.BoundElsewhere) {
+		t.Fatal("ambiguous elsewhere")
+	}
+	if (counts.AmbiguousUnbound == 1) != (result == bind.Unbound) {
+		t.Fatal("ambiguous unbound")
 	}
 }
 

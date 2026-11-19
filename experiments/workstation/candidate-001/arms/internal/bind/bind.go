@@ -1,5 +1,7 @@
 // Package bind implements candidate-001 Binding reconciliation. See
 // experiments/candidates/001-adaptive-topology.md, Cluster-placement track, Arms.
+// A4 also follows experiments/candidates/013-deficit-capability-routing.md,
+// State and units.
 // This is NO_RESULT development code; it supplies no scientific evidence.
 package bind
 
@@ -77,7 +79,8 @@ const (
 )
 
 // Reconcile caps GET at two seconds and the caller's earlier deadline.
-// Errors, timeouts and an existing unbound pod retain the provisional debit.
+// Errors/timeouts remain unresolved; an authoritative Unbound result permits
+// R21 release/retry through Interpret.
 func Reconcile(ctx context.Context, getter PodGetter, pod PodRef, node string) (ReconcileResult, error) {
 	if ctx == nil || getter == nil || node == "" {
 		return Unresolved, fmt.Errorf("binding reconcile: missing context, getter or node")

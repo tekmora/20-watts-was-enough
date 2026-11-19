@@ -7,6 +7,15 @@ the exact diff; this file records why the project changed.
 
 ### Added
 
+- Add the Candidate 001 A4 context loop: replicas report pending pods per
+  class, agents report free capacity per shard, and one aggregator turns both
+  into a two-bit scarcity code per resource that agents receive under a 24 bit/s
+  limit and drop after three seconds. A node-local gate holds back small pods
+  when the code says a resource is scarce, and two development-only ablations
+  turn off the context or the gate. A timed-out Binding whose pod is then seen
+  unbound now releases its reservation and retries, as the stock scheduler does.
+  It is NO_RESULT development code.
+
 - Add the Candidate 001 node agents and commit paths: per-node FIFO reservation
   queues with one outstanding offer per node, Sparrow-style late binding,
   Vela-style two-level sampling ranked by integer LeastAllocated, and the A2

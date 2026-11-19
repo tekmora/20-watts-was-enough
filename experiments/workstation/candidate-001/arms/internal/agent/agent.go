@@ -1,5 +1,7 @@
 // Package agent implements candidate-001 node agents. See
 // experiments/candidates/001-adaptive-topology.md, Cluster-placement track, Arms.
+// A4 also follows experiments/candidates/013-deficit-capability-routing.md,
+// State and units.
 // This is NO_RESULT development code; it supplies no scientific evidence.
 package agent
 
@@ -36,9 +38,9 @@ type Offer struct {
 	Expires     time.Time
 }
 
-// OfferGate gates only the FIFO head. nil means always allow.
+// OfferGate abstains before fit selection (R13). nil keeps the strict R2 head.
 type OfferGate interface {
-	Allow(Reservation, time.Time) bool
+	Abstain(pod, residual, allocatable res.Resources) bool
 }
 type Counters struct {
 	AgentRejects                                 map[string]uint64

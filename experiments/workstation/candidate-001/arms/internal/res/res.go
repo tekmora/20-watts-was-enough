@@ -1,5 +1,7 @@
 // Package res implements candidate-001 joint resources. See
 // experiments/candidates/001-adaptive-topology.md, Cluster-placement track, Arms.
+// A4 also follows experiments/candidates/013-deficit-capability-routing.md,
+// State and units.
 // This is NO_RESULT development code; it supplies no scientific evidence.
 package res
 

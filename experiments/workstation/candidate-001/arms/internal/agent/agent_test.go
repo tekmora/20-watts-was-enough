@@ -227,7 +227,7 @@ func TestReleaseOwnerAndDeadline(t *testing.T) {
 
 type denyGate struct{}
 
-func (denyGate) Allow(Reservation, time.Time) bool { return false }
+func (denyGate) Abstain(res.Resources, res.Resources, res.Resources) bool { return true }
 func TestGateAndValidation(t *testing.T) {
 	for _, nodes := range [][]Node{{{Index: 1}}, {{Index: 0}, {Index: 0}}, {{Index: -4}}, {{Index: 0, Allocatable: res.Resources{CPUm: -1}}}} {
 		if _, err := New(0, nodes, nil); err == nil {

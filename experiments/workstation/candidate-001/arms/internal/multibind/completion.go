@@ -59,7 +59,7 @@ func decisionKind(status bind.Status) Kind {
 }
 
 // Observe resolves an unresolved Binding from a UID-verified watch update.
-// An existing but unbound pod remains parked; no additional Binding is sent.
+// R21: an existing unbound pod releases its debit and becomes retryable.
 func (p *Pod) Observe(client AgentClient, state bind.PodState, now time.Time) (Result, error) {
 	if client == nil || p.last.Kind != Unresolved {
 		return p.last, fmt.Errorf("multibind observe: missing client or no unresolved Binding")

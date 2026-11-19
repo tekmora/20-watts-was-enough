@@ -1,5 +1,7 @@
 // Package multibind implements candidate-001 A2 commit. See
 // experiments/candidates/001-adaptive-topology.md, Cluster-placement track, Arms.
+// The A4 comparator follows experiments/candidates/013-deficit-capability-routing.md,
+// State and units.
 // This is NO_RESULT development code; it supplies no scientific evidence.
 package multibind
 

@@ -23,7 +23,8 @@ func (a *Agent) Enqueue(r Reservation, now time.Time) error {
 	return nil
 }
 
-// Pump emits new offers in node-index order, never bypassing a FIFO head.
+// Pump emits new offers in node-index order. A gate skips only abstained
+// entries; the first non-abstained entry must fit (R13). nil keeps strict R2.
 // Exactly two seconds is live; expiry is strictly after the offer deadline.
 func (a *Agent) Pump(now time.Time) []Offer {
 	a.expire(now)
@@ -38,12 +39,11 @@ func (a *Agent) Pump(now time.Time) []Offer {
 }
 
 func (a *Agent) offerHead(node int, now time.Time) (Offer, bool) {
-	q := a.nodes[node].queue
-	if len(q) == 0 || a.serial == math.MaxUint64 {
+	if a.serial == math.MaxUint64 {
 		return Offer{}, false
 	}
-	e := a.entries[q[0]]
-	if e.offer != nil {
+	e := a.offerEntry(node)
+	if e == nil {
 		return Offer{}, false
 	}
 	fits, err := a.fits(e.reservation)
@@ -51,14 +51,37 @@ func (a *Agent) offerHead(node int, now time.Time) (Offer, bool) {
 	if err != nil || !fits {
 		return Offer{}, false
 	}
-	if a.gate != nil && !a.gate.Allow(e.reservation, now) {
-		return Offer{}, false
-	}
 	a.serial++
 	offer := Offer{ID: e.reservation.ID + "/offer/" + strconv.FormatUint(a.serial, 10), Reservation: e.reservation, Expires: now.Add(OfferLifetime)}
 	e.offer = &offer
 	a.counts.Offers++
 	return offer, true
+}
+
+func (a *Agent) offerEntry(node int) *entry {
+	n := a.nodes[node]
+	left, err := a.Residual(node)
+	if err != nil {
+		// Constructor/Enqueue ownership makes this unreachable; refuse safely.
+		return nil
+	}
+	// A node FIFO is bounded by QueueCapacity (4096). Any existing offer
+	// blocks the node even if context now abstains on its earlier entries.
+	var chosen *entry
+	for _, id := range n.queue {
+		e := a.entries[id]
+		if e.offer != nil {
+			return nil
+		}
+		if chosen != nil {
+			continue
+		}
+		if a.gate != nil && a.gate.Abstain(e.reservation.Req, left, n.alloc) {
+			continue
+		}
+		chosen = e
+	}
+	return chosen
 }
 
 // Accept rechecks joint fit; stale/expired offers are refused without a debit.

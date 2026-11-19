@@ -203,7 +203,7 @@ func TestTimeoutReconcile(t *testing.T) {
 		{name: "here", state: bind.PodState{Exists: true, NodeName: "node0"}, want: Bound},
 		{name: "elsewhere", state: bind.PodState{Exists: true, NodeName: "node4"}, want: Elsewhere, release: true},
 		{name: "gone", want: Dropped, release: true},
-		{name: "unbound", state: bind.PodState{Exists: true}, want: Unresolved},
+		{name: "unbound", state: bind.PodState{Exists: true}, want: Bound, release: true},
 		{name: "error", cause: errors.New("get failed"), want: Unresolved},
 		{name: "timeout", cause: context.DeadlineExceeded, want: Unresolved},
 	} {
@@ -215,11 +215,18 @@ func TestTimeoutReconcile(t *testing.T) {
 			if result.Kind != tc.want || (err != nil) != (tc.cause != nil) {
 				t.Fatalf("timeout %v %v", result, err)
 			}
-			if (left(t, a, 0) == unit) != tc.release || len(b.calls) != 1 {
+			calls := 1
+			if tc.name == "unbound" {
+				calls = 2
+			}
+			if (left(t, a, 0) == unit) != tc.release || len(b.calls) != calls {
 				t.Fatal("timeout release/second candidate")
 			}
 			if p.Counters().APIRejected != 0 {
 				t.Fatal("timeout kappa")
+			}
+			if (p.Counters().AmbiguousUnbound == 1) != (tc.name == "unbound") {
+				t.Fatal("ambiguous unbound count")
 			}
 			if (p.Counters().AmbiguousElsewhere == 1) != (tc.want == Elsewhere) {
 				t.Fatal("elsewhere count")
@@ -239,19 +246,21 @@ func TestUnresolvedWatchAndCellDeadline(t *testing.T) {
 		{name: "watch_here", state: bind.PodState{Exists: true, NodeName: "node0"}, now: epoch, want: Bound},
 		{name: "watch_elsewhere", state: bind.PodState{Exists: true, NodeName: "node4"}, now: epoch, want: Elsewhere},
 		{name: "watch_delete", now: epoch, want: Dropped},
-		{name: "still_unbound", state: bind.PodState{Exists: true}, now: epoch, want: Unresolved},
+		{name: "still_unbound", state: bind.PodState{Exists: true}, now: epoch, want: Requeue},
 		{name: "deadline", state: bind.PodState{Exists: true}, now: epoch.Add(time.Hour), want: Pending},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, a := setup(t)
 			b := &binding{outcomes: []bind.Outcome{{Class: bind.Timeout}}}
-			g := &getter{state: bind.PodState{Exists: true}}
-			commit(t, p, a, b, g, []int{0}, 1, epoch)
+			g := &getter{cause: errors.New("get failed")}
+			if result, err := Commit(context.Background(), a, b, g, p, []int{0}, 1, epoch); err == nil || result.Kind != Unresolved {
+				t.Fatalf("initial unresolved %v %v", result, err)
+			}
 			result, err := p.Observe(a, tc.state, tc.now)
 			if err != nil || result.Kind != tc.want {
 				t.Fatalf("watch %v %v", result, err)
 			}
-			if tc.want == Elsewhere || tc.want == Dropped || tc.want == Pending {
+			if tc.want != Bound {
 				if left(t, a, 0) != unit {
 					t.Fatal("watch did not release")
 				}
