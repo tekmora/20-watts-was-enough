@@ -1,0 +1,6 @@
+{
+  "schema": 1,
+  "artifact": "candidate-001",
+  "partition": "development",
+  "seeds": [101, 202, 303]
+}

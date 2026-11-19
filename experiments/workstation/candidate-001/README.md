@@ -5,8 +5,8 @@ This slice implements the A0 infrastructure for the
 Candidate 001 is the protocol's stable identifier for adaptive topology.
 A0 uses stock kube-scheduler with its default profile. A1–A4 and A3f have no
 implementation here; the A3 constants are frozen configuration for a later slice.
-Every output carries `NO_RESULT`. This source-only artifact has no smoke
-manifest or workstation-readiness claim. Unit tests exercise fake transports and
+Every output carries `NO_RESULT`. The [execution manifest](../manifests/candidate-001.json)
+records `scaffold` readiness because smoke requires an Incus VM. Unit tests exercise fake transports and
 fake subprocesses; they do not demonstrate that a VM run succeeds.
 
 ## Execution boundary
@@ -59,12 +59,19 @@ cells and emits a proposed config plus a freeze record:
 node experiments/workstation/candidate-001/freeze.mjs --from .workingdir/c001-calibration-001 --out .workingdir/c001-frozen.config.json
 ```
 
+The manifest's `prepare` command performs this freeze using an existing calibration directory.
+
 Only the three `lambda_pods_s` entries change: floor of 0.2, 0.5 and 0.9 times
 measured mu0. Replacing the source config with that reviewed proposal is a
 separate action. The shipped entries remain null. Confirmation is refused;
 [`seeds/confirmation.unavailable.json`](seeds/confirmation.unavailable.json)
 contains no confirmation seeds or commitment. Development and confirmation
 stream phases are disjoint.
+
+`primary.lambda_index` is 1-based: 3 = lambda_3 = floor(0.9 mu0).
+
+The manifest's `analyze` and `validate` commands exit nonzero with
+"not implemented in the harness slice" until those CLIs exist.
 
 ## Frozen workload and measurement rules
 

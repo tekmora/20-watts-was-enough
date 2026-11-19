@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { mkdir, mkdtemp, rm, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { loadConfig } from './config.mjs';
@@ -12,6 +14,16 @@ const config = await loadConfig();
 const name = 'tw-c001-0123456789abcdef';
 const block = planBlocks(config, 'smoke')[0];
 const io = (operation) => deadline(operation, 1000, 'test filesystem');
+for (const action of ['analyze', 'validate']) {
+  test(`VM CLI: unimplemented ${action} exits nonzero before execution`, () => {
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL('./vm-run.mjs', import.meta.url)), action],
+      { timeout: 5000, maxBuffer: 65536, encoding: 'utf8' });
+    assert.ifError(result.error);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, new RegExp(`${action}: not implemented in the harness slice`));
+    assert.equal(result.stdout, '');
+  });
+}
 async function temporary() {
   await io(() => mkdir('.workingdir', { recursive: true }));
   return io(() => mkdtemp(resolve('.workingdir/candidate-001-test-')));

@@ -68,10 +68,9 @@ func freezeWorkstationInventory(root string, jobs []job) ([]job, error) {
 			return nil, fmt.Errorf("package.json script %s: %w", current.script, parseErr)
 		}
 		frozenJobs[index] = job{
-			artifact:   current.artifact,
-			script:     current.script,
-			arguments:  append([]string(nil), command.arguments...),
-			sourceOnly: current.sourceOnly,
+			artifact:  current.artifact,
+			script:    current.script,
+			arguments: append([]string(nil), command.arguments...),
 		}
 		patterns = append(patterns, command.patterns...)
 		artifact := workstationManifestArtifact(current.artifact)
@@ -286,9 +285,11 @@ func loadManifestFullTests(root string, jobs []job) ([]manifestFullTest, error) 
 			len(entries), maximumWorkstationManifestFiles,
 		)
 	}
-	expected, err := manifestArtifacts(jobs)
-	if err != nil {
-		return nil, err
+	expected := make(map[string]struct{}, len(jobs))
+	for _, current := range jobs {
+		if artifact := workstationManifestArtifact(current.artifact); artifact != "core" {
+			expected[artifact] = struct{}{}
+		}
 	}
 	seenManifests := make(map[string]struct{}, len(entries))
 	seenTests := make(map[string]struct{})
@@ -314,27 +315,6 @@ func loadManifestFullTests(root string, jobs []job) ([]manifestFullTest, error) 
 			(fullTests[left].artifact == fullTests[right].artifact && fullTests[left].path < fullTests[right].path)
 	})
 	return fullTests, nil
-}
-
-// manifestArtifacts retains manifest enforcement for adopted artifacts. Explicit
-// source-only jobs remain subject to exact test coverage and cannot have a manifest.
-func manifestArtifacts(jobs []job) (map[string]struct{}, error) {
-	expected := make(map[string]struct{})
-	policies := make(map[string]bool)
-	for _, current := range jobs {
-		artifact := workstationManifestArtifact(current.artifact)
-		if artifact == "core" {
-			continue
-		}
-		if previous, seen := policies[artifact]; seen && previous != current.sourceOnly {
-			return nil, fmt.Errorf("workstation artifact has mixed manifest policy: %s", artifact)
-		}
-		policies[artifact] = current.sourceOnly
-		if !current.sourceOnly {
-			expected[artifact] = struct{}{}
-		}
-	}
-	return expected, nil
 }
 
 // readWorkstationManifest reads one manifest of an expected catalogue artifact and returns

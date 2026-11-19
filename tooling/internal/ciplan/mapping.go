@@ -37,7 +37,6 @@ type WorkstationJob struct {
 	Script       string
 	CreationRank int
 	Pack         string
-	SourceOnly   bool
 }
 
 type laneDefinition struct {

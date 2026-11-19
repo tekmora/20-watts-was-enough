@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadConfig, validateConfig } from './config.mjs';
+import { readBounded } from './io.mjs';
 
 const config = await loadConfig();
 test('config: frozen pins, units, missing and unknown keys, rates boundary', () => {
@@ -18,4 +19,10 @@ test('config: frozen pins, units, missing and unknown keys, rates boundary', () 
 });
 test('config: missing source refuses', async () => {
   await assert.rejects(loadConfig(new URL('./absent.json', import.meta.url)), /ENOENT/);
+});
+test('config: manifest development seeds exactly match the frozen harness configuration', async () => {
+  const seeds = JSON.parse((await readBounded(new URL('./seeds/development.json', import.meta.url), 4096)).toString());
+  assert.deepEqual(seeds.seeds, config.seeds.development);
+  assert.equal(seeds.partition, 'development');
+  assert.equal(seeds.artifact, config.artifact);
 });

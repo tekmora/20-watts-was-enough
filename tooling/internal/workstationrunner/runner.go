@@ -67,10 +67,9 @@ var allowedEnvironmentNames = map[string]struct{}{
 }
 
 type job struct {
-	artifact   string
-	script     string
-	arguments  []string
-	sourceOnly bool
+	artifact  string
+	script    string
+	arguments []string
 }
 
 type runOptions struct {
@@ -187,7 +186,7 @@ func productionJobs() ([]job, error) {
 	jobs := make([]job, 1, len(artifacts)+1)
 	jobs[0] = job{artifact: "core", script: coreScript}
 	for _, artifact := range artifacts {
-		jobs = append(jobs, job{artifact: artifact.Artifact, script: artifact.Script, sourceOnly: artifact.SourceOnly})
+		jobs = append(jobs, job{artifact: artifact.Artifact, script: artifact.Script})
 	}
 	return jobs, nil
 }

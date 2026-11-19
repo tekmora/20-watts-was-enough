@@ -225,6 +225,14 @@ async function sourceEntriesFromManifest(out) {
     path: resolve(dirname(fileURLToPath(import.meta.url)), '../../..', entry.path) }));
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) runProfile(parseArgs(process.argv.slice(2))).then(({ outputs }) => {
-  if (outputs.some((r) => r.status !== 'completed')) process.exitCode = 1;
-}).catch((error) => { console.error(error.code ?? error.message); process.exitCode = 1; });
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const argv = process.argv.slice(2);
+  if (argv.length === 1 && ['analyze', 'validate'].includes(argv[0])) {
+    console.error(`${argv[0]}: not implemented in the harness slice`);
+    process.exitCode = 1;
+  } else {
+    runProfile(parseArgs(argv)).then(({ outputs }) => {
+      if (outputs.some((r) => r.status !== 'completed')) process.exitCode = 1;
+    }).catch((error) => { console.error(error.code ?? error.message); process.exitCode = 1; });
+  }
+}
