@@ -7,6 +7,12 @@ the exact diff; this file records why the project changed.
 
 ### Added
 
+- Add the Candidate 001 node agents and commit paths: per-node FIFO reservation
+  queues with one outstanding offer per node, Sparrow-style late binding,
+  Vela-style two-level sampling ranked by integer LeastAllocated, and the A2
+  sequential commit over at most three nodes, all sharing one retry schedule
+  and one Binding decision table. It is NO_RESULT development code.
+
 - Add the Candidate 001 arm core: a standard-library Go module with replica pod
   ownership, node sampling, seeded per-label streams that share vectors with the
   JavaScript trace generator, and A3/A3f placement weights checked against an
