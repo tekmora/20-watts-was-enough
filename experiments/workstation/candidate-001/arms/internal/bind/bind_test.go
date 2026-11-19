@@ -13,6 +13,28 @@ type getFunc func(context.Context, PodRef) (PodState, error)
 
 func (f getFunc) Get(ctx context.Context, pod PodRef) (PodState, error) { return f(ctx, pod) }
 
+func TestClassify(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		state PodState
+		node  string
+		want  ReconcileResult
+	}{
+		{name: "here", state: PodState{Exists: true, NodeName: "n"}, node: "n", want: BoundHere},
+		{name: "elsewhere", state: PodState{Exists: true, NodeName: "other"}, node: "n", want: BoundElsewhere},
+		{name: "unbound", state: PodState{Exists: true}, node: "n", want: Unbound},
+		{name: "gone", node: "n", want: Gone},
+		{name: "empty_nodes", state: PodState{Exists: true}, want: Unbound},
+		{name: "gone_wins", state: PodState{NodeName: "n"}, node: "n", want: Gone},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := Classify(tc.state, tc.node); got != tc.want {
+				t.Fatalf("classify %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestReconcile(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -77,11 +99,11 @@ func TestReconcileDeadlineAndInvalid(t *testing.T) {
 
 func TestInterpret(t *testing.T) {
 	for _, tc := range []struct {
-		name                                       string
-		out                                        Outcome
-		rec                                        ReconcileResult
-		status                                     Status
-		release, api, accepted, elsewhere, unbound bool
+		name                                               string
+		out                                                Outcome
+		rec                                                ReconcileResult
+		status                                             Status
+		release, api, accepted, elsewhere, unbound, parked bool
 	}{
 		{name: "created", out: Outcome{Class: Created}, status: Placed, accepted: true},
 		{name: "conflict", out: Outcome{Class: Conflict}, status: Stopped409, release: true, api: true},
@@ -90,18 +112,24 @@ func TestInterpret(t *testing.T) {
 		{name: "here", out: Outcome{Class: Timeout}, rec: BoundHere, status: Placed, accepted: true},
 		{name: "elsewhere", out: Outcome{Class: Timeout}, rec: BoundElsewhere, status: FinishedElsewhere, release: true, elsewhere: true},
 		{name: "unbound", out: Outcome{Class: Timeout}, rec: Unbound, status: Retry, release: true, unbound: true},
-		{name: "unresolved", out: Outcome{Class: Timeout}, rec: Unresolved, status: Parked},
+		{name: "unresolved", out: Outcome{Class: Timeout}, rec: Unresolved, status: Parked, parked: true},
 		{name: "gone", out: Outcome{Class: Timeout}, rec: Gone, status: Dropped, release: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d, err := Interpret(tc.out, tc.rec)
-			if err != nil || d != (Decision{Status: tc.status, Release: tc.release, APIRejected: tc.api, Accepted: tc.accepted, AmbiguousElsewhere: tc.elsewhere, AmbiguousUnbound: tc.unbound}) {
-				t.Fatalf("decision %v %v", d, err)
+			results := []ReconcileResult{tc.rec}
+			if tc.out.Class != Timeout {
+				results = []ReconcileResult{BoundHere, BoundElsewhere, Unbound, Gone, Unresolved}
+			}
+			for _, result := range results {
+				d, err := Interpret(tc.out, result)
+				if err != nil || d != (Decision{Status: tc.status, Release: tc.release, APIRejected: tc.api, Accepted: tc.accepted, AmbiguousElsewhere: tc.elsewhere, AmbiguousUnbound: tc.unbound, AmbiguousParked: tc.parked}) {
+					t.Fatalf("decision for reconcile %v: %v %v", result, d, err)
+				}
 			}
 		})
 	}
 	for _, out := range []Outcome{{}, {Class: Rejected, Code: 201}, {Class: Rejected, Code: 409}, {Class: Rejected, Code: 404}, {Class: Rejected, Code: 0}, {Class: Timeout}} {
-		if _, err := Interpret(out, 0); err == nil {
+		if d, err := Interpret(out, 0); err == nil || d.AmbiguousParked {
 			t.Fatalf("accepted invalid %v", out)
 		}
 	}
@@ -116,7 +144,8 @@ func TestCountersAndPod(t *testing.T) {
 	c.Record(Decision{APIRejected: true})
 	c.Record(Decision{AmbiguousElsewhere: true})
 	c.Record(Decision{AmbiguousUnbound: true})
-	if c.Kappa() != 1000 || c.AmbiguousElsewhere != 1 || c.AmbiguousUnbound != 1 {
+	c.Record(Decision{AmbiguousParked: true})
+	if c.Kappa() != 1000 || c.AmbiguousElsewhere != 1 || c.AmbiguousUnbound != 1 || c.AmbiguousParked != 1 {
 		t.Fatalf("counts %v", c)
 	}
 	now := time.Unix(0, 0)

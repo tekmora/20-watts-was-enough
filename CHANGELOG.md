@@ -56,6 +56,13 @@ the exact diff; this file records why the project changed.
 
 ### Changed
 
+- The Candidate 001 commit paths now return an error only for invalid input or
+  a broken invariant. A failed or timed-out reconcile GET parks the pod and
+  counts it as ambiguous instead of returning an error, a Binder error releases
+  the reservation and stops the pod, one function classifies a pod snapshot for
+  both commit paths, and late binding now releases and retries a parked pod that
+  the watch shows unbound. It is NO_RESULT development code.
+
 - The candidate-001 pre-registration records the host-contention amendment
   before any frozen calibration or confirmatory block: every cell row carries a
   `host_context` covariate, a block starts only when host CPU pressure some

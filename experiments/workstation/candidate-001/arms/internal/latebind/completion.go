@@ -27,7 +27,8 @@ func (c *Coordinator) OnBindOutcome(out bind.Outcome, now time.Time) ([]Action, 
 }
 
 // OnReconciled consumes the result even when bind.Reconcile also returned an
-// error. Unresolved parks; R21 Unbound releases and follows the R4 schedule.
+// error. Unresolved counts AmbiguousParked and parks with nil error (R29);
+// R21 Unbound releases and follows the R4 schedule.
 func (c *Coordinator) OnReconciled(result bind.ReconcileResult, now time.Time) ([]Action, error) {
 	if c.phase != reconciling {
 		return nil, fmt.Errorf("latebind reconcile: no reconcile in flight")
@@ -117,6 +118,19 @@ func (c *Coordinator) ObserveBound(node int, now time.Time) ([]Action, error) {
 	d, err := bind.Interpret(bind.Outcome{Class: bind.Timeout}, result)
 	if err != nil {
 		return nil, fmt.Errorf("latebind watch bound: %w", err)
+	}
+	return c.complete(d, now)
+}
+
+// ObserveUnbound handles an existing, unbound pod's UID-verified watch event.
+// R21 releases a parked pod's debit and follows the R4 retry schedule.
+func (c *Coordinator) ObserveUnbound(now time.Time) ([]Action, error) {
+	if c.phase != parked {
+		return nil, fmt.Errorf("latebind watch unbound: pod is not unresolved")
+	}
+	d, err := bind.Interpret(bind.Outcome{Class: bind.Timeout}, bind.Unbound)
+	if err != nil {
+		return nil, fmt.Errorf("latebind watch unbound: %w", err)
 	}
 	return c.complete(d, now)
 }

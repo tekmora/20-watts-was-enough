@@ -15,8 +15,8 @@ const (
 
 // Decision is shared by both commit paths. Parked never releases a debit.
 type Decision struct {
-	Status                                                               Status
-	Release, Accepted, APIRejected, AmbiguousElsewhere, AmbiguousUnbound bool
+	Status                                                                                Status
+	Release, Accepted, APIRejected, AmbiguousElsewhere, AmbiguousUnbound, AmbiguousParked bool
 }
 
 // Interpret applies F4/F5 and R5/R7/R12 once per Binding completion.
@@ -51,14 +51,14 @@ func reconciledDecision(result ReconcileResult) (Decision, error) {
 	case Unbound:
 		return Decision{Status: Retry, Release: true, AmbiguousUnbound: true}, nil
 	case Unresolved:
-		return Decision{Status: Parked}, nil
+		return Decision{Status: Parked, AmbiguousParked: true}, nil
 	default:
 		return Decision{Status: Parked}, fmt.Errorf("binding interpret: unknown reconcile result %d", result)
 	}
 }
 
 // Counters keeps API rejection counts distinct from agent rejects and cancels.
-type Counters struct{ Accepted, APIRejected, AmbiguousElsewhere, AmbiguousUnbound uint64 }
+type Counters struct{ Accepted, APIRejected, AmbiguousElsewhere, AmbiguousUnbound, AmbiguousParked uint64 }
 
 // Record consumes one completion, never an offer or a capacity rejection.
 func (c *Counters) Record(d Decision) {
@@ -73,6 +73,9 @@ func (c *Counters) Record(d Decision) {
 	}
 	if d.AmbiguousUnbound {
 		c.AmbiguousUnbound++
+	}
+	if d.AmbiguousParked {
+		c.AmbiguousParked++
 	}
 }
 

@@ -53,6 +53,8 @@ type Outcome struct {
 }
 
 // Binder implementations honor ctx's deadline; no transport is supplied here.
+// Classified API answers, including transport failures as Timeout, return nil
+// error. Non-nil errors indicate invalid input or a broken invariant (R29).
 type Binder interface {
 	Bind(ctx context.Context, pod PodRef, node string) (Outcome, error)
 }
@@ -94,14 +96,19 @@ func Reconcile(ctx context.Context, getter PodGetter, pod PodRef, node string) (
 	if err := getCtx.Err(); err != nil {
 		return Unresolved, fmt.Errorf("binding reconcile deadline: %w", err)
 	}
+	return Classify(state, node), nil
+}
+
+// Classify interprets a UID-verified snapshot relative to the requested node.
+func Classify(state PodState, node string) ReconcileResult {
 	if !state.Exists {
-		return Gone, nil
+		return Gone
 	}
 	if state.NodeName == "" {
-		return Unbound, nil
+		return Unbound
 	}
 	if state.NodeName == node {
-		return BoundHere, nil
+		return BoundHere
 	}
-	return BoundElsewhere, nil
+	return BoundElsewhere
 }

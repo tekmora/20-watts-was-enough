@@ -45,6 +45,28 @@ func (g *getter) Get(ctx context.Context, pod bind.PodRef) (bind.PodState, error
 	g.calls++
 	return g.state, g.cause
 }
+
+type releaseCall struct {
+	id, reason string
+	now        time.Time
+}
+
+type recordingClient struct {
+	*agent.Agent
+	admits   []agent.Reservation
+	releases []releaseCall
+}
+
+func (c *recordingClient) Admit(r agent.Reservation, now time.Time) (bool, error) {
+	c.admits = append(c.admits, r)
+	return c.Agent.Admit(r, now)
+}
+
+func (c *recordingClient) Release(id, reason string, now time.Time) {
+	c.releases = append(c.releases, releaseCall{id: id, reason: reason, now: now})
+	c.Agent.Release(id, reason, now)
+}
+
 func setup(t *testing.T) (*Pod, *agent.Agent) {
 	t.Helper()
 	names := make([]string, 9)
@@ -199,20 +221,22 @@ func TestTimeoutReconcile(t *testing.T) {
 		cause   error
 		want    Kind
 		release bool
+		counts  bind.Counters
 	}{
-		{name: "here", state: bind.PodState{Exists: true, NodeName: "node0"}, want: Bound},
-		{name: "elsewhere", state: bind.PodState{Exists: true, NodeName: "node4"}, want: Elsewhere, release: true},
+		{name: "here", state: bind.PodState{Exists: true, NodeName: "node0"}, want: Bound, counts: bind.Counters{Accepted: 1}},
+		{name: "elsewhere", state: bind.PodState{Exists: true, NodeName: "node4"}, want: Elsewhere, release: true, counts: bind.Counters{AmbiguousElsewhere: 1}},
 		{name: "gone", want: Dropped, release: true},
-		{name: "unbound", state: bind.PodState{Exists: true}, want: Bound, release: true},
-		{name: "error", cause: errors.New("get failed"), want: Unresolved},
-		{name: "timeout", cause: context.DeadlineExceeded, want: Unresolved},
+		{name: "unbound", state: bind.PodState{Exists: true}, want: Bound, release: true, counts: bind.Counters{Accepted: 1, AmbiguousUnbound: 1}},
+		{name: "error", cause: errors.New("get failed"), want: Unresolved, counts: bind.Counters{AmbiguousParked: 1}},
+		{name: "timeout", cause: context.DeadlineExceeded, want: Unresolved, counts: bind.Counters{AmbiguousParked: 1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, a := setup(t)
 			b := &binding{outcomes: []bind.Outcome{{Class: bind.Timeout}}}
 			g := &getter{state: tc.state, cause: tc.cause}
-			result, err := Commit(context.Background(), a, b, g, p, []int{0, 4}, 1, epoch)
-			if result.Kind != tc.want || (err != nil) != (tc.cause != nil) {
+			client := &recordingClient{Agent: a}
+			result, err := Commit(context.Background(), client, b, g, p, []int{0, 4}, 1, epoch)
+			if result.Kind != tc.want || err != nil {
 				t.Fatalf("timeout %v %v", result, err)
 			}
 			calls := 1
@@ -222,17 +246,22 @@ func TestTimeoutReconcile(t *testing.T) {
 			if (left(t, a, 0) == unit) != tc.release || len(b.calls) != calls {
 				t.Fatal("timeout release/second candidate")
 			}
-			if p.Counters().APIRejected != 0 {
-				t.Fatal("timeout kappa")
+			if p.Counters() != tc.counts {
+				t.Fatalf("reconcile counters %v, want %v", p.Counters(), tc.counts)
 			}
-			if (p.Counters().AmbiguousUnbound == 1) != (tc.name == "unbound") {
-				t.Fatal("ambiguous unbound count")
-			}
-			if (p.Counters().AmbiguousElsewhere == 1) != (tc.want == Elsewhere) {
-				t.Fatal("elsewhere count")
-			}
+			assertParkedCommit(t, client, g, result)
 			assertNoSecondBinding(t, p, a, b, g, result)
 		})
+	}
+}
+
+func assertParkedCommit(t *testing.T, client *recordingClient, g *getter, result Result) {
+	t.Helper()
+	if result.Kind != Unresolved {
+		return
+	}
+	if len(client.releases) != 0 || g.calls != 1 || result.ReservationID != "pod/1/0" {
+		t.Fatalf("parked released or missing reconcile identity: %v %v", client.releases, result)
 	}
 }
 
@@ -253,7 +282,7 @@ func TestUnresolvedWatchAndCellDeadline(t *testing.T) {
 			p, a := setup(t)
 			b := &binding{outcomes: []bind.Outcome{{Class: bind.Timeout}}}
 			g := &getter{cause: errors.New("get failed")}
-			if result, err := Commit(context.Background(), a, b, g, p, []int{0}, 1, epoch); err == nil || result.Kind != Unresolved {
+			if result, err := Commit(context.Background(), a, b, g, p, []int{0}, 1, epoch); err != nil || result.Kind != Unresolved {
 				t.Fatalf("initial unresolved %v %v", result, err)
 			}
 			result, err := p.Observe(a, tc.state, tc.now)
@@ -269,7 +298,7 @@ func TestUnresolvedWatchAndCellDeadline(t *testing.T) {
 	}
 }
 
-func TestInputValidationAndTransportError(t *testing.T) {
+func TestInputValidation(t *testing.T) {
 	p, a := setup(t)
 	for _, nodes := range [][]int{{-1}, {9}, {0, 0}, {0, 4, 8, 0}} {
 		if _, err := Commit(context.Background(), a, &binding{}, &getter{}, p, nodes, 1, epoch); err == nil {
@@ -285,15 +314,53 @@ func TestInputValidationAndTransportError(t *testing.T) {
 	if _, err := New(p.request, nil, epoch); err == nil {
 		t.Fatal("missing names")
 	}
-	cause := errors.New("lost response")
-	b := &binding{cause: cause}
-	g := &getter{state: bind.PodState{Exists: true, NodeName: "node0"}}
-	result, err := Commit(context.Background(), a, b, g, p, []int{0}, 1, epoch)
-	if result.Kind != Bound || !errors.Is(err, cause) || g.calls != 1 {
-		t.Fatalf("transport reconciliation %v %v", result, err)
-	}
 	if _, err := p.Observe(a, bind.PodState{}, epoch); err == nil {
 		t.Fatal("unexpected watch")
+	}
+}
+
+func TestBinderError(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		out  bind.Outcome
+	}{
+		{name: "created", out: bind.Outcome{Class: bind.Created}},
+		{name: "timeout", out: bind.Outcome{Class: bind.Timeout}},
+		{name: "invalid", out: bind.Outcome{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, a := setup(t)
+			client := &recordingClient{Agent: a}
+			cause := errors.New("invalid binding input")
+			b := &binding{outcomes: []bind.Outcome{tc.out}, cause: cause}
+			g := &getter{state: bind.PodState{Exists: true}}
+			result, err := Commit(context.Background(), client, b, g, p, []int{0, 4}, 1, epoch)
+			if result != (Result{Kind: Pending}) || !errors.Is(err, cause) || err == cause {
+				t.Fatalf("binder error %v %v", result, err)
+			}
+			assertBinderErrorStopped(t, p, client, b, g)
+			again := commit(t, p, client, b, g, []int{4}, 2, epoch)
+			if again != result {
+				t.Fatal("pending binder error retried")
+			}
+			assertBinderErrorStopped(t, p, client, b, g)
+		})
+	}
+}
+
+func assertBinderErrorStopped(t *testing.T, p *Pod, client *recordingClient, b *binding, g *getter) {
+	t.Helper()
+	if g.calls != 0 {
+		t.Fatalf("binder error reconciled: GET calls %d", g.calls)
+	}
+	if len(client.admits) != 1 || len(b.calls) != 1 {
+		t.Fatalf("binder error tried next candidate: admits %v, bindings %v", client.admits, b.calls)
+	}
+	if len(client.releases) != 1 || client.releases[0] != (releaseCall{id: "pod/1/0", reason: "binder_error", now: epoch}) {
+		t.Fatalf("binder error release %v", client.releases)
+	}
+	if left(t, client.Agent, 0) != unit || p.Counters() != (bind.Counters{}) {
+		t.Fatalf("binder error retained debit or counted completion: %v", p.Counters())
 	}
 }
 

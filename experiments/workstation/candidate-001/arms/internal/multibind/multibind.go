@@ -67,8 +67,10 @@ func New(pod bind.Pod, nodeNames []string, now time.Time) (*Pod, error) {
 
 func (p *Pod) Counters() bind.Counters { return p.counts }
 
-// Commit tries at most three sequential admits/Bindings. Result must be
-// consumed even with an error: an ambiguous call can leave a debit unresolved.
+// Commit tries at most three sequential admits/Bindings. Runtime outcomes are
+// classified results with nil error (R29); failed reconcile GETs park and count
+// AmbiguousParked. Errors indicate invalid input or a broken invariant; a Binder
+// error releases the debit and stops immediately with Pending.
 // Binder/Get calls receive explicit deadlines; core time is caller-supplied.
 func Commit(ctx context.Context, client AgentClient, binder bind.Binder, getter bind.PodGetter, p *Pod, ranked []int, attempt int, now time.Time) (Result, error) {
 	if missingDependency(ctx, client, binder, getter, p) {

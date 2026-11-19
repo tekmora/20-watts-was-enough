@@ -1,6 +1,7 @@
 package latebind
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -188,6 +189,92 @@ func assertReconciledCounters(t *testing.T, counts bind.Counters, result bind.Re
 	}
 	if (counts.AmbiguousUnbound == 1) != (result == bind.Unbound) {
 		t.Fatal("ambiguous unbound")
+	}
+	if (counts.AmbiguousParked == 1) != (result == bind.Unresolved) {
+		t.Fatal("ambiguous parked")
+	}
+}
+
+func reconcilingCoordinator(t *testing.T) *Coordinator {
+	t.Helper()
+	c := newCoordinator(t)
+	startBinding(t, c, epoch)
+	if _, err := c.OnBindOutcome(bind.Outcome{Class: bind.Timeout}, epoch); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestObserveUnbound(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		now  time.Time
+	}{
+		{name: "retry", now: epoch},
+		{name: "cell_end", now: epoch.Add(time.Hour)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			watched, reconciled := reconcilingCoordinator(t), reconcilingCoordinator(t)
+			if _, err := watched.OnReconciled(bind.Unresolved, epoch); err != nil {
+				t.Fatal(err)
+			}
+			want, err := reconciled.OnReconciled(bind.Unbound, tc.now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := watched.ObserveUnbound(tc.now)
+			if err != nil || !reflect.DeepEqual(got, want) {
+				t.Fatalf("watch %v, reconcile %v, error %v", got, want, err)
+			}
+			if len(got) != 2 || got[0] != (Action{Kind: Release, Reservation: watched.chosen.Reservation}) {
+				t.Fatalf("chosen release %v", got)
+			}
+			if watched.Counters() != (bind.Counters{AmbiguousUnbound: 1, AmbiguousParked: 1}) {
+				t.Fatalf("watch counters %v", watched.Counters())
+			}
+			assertDuplicateUnbound(t, watched, tc.now)
+		})
+	}
+}
+
+func assertDuplicateUnbound(t *testing.T, c *Coordinator, now time.Time) {
+	t.Helper()
+	before := c.Counters()
+	if actions, err := c.ObserveUnbound(now); err == nil || len(actions) != 0 || c.Counters() != before {
+		t.Fatalf("duplicate watch %v %v", actions, err)
+	}
+}
+
+func TestObserveUnboundRequiresParked(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		phase phase
+	}{
+		{name: "idle", phase: idle},
+		{name: "probing", phase: waiting},
+		{name: "accepting", phase: accepting},
+		{name: "binding", phase: binding},
+		{name: "reconciling", phase: reconciling},
+		{name: "retrying", phase: retrying},
+		{name: "finished", phase: finished},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := reconcilingCoordinator(t)
+			c.phase = tc.phase
+			c.counts = bind.Counters{AmbiguousUnbound: 1}
+			before := *c
+			live, order := make(map[string]agent.Reservation, len(c.live)), append([]string{}, c.order...)
+			for id, r := range c.live { // Probe bounds live to sample.MaxNodes.
+				live[id] = r
+			}
+			actions, err := c.ObserveUnbound(epoch)
+			if err == nil || len(actions) != 0 {
+				t.Fatalf("non-parked watch %v %v", actions, err)
+			}
+			if !reflect.DeepEqual(*c, before) || !reflect.DeepEqual(c.live, live) || !reflect.DeepEqual(c.order, order) {
+				t.Fatal("non-parked watch changed state or counters")
+			}
+		})
 	}
 }
 
