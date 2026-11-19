@@ -31,10 +31,12 @@ A teardown failure names the retained VM and terminates the run.
 `replay.mjs` runs under the pinned Node 26.13.0 inside that VM. It creates nodes
 through the API, with at most 32 requests active, and waits for all nodes to be
 Ready. KWOK maintains those nodes. The replay uses loopback HTTPS with the VM's
-embedded CA and client certificate/key, a monotonic arrival clock and at most
-64 active pod requests. A pod watch supplies observed binding targets and
-schedules deletion at observed bind plus lifetime. Every request has a deadline.
+embedded CA and client certificate/key and a monotonic arrival clock. A pod
+watch supplies observed binding targets and schedules deletion at observed bind
+plus lifetime. Every request has a deadline.
 After a server close, the pod watch resumes from its last seen resourceVersion at most 32 times within the cell deadline; HTTP 410 or an ERROR event still faults the cell.
+
+In-flight and per-pod watch caps come from `bounds` in the frozen configuration.
 
 ## Development commands
 
@@ -155,6 +157,16 @@ config identity, per-cell metrics under the closed
 compressed derived pod records. Raw audit segments are hashed, parsed and then
 deleted; their digest, byte count and starting offset remain. Retained output is
 exclusive and never resumed or overwritten by this slice.
+
+Failed and harness-fault cells retain `failure-audit.jsonl.gz` (error
+responses, lease writes and the last 2000 audit events) and `guest-logs.json`
+(API server and etcd log tails, with any evidence step that failed) when their
+bounded evidence steps succeed. Every collected cell retains `leases.jsonl.gz`
+with each kube-system lease audit event; more than 20000 such events fault the
+cell as `lease_excerpt_cap`. Per-cell `host_context` records host load and CPU
+and I/O pressure at cell start and end, and the number of etcd slow-apply log
+lines written during the cell. It is diagnostic only and enters no metric or
+eligibility rule.
 
 ## Validation and provenance
 

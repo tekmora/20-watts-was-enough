@@ -24,8 +24,19 @@ function validRates(rates) {
     && (index === 0 || rate > rates[index - 1]));
 }
 
+export function validateReplayBounds(bounds) {
+  for (const [key, maximum] of [['replay_inflight', 1024],
+    ['watch_bytes_per_pod', Math.floor(Number.MAX_SAFE_INTEGER / 100000)],
+    ['watch_events_per_pod', Math.floor(Number.MAX_SAFE_INTEGER / 100000)]]) {
+    if (!Number.isSafeInteger(bounds?.[key]) || bounds[key] < 1 || bounds[key] > maximum) {
+      throw new HarnessError('config', `invalid bounds.${key}`);
+    }
+  }
+}
+
 export function validateConfig(value) {
   if (!exactKeys(value, CONFIG_KEYS)) throw new HarnessError('config', 'unknown or missing configuration keys');
+  validateReplayBounds(value.bounds);
   if (!validRates(value.lambda_pods_s)) throw new HarnessError('config', 'invalid frozen arrival rates');
   const immutable = { ...value, lambda_pods_s: [null, null, null] };
   if (sha256(canonicalJson(immutable)) !== identity.sha256) {

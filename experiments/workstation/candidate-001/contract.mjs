@@ -1,12 +1,13 @@
 import { exactKeys } from '../lib/exact-keys.mjs';
 import { HarnessError } from './io.mjs';
+import { HOST_CONTEXT_KEYS } from './host-context.mjs';
 
 export const CANDIDATE_001_CELL_CONTRACT_VERSION = 'candidate-001.a0-cell.v1';
 
 const CELL_KEYS = ['id', 'n', 'heterogeneity', 'lambda_pods_s', 'replicas', 'partition'];
 const RECORD_KEYS = ['schema', 'artifact', 'authority', 'run_id', 'cell_id', 'arm', 'phase', 'seed',
   'cell', 'status', 'reason', 'config_sha256', 'receipt_sha256', 'trace_sha256', 'raw_segment_sha256',
-  'raw_segment_bytes', 'audit_offset_bytes', 'metrics', 'replay'];
+  'raw_segment_bytes', 'audit_offset_bytes', 'metrics', 'replay', 'host_context'];
 const NULLABLE_METRICS = ['L50_ms', 'L99_ms', 'kappa', 'g_adm', 'leaderless_s', 'c'];
 const COUNTS = ['accepted_bindings', 'rejected_bindings', 'admission_rejects', 'successful_placements', 'pending', 'lease_losses'];
 const METRIC_KEYS = [...NULLABLE_METRICS, ...COUNTS, 'scheduler_cpu_s', 'lease_role', 'status', 'faults'];
@@ -76,5 +77,7 @@ export function assertCandidate001Cell(record) {
     && (record.raw_segment_sha256 === null || hash(record.raw_segment_sha256))
     && (record.raw_segment_bytes === null || (count(record.raw_segment_bytes) && record.raw_segment_bytes <= 4294967296))
     && (record.audit_offset_bytes === null || count(record.audit_offset_bytes)));
+  requireCell(record.host_context === null || (exactKeys(record.host_context, HOST_CONTEXT_KEYS)
+    && HOST_CONTEXT_KEYS.every((key) => nullableNumber(record.host_context[key]))));
   assertStatus(record);
 }

@@ -6,7 +6,11 @@ import http from 'node:http';
 import net from 'node:net';
 import { once } from 'node:events';
 import { setImmediate as turn } from 'node:timers/promises';
-import { nodeObject, podObject, createNodes, replayTrace, lagSummary, kubeTransport } from './replay.mjs';
+import { nodeObject, podObject, createNodes, replayTrace as runReplay, lagSummary, kubeTransport as transport } from './replay.mjs';
+import { loadConfig } from './config.mjs';
+const replayBounds = (await loadConfig()).bounds;
+const replayTrace = (trace, api, options) => runReplay(trace, api, { bounds: replayBounds, ...options });
+const kubeTransport = (document, options) => transport(document, { bounds: replayBounds, ...options });
 const pod = { name: 'c001-x-0', cpu_m: 250, memory_Mi: 512, arrival_s: 0, lifetime_s: .02 };
 const node = { name: 'n', cpu_m: 32000, memory_Mi: 262144, pods_count: 110 };
 function fixture({ lag = 0, code = 201, ready = true, empty = true } = {}) {
@@ -119,7 +123,7 @@ test('replay: HTTPS request/stream adapter, deadlines and VM-origin boundary wit
   try {
     const result = await api.request('GET', '/api/v1/nodes', undefined, 100);
     assert.equal(result.code, 200); assert.deepEqual(result.body, { ok: true });
-    assert.equal(calls[0].options.agent.maxSockets, 64); assert.ok(calls[0].options.signal);
+    assert.equal(calls[0].options.agent.maxSockets, 512); assert.ok(calls[0].options.signal);
     const observed = [], watch = api.watch('/api/v1/namespaces/default/pods?watch=true', (event) => observed.push(event), 100);
     await Promise.resolve(); await Promise.resolve();
     watch.stop(); await watch.done;
@@ -215,7 +219,7 @@ function watchFixture(streams) {
       if (!watching) response.end(JSON.stringify({ metadata: { resourceVersion: '1' }, items: [] }));
       else {
         for (const chunk of script.chunks ?? [(script.events ?? []).map((event) => JSON.stringify(event) + '\n').join('')]) response.write(chunk);
-        if (script.close) response.end();
+        if (script.close || script.status >= 400) response.end();
       }
     });
     req.destroy = () => response.destroy(); return req;
@@ -326,4 +330,92 @@ test('replay: watch byte cap is per cell, including the exact 64 MiB boundary', 
     await assert.rejects(watch.done, (error) => error.code === 'watch_cap' && /byte cap/u.test(error.message));
     assert.equal(f.calls.length, 2); assert.equal(watch.resumes, 1); watch.stop();
   } finally { f.close(); }
+});
+
+test('replay: configured slow-request cap reaches 512 and request 513 waits', { timeout: 5000 }, async () => {
+  for (const cap of [1, 3, 512]) {
+    const f = fixture(), base = f.api.request, releases = [];
+    let active = 0, peak = 0, sent = 0, observed = false, released = false;
+    f.api.request = async (...args) => {
+      if (args[0] === 'GET') return base(...args);
+      sent += 1; active += 1; peak = Math.max(peak, active);
+      if (!released) await new Promise((resolve) => releases.push(resolve));
+      active -= 1; return { code: 201, body: {} };
+    };
+    const watchBase = f.api.watch;
+    f.api.watch = (...args) => { const watch = watchBase(...args); return { done: watch.done,
+      stop() { for (const release of releases) release(); watch.stop(); } }; };
+    const wait = f.clock.wait;
+    f.clock.wait = async (ms) => {
+      if (active === cap && !observed) {
+        observed = true; assert.equal(sent, cap, 'extra request waits at cap');
+        await Promise.resolve(); assert.equal(sent, cap);
+        released = true; for (const release of releases) release();
+      }
+      await wait(ms);
+      for (let i = 0; i < 4; i += 1) await Promise.resolve();
+    };
+    const pods = Array.from({ length: cap + 1 }, (_, i) => ({ ...pod, name: `slow-${i}` }));
+    const result = await replayTrace({ pods }, f.api, { clock: f.clock, window_s: .2, drain_s: 0,
+      bounds: { replay_inflight: cap, watch_bytes_per_pod: 65536, watch_events_per_pod: 16 } });
+    assert.equal(peak, cap); assert.equal(observed, true); assert.equal(sent, cap + 1);
+    assert.equal(result.created_names.length, cap + 1);
+  }
+});
+
+test('replay: rejected Status details are bounded; non-object bodies carry nulls', async () => {
+  for (const body of [{ reason: 'InternalError', message: 'm'.repeat(600) }, null, [], 'bad', 3]) {
+    const f = fixture(), base = f.api.request;
+    f.api.request = async (...args) => args[0] === 'POST' ? { code: 500, body } : base(...args);
+    await assert.rejects(replayTrace({ pods: [pod] }, f.api, { clock: f.clock, window_s: .04, drain_s: 0 }), (error) => {
+      assert.equal(error.code, 'replay_api'); assert.equal(error.http_code, 500);
+      assert.equal(error.status_reason, body?.reason ?? null);
+      assert.equal(error.status_message, body?.message?.slice(0, 512) ?? null);
+      assert.match(error.message, /POST pod c001-x-0 rejected with 500/); assert.ok(error.detail.length <= 1024); return true;
+    });
+  }
+  const { apiFailure } = await import('./replay.mjs');
+  assert.equal(apiFailure('DELETE', 'delete', pod.name, { code: 500, body: { reason: 'r'.repeat(65) } }).status_reason.length, 64);
+});
+
+test('replay: https failures identify operation, deadline, elapsed time and cause', async () => {
+  const api = kubeTransport(transportDocument(), { bounds: replayBounds, request: (_url, options) => {
+    assert.equal(options.agent.maxSockets, 512); assert.equal(options.agent.maxFreeSockets, 8);
+    const request = new EventEmitter(); request.end = () => queueMicrotask(() => {
+      const cause = new Error('timeout'); cause.code = 'ABORT_ERR'; request.emit('error', cause);
+    }); return request;
+  } });
+  try {
+    await assert.rejects(api.request('DELETE', '/api/v1/pods/p', {}, 10000), (error) => {
+      assert.equal(error.code, 'https'); assert.match(error.detail, /DELETE delete .*\/p timeout_ms=10000 elapsed_ms=\d+\.\d+ cause.code=ABORT_ERR/);
+      assert.ok(error.detail.length <= 1024); return true;
+    });
+  } finally { api.close(); }
+});
+
+function bookmarkLine(bytes) {
+  const base = { type: 'BOOKMARK', object: {}, padding: '' };
+  return JSON.stringify({ ...base, padding: 'x'.repeat(bytes - Buffer.byteLength(JSON.stringify(base)) - 1) }) + '\n';
+}
+
+test('replay: watch caps scale with trace; configured byte cap passes exactly and fails at cap+1', { timeout: 15000 }, async () => {
+  const { watchCaps } = await import('./replay.mjs');
+  const bounds = { replay_inflight: 512, watch_bytes_per_pod: 65536, watch_events_per_pod: 16 };
+  assert.deepEqual(watchCaps(0, bounds), { byteCap: 67108864, eventCap: 1000000 });
+  assert.deepEqual(watchCaps(100000, bounds), { byteCap: 6553600000, eventCap: 1600000 });
+  const caps = watchCaps(1025, bounds); assert.equal(caps.byteCap, 1025 * 65536);
+  const line = bookmarkLine(1048576), chunks = [line.repeat(64), bookmarkLine(65536)];
+  for (const extra of [false, true]) {
+    const f = watchFixture([{ chunks: extra ? [...chunks, ' '] : chunks }]);
+    try {
+      const watch = f.api.watch('/api/v1/pods?watch=true', () => assert.fail('bookmark'), 10000, caps);
+      if (extra) await assert.rejects(watch.done, (error) => error.code === 'watch_cap' && /byte/u.test(error.message));
+      else { await turn(); watch.stop(); await watch.done; }
+      watch.stop(); assert.equal(f.calls.length, 1);
+    } finally { f.close(); }
+  }
+  const f = fixture(); let seen;
+  f.api.watch = (_path, _receive, _timeout, options) => { seen = options; return { done: Promise.resolve(), stop() {} }; };
+  await replayTrace({ pods: [pod] }, f.api, { clock: f.clock, window_s: .04, drain_s: 0, bounds });
+  assert.equal(seen.byteCap, 67108864); assert.equal(seen.eventCap, 1000000);
 });

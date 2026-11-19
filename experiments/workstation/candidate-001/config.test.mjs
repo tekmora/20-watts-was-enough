@@ -36,3 +36,19 @@ test('config: manifest development seeds exactly match the frozen harness config
   assert.equal(seeds.partition, 'development');
   assert.equal(seeds.artifact, config.artifact);
 });
+
+test('config: replay and per-pod watch bounds reject zero, overflow and non-integers', async () => {
+  const { validateReplayBounds } = await import('./config.mjs');
+  assert.equal(config.bounds.replay_inflight, 512);
+  assert.equal(Object.hasOwn(config.cluster, 'replay_inflight'), false);
+  for (const cap of [1, 512, 1024]) assert.doesNotThrow(() => validateReplayBounds({ ...config.bounds, replay_inflight: cap }));
+  for (const cap of [0, 1025, .5, Infinity]) {
+    assert.throws(() => validateConfig({ ...config, bounds: { ...config.bounds, replay_inflight: cap } }), /bounds.replay_inflight/);
+  }
+  for (const key of ['watch_bytes_per_pod', 'watch_events_per_pod']) {
+    for (const value of [0, -1, .5, Infinity, Number.MAX_SAFE_INTEGER]) {
+      assert.throws(() => validateReplayBounds({ ...config.bounds, [key]: value }), /config/);
+    }
+    assert.doesNotThrow(() => validateReplayBounds({ ...config.bounds, [key]: 1 }));
+  }
+});

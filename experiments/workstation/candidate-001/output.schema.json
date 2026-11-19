@@ -30,7 +30,8 @@
     "raw_segment_bytes",
     "audit_offset_bytes",
     "metrics",
-    "replay"
+    "replay",
+    "host_context"
   ],
   "properties": {
     "schema": {
@@ -197,6 +198,16 @@
       "anyOf": [
         {
           "$ref": "#/definitions/replay"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "host_context": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/host_context"
         },
         {
           "type": "null"
@@ -500,6 +511,123 @@
           "type": "boolean"
         }
       }
+    },
+    "host_context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "load1_start",
+        "load1_end",
+        "psi_cpu_some_avg10_start",
+        "psi_cpu_some_avg10_end",
+        "psi_io_some_avg10_start",
+        "psi_io_some_avg10_end",
+        "psi_io_full_avg10_start",
+        "psi_io_full_avg10_end",
+        "etcd_slow_apply_count"
+      ],
+      "properties": {
+        "load1_start": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "load1_end": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "psi_cpu_some_avg10_start": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "psi_cpu_some_avg10_end": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "psi_io_some_avg10_start": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "psi_io_some_avg10_end": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "psi_io_full_avg10_start": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "psi_io_full_avg10_end": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "etcd_slow_apply_count": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "description": "Per-cell host diagnostics only; unused by eligibility and metrics."
     }
   }
 }

@@ -99,8 +99,7 @@
     "disable_qps_limits": true,
     "kubectl_binary_source": "local-pinned-config",
     "manage_all_nodes": true,
-    "node_create_concurrency": 32,
-    "replay_inflight": 64
+    "node_create_concurrency": 32
   },
   "scheduler": {
     "api_version": "kubescheduler.config.k8s.io/v1",
@@ -402,7 +401,10 @@
     "replay_lag_p99_ms": 100,
     "cell_retries_count": 0,
     "vm_launch_retries_count": 1,
-    "pin_bytes": 536870912
+    "pin_bytes": 536870912,
+    "replay_inflight": 512,
+    "watch_bytes_per_pod": 65536,
+    "watch_events_per_pod": 16
   },
   "energy": {
     "state": "not-measured",

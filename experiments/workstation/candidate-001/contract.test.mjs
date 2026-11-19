@@ -8,7 +8,7 @@ const row = { schema: 1, artifact: 'candidate-001', authority: 'NO_RESULT', run_
   cell_id: 'x', arm: 'A0', phase: 'development', seed: 101,
   cell: { id: 'x', n: 100, heterogeneity: 'homogeneous', lambda_pods_s: 25, replicas: 1, partition: false },
   status: 'not_run', reason: 'host_unavailable', config_sha256: 'a'.repeat(64), receipt_sha256: 'b'.repeat(64),
-  trace_sha256: null, raw_segment_sha256: null, raw_segment_bytes: null, audit_offset_bytes: null, metrics: null, replay: null };
+  trace_sha256: null, raw_segment_sha256: null, raw_segment_bytes: null, audit_offset_bytes: null, metrics: null, replay: null, host_context: null };
 const success = { ...structuredClone(row), status: 'completed', reason: null, trace_sha256: 'c'.repeat(64),
   raw_segment_sha256: 'd'.repeat(64), raw_segment_bytes: 0, audit_offset_bytes: 0,
   replay: { send_lag_p99_ms: 100, replay_lag: false }, metrics: {
@@ -103,6 +103,16 @@ fixture('missing replay send lag', success, (v) => { delete v.replay.send_lag_p9
 fixture('negative replay send lag', success, (v) => { v.replay.send_lag_p99_ms = -1; });
 fixture('null replay send lag', success, (v) => { v.replay.send_lag_p99_ms = null; }, true);
 fixture('nonboolean replay lag', success, (v) => { v.replay.replay_lag = 0; });
+
+const contextKeys = ['load1_start', 'load1_end', 'psi_cpu_some_avg10_start', 'psi_cpu_some_avg10_end',
+  'psi_io_some_avg10_start', 'psi_io_some_avg10_end', 'psi_io_full_avg10_start', 'psi_io_full_avg10_end', 'etcd_slow_apply_count'];
+fixture('sampled host context zero boundary', row, (v) => { v.host_context = Object.fromEntries(contextKeys.map((key) => [key, 0])); }, true);
+fixture('sampled host context null fields', success, (v) => { v.host_context = Object.fromEntries(contextKeys.map((key) => [key, null])); }, true);
+for (const value of [-1, Infinity, '1', [], {}]) {
+  fixture(`invalid host context ${String(value)}`, row, (v) => { v.host_context = { ...Object.fromEntries(contextKeys.map((key) => [key, 1])), load1_start: value }; });
+}
+fixture('host context unknown key', row, (v) => { v.host_context = { ...Object.fromEntries(contextKeys.map((key) => [key, null])), extra: 1 }; });
+fixture('host context missing key', row, (v) => { v.host_context = Object.fromEntries(contextKeys.slice(1).map((key) => [key, null])); });
 
 test('contract: concrete version', () => {
   assert.equal(CANDIDATE_001_CELL_CONTRACT_VERSION, 'candidate-001.a0-cell.v1');

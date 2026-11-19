@@ -7,13 +7,14 @@ import { kubeTransport, createNodes, replayTrace, realClock } from './replay.mjs
 import { schedulerConfig, nftRule, holderUid, VM_ROOT, VM_NODE } from './vm-config.mjs';
 import { parseProcStat } from './cpu.mjs';
 import { copyAuditSegment } from './files.mjs';
+import { etcdOffset, slowApplyCount } from './host-context.mjs';
 
 const GUEST_PATH = fileURLToPath(import.meta.url);
 const io = (operation) => deadline(operation, 30000, 'guest filesystem');
 const command = (file, argv, timeoutMs = 30000, options = {}) => runBounded(file, argv, { timeoutMs, ...options });
 
-async function guestApi() {
-  return kubeTransport(JSON.parse((await readBounded(`${VM_ROOT}/kubeconfig.json`, 1048576)).toString('utf8')));
+async function guestApi(bounds) {
+  return kubeTransport(JSON.parse((await readBounded(`${VM_ROOT}/kubeconfig.json`, 1048576)).toString('utf8')), { bounds });
 }
 
 async function cleanupCell(api) {
@@ -157,30 +158,35 @@ async function runGuestCell(tracePath) {
   const config = await loadConfig(), trace = JSON.parse((await readBounded(tracePath, 67108864)).toString());
   const directory = `${VM_ROOT}/cells/${trace.cell.id}`;
   await io(() => mkdir(directory));
-  const api = await guestApi();
-  await cleanupCell(api);
-  const offset = (await io(() => stat(`${VM_ROOT}/audit.jsonl`))).size;
-  let schedulers;
+  const etcdStart = await etcdOffset();
+  let api, offset = null, schedulers, failure, result = {};
   try {
+    api = await guestApi(config.bounds);
+    await cleanupCell(api);
+    offset = (await io(() => stat(`${VM_ROOT}/audit.jsonl`))).size;
     schedulers = await startSchedulers(trace.cell.replicas, directory, config);
     const before = await sampleCpu(schedulers.pids);
     const partition = await partitionHandler(api, trace.cell.replicas);
-    const replay = await replayTrace(trace, api, { partition: partition.apply });
+    const replay = await replayTrace(trace, api, { partition: partition.apply, bounds: config.bounds });
     const after = await sampleCpu(schedulers.pids);
     if (schedulers.workers.some((w) => w.error)) throw new HarnessError('scheduler_exit', 'scheduler exited during cell');
     const exits = await schedulerExits(directory, trace.cell.replicas, partition.events);
-    await writeExclusive(`${directory}/replay.json`, JSON.stringify({ ...replay, before, after, exits,
-      partition_events: partition.events, audit_offset: offset }));
-  } finally {
-    if (schedulers) await stopSchedulers(schedulers);
-    api.close();
-    await copyAuditSegment(`${VM_ROOT}/audit.jsonl`, `${directory}/raw.jsonl`, offset, config.bounds.audit_segment_bytes);
+    result = { ...replay, before, after, exits, partition_events: partition.events, audit_offset: offset };
+  } catch (error) { failure = error; }
+  finally {
+    result.etcd_slow_apply_count = await slowApplyCount(etcdStart);
+    for (const operation of [() => schedulers && stopSchedulers(schedulers), () => api?.close(),
+      () => writeExclusive(`${directory}/replay.json`, JSON.stringify(result)),
+      () => offset !== null && copyAuditSegment(`${VM_ROOT}/audit.jsonl`, `${directory}/raw.jsonl`, offset, config.bounds.audit_segment_bytes)]) {
+      try { await operation(); } catch (error) { failure ??= error; }
+    }
   }
+  if (failure) throw failure;
 }
 
 async function setupGuestNodes(path) {
   const nodes = JSON.parse((await readBounded(path, 67108864)).toString());
-  const api = await guestApi();
+  const config = await loadConfig(), api = await guestApi(config.bounds);
   try { return await createNodes(nodes, api); } finally { api.close(); }
 }
 
@@ -203,12 +209,12 @@ async function main(argv) {
   return operations[mode]();
 }
 
-export async function reportGuestFailure(argv, error) {
+export async function reportGuestFailure(argv, error, { write = writeExclusive } = {}) {
   const code = error.code ?? 'guest_failure';
   const match = argv[1]?.match(/^\/opt\/c001\/traces\/([a-z0-9-]{1,48})\.json$/u);
   if (argv[0] === 'cell' && match) {
-    try { await writeExclusive(`${VM_ROOT}/failure-${match[1]}.json`, JSON.stringify({
-      schema: 1, code, cause_code: error.cause?.code ?? null })); }
+    try { await write(`${VM_ROOT}/failure-${match[1]}.json`, JSON.stringify({
+      schema: 2, code, cause_code: error.cause?.code ?? null, detail: typeof error.detail === 'string' ? error.detail.slice(0, 1024) : null })); }
     catch (cause) { console.error(`guest_failure_record:${cause.code ?? 'unknown'}`); }
   }
   console.error(`${code}: ${String(error.message).slice(0, 2000)}`.replace(/[\r\n]/gu, ' ')); process.exitCode = 1;

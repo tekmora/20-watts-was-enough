@@ -18,6 +18,8 @@ import { launchArgs, VM_ROOT, VM_NODE, GUEST } from './vm-config.mjs';
 import { prepareVm, stagePins, stageSources } from './vm-stage.mjs';
 import { runBounded } from './process.mjs';
 import { hashFile } from './files.mjs';
+import { sampleHost, hostContext } from './host-context.mjs';
+import { leaseExcerpt, failureEvidence, removeCellRaw } from './evidence.mjs';
 import { deadline, readBounded, writeExclusive, sha256, HarnessError } from './io.mjs';
 
 export function parseArgs(argv) {
@@ -33,9 +35,11 @@ function errorReason(error) { return error instanceof HarnessError ? error.code 
 function reportFailure(id, error) {
   const fields = { id: String(id).slice(0, 128), code: String(errorReason(error)).slice(0, 64),
     message: String(error.message).slice(0, 1000), guest_cause_code: error.guest_cause_code == null ? null : String(error.guest_cause_code).slice(0, 64),
+    detail: typeof error.detail === 'string' ? error.detail.slice(0, 1024) : null,
     stderr_tail: String(error.stderr_tail ?? '').slice(-2000) };
   let line = JSON.stringify(fields);
   for (let trim = 0; trim < 3 && line.length > 4096; trim += 1) {
+    fields.detail = fields.detail === null ? null : fields.detail.slice(0, Math.floor(fields.detail.length / 2));
     fields.message = fields.message.slice(0, Math.floor(fields.message.length / 2));
     fields.stderr_tail = fields.stderr_tail.slice(Math.ceil(fields.stderr_tail.length / 2));
     line = JSON.stringify(fields);
@@ -94,14 +98,26 @@ async function runCells(block, context, cell, save) {
     if (!healthy || remaining < config.bounds.cell_wall_s * 1000) {
       await save(context, block, planned, null, 'not_run', healthy ? 'total_wall_budget' : 'block_failed'); continue;
     }
+    const diagnostic = { started: false };
     try {
       const cellEnd = clock.now() + config.bounds.cell_wall_s * 1000;
-      await deadline((signal) => cell({ ...context, signal,
+      const outcome = await deadline((signal) => cell({ ...context, signal, diagnostic,
         runner: boundedRunner(context.runner, clock, cellEnd, signal) }, block, planned),
       config.bounds.cell_wall_s * 1000, 'cell wall deadline');
+      if (outcome?.status === 'harness_fault') {
+        await failureEvidence(context, planned, diagnostic.directory);
+        await save(context, block, planned, outcome.payload, outcome.status, outcome.reason);
+      }
     } catch (error) {
-      healthy = false; reportFailure(planned.id, error);
-      await save(context, block, planned, null, cellFailureStatus(error), errorReason(error));
+      healthy = false;
+      if (diagnostic.started) {
+        diagnostic.end ??= await sampleHost();
+        error.evidence_errors = await failureEvidence(context, planned, diagnostic.directory);
+        await failedReplayCount(context, diagnostic);
+      }
+      reportFailure(planned.id, error);
+      await save(context, block, planned, { host_context: diagnostic.started
+        ? hostContext(diagnostic.start, diagnostic.end, diagnostic.etcdCount) : null }, cellFailureStatus(error), errorReason(error));
     }
   }
 }
@@ -130,33 +146,46 @@ export async function runBlock(block, context, operations = {}) {
   return { ready, reason: setupFailure ? errorReason(setupFailure) : null };
 }
 
-async function collectCell(context, cell, directory) {
+export async function collectCell(context, cell, directory) {
   const guestDirectory = `${VM_ROOT}/cells/${cell.id}`;
   for (const file of ['replay.json', 'raw.jsonl']) await context.runner('incus',
     ['file', 'pull', `${context.name}${guestDirectory}/${file}`, resolve(directory, file)], { timeoutMs: 60000 });
   const rawPath = resolve(directory, 'raw.jsonl');
   const raw = await hashFile(rawPath, context.config.bounds.audit_segment_bytes);
   const replay = JSON.parse((await readBounded(resolve(directory, 'replay.json'), 67108864)).toString());
-  await writeExclusive(resolve(directory, 'raw-segment.json'), canonicalJson(raw));
-  try {
-    const events = await readAudit(rawPath, { byteCap: context.config.bounds.audit_segment_bytes });
-    return { replay, events, raw };
-  } finally {
-    await deadline(() => rm(rawPath), 30000, 'remove hashed raw segment');
-    await context.runner('incus', ['exec', context.name, '--', VM_NODE, GUEST, 'remove-raw', guestDirectory], { timeoutMs: 30000 });
-  }
+  const events = await readAudit(rawPath, { byteCap: context.config.bounds.audit_segment_bytes });
+  let excerpt = { lease_excerpt_sha256: null, lease_excerpt_lines: null }, leaseFault = false;
+  try { excerpt = await leaseExcerpt(rawPath, resolve(directory, 'leases.jsonl.gz'), context.config.bounds.audit_segment_bytes); }
+  catch (error) { if (error.code !== 'lease_excerpt_cap') throw error; leaseFault = true; }
+  await writeExclusive(resolve(directory, 'raw-segment.json'), canonicalJson({ ...raw, ...excerpt }));
+  return { replay, events, raw, leaseFault };
 }
 
-async function raiseGuestFailure(context, cell, directory, original) {
+async function failedReplayCount(context, diagnostic) {
+  const path = resolve(diagnostic.directory, 'failure-replay.json');
+  try {
+    await context.runner('incus', ['file', 'pull', `${context.name}${VM_ROOT}/cells/${diagnostic.cellId}/replay.json`, path], { timeoutMs: 10000 });
+    const replay = JSON.parse((await readBounded(path, 67108864)).toString());
+    diagnostic.etcdCount = validSlowCount(replay.etcd_slow_apply_count);
+  } catch { diagnostic.etcdCount ??= null; }
+}
+
+function validSlowCount(value) { return Number.isSafeInteger(value) && value >= 0 ? value : null; }
+
+export async function raiseGuestFailure(context, cell, directory, original) {
   const path = resolve(directory, 'guest-failure.json');
   try {
     await context.runner('incus', ['file', 'pull', `${context.name}${VM_ROOT}/failure-${cell.id}.json`, path], { timeoutMs: 10000 });
   } catch (cause) { throw new HarnessError('guest_failure_unavailable', 'guest failure record unavailable', { cause }); }
-  const record = JSON.parse((await readBounded(path, 4096)).toString());
-  if (!exactKeys(record, ['schema', 'code', 'cause_code']) || record.schema !== 1
-    || !/^[A-Za-z0-9_-]{1,64}$/u.test(record.code)) throw new HarnessError('guest_failure_invalid', 'invalid guest failure record');
+  let record;
+  try { record = JSON.parse((await readBounded(path, 8192)).toString()); }
+  catch (cause) { throw new HarnessError('guest_failure_invalid', 'invalid guest failure JSON', { cause }); }
+  if (!exactKeys(record, ['schema', 'code', 'cause_code', 'detail']) || record.schema !== 2
+    || typeof record.code !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/u.test(record.code)
+    || !(record.cause_code === null || (typeof record.cause_code === 'string' && /^[A-Za-z0-9_-]{1,64}$/u.test(record.cause_code)))
+    || !(record.detail === null || (typeof record.detail === 'string' && record.detail.length <= 1024))) throw new HarnessError('guest_failure_invalid', 'invalid guest failure record');
   const error = new HarnessError(record.code, 'VM cell failed', { cause: original });
-  error.guest_cause_code = record.cause_code;
+  error.guest_cause_code = record.cause_code; error.detail = record.detail;
   error.stderr_tail = original.stderr_tail;
   throw error;
 }
@@ -170,22 +199,36 @@ async function executeCell(context, block, cell) {
   await context.runner('incus', ['file', 'push', '-p', path, `${context.name}${remote}`], { timeoutMs: 30000 });
   await context.runner('incus', ['exec', context.name, '--', 'sha256sum', '--check', '-'],
     { timeoutMs: 30000, input: `${generated.sha256}  ${remote}\n` });
+  const diagnostic = context.diagnostic ?? {};
+  Object.assign(diagnostic, { directory, cellId: cell.id, start: await sampleHost(), started: true });
   try {
-    await context.runner('incus', ['exec', context.name, '--', VM_NODE, GUEST, 'cell', remote],
-      { timeoutMs: context.config.bounds.cell_wall_s * 1000 });
+    try {
+      await context.runner('incus', ['exec', context.name, '--', VM_NODE, GUEST, 'cell', remote],
+        { timeoutMs: context.config.bounds.cell_wall_s * 1000 });
+    } finally { diagnostic.end = await sampleHost(); }
   } catch (error) {
     if (error.code !== 'subprocess_exit') throw error;
     await raiseGuestFailure(context, cell, directory, error);
   }
-  const { replay, events, raw } = await collectCell(context, cell, directory);
+  return finishCell(context, block, cell, directory, generated, diagnostic);
+}
+
+async function finishCell(context, block, cell, directory, generated, diagnostic) {
+  const { replay, events, raw, leaseFault } = await collectCell(context, cell, directory);
+  diagnostic.etcdCount = validSlowCount(replay.etcd_slow_apply_count);
   const result = computeMetrics(events, { trace: generated.trace, placements: replay.placements, expectedCreates: replay.created_names,
     start_ns: timestampNs(replay.start_timestamp), end_ns: timestampNs(replay.end_timestamp) });
   Object.assign(result.metrics, cpuCost(replay.before, replay.after, result.metrics.successful_placements));
+  if (leaseFault) { result.metrics.status = 'harness_fault'; result.metrics.faults.push('lease_excerpt_cap'); }
   await writeExclusive(resolve(directory, 'pods.jsonl.gz'), gzipSync(result.records.map((r) => canonicalJson(r)).join('\n') + '\n'));
-  await saveCell(context, block, cell, { metrics: result.metrics, replay: { send_lag_p99_ms: replay.send_lag_p99_ms,
-    replay_lag: replay.replay_lag }, raw_segment_sha256: raw.sha256, audit_offset_bytes: replay.audit_offset,
-    raw_segment_bytes: raw.bytes, trace_sha256: generated.sha256 }, result.metrics.status,
-  result.metrics.status === 'harness_fault' ? 'audit_consistency_or_admission_fault' : null);
+  const payload = { metrics: result.metrics, replay: { send_lag_p99_ms: replay.send_lag_p99_ms,
+    replay_lag: replay.replay_lag }, host_context: hostContext(diagnostic.start, diagnostic.end, diagnostic.etcdCount),
+    raw_segment_sha256: raw.sha256, audit_offset_bytes: replay.audit_offset,
+    raw_segment_bytes: raw.bytes, trace_sha256: generated.sha256 };
+  const reason = leaseFault ? 'lease_excerpt_cap' : 'audit_consistency_or_admission_fault';
+  if (result.metrics.status === 'harness_fault') return { payload, status: 'harness_fault', reason };
+  await removeCellRaw(context, cell, directory);
+  return saveCell(context, block, cell, payload, 'completed', null);
 }
 
 export async function saveCell(context, block, cell, payload, status, reason) {
@@ -194,7 +237,7 @@ export async function saveCell(context, block, cell, payload, status, reason) {
     cell_id: cell.id, arm: 'A0', phase: 'development', seed: block.seed, cell, status, reason,
     config_sha256: context.configHash, receipt_sha256: context.receiptHash,
     trace_sha256: null, raw_segment_sha256: null, raw_segment_bytes: null, audit_offset_bytes: null,
-    metrics: null, replay: null, ...payload };
+    metrics: null, replay: null, host_context: null, ...payload };
   const path = resolve(context.directory, `${block.seed}-${cell.id}.metrics.json`);
   assertCandidate001Cell(record);
   await writeExclusive(path, canonicalJson(record));

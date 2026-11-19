@@ -187,7 +187,7 @@ test('VM cell: guest bound failure survives the Incus exit wrapper', async () =>
         const error = new HarnessError('subprocess_exit', 'guest command failed'); error.stderr_tail = 'guest diagnostic tail'; throw error;
       }
       if (argv[0] === 'file' && argv[1] === 'pull') {
-        await writeExclusive(argv.at(-1), JSON.stringify({ schema: 1, code: 'subprocess_output_cap', cause_code: 'ENOENT' }));
+        await writeExclusive(argv.at(-1), JSON.stringify({ schema: 2, code: 'subprocess_output_cap', cause_code: 'ENOENT', detail: 'DELETE delete p code=500 reason=InternalError' }));
         return { stdout: Buffer.alloc(0) };
       }
       return original(file, argv, options);
@@ -316,4 +316,197 @@ test('VM replica: scheduler failure retains bounded stderr, success omits tail, 
     else assert.equal(Object.hasOwn(record, 'stderr_tail'), false);
   }
   await assert.rejects(runReplica(0, '/invalid'), /invalid replica/);
+});
+
+test('VM failure record: schema 2 and bounded detail accepted; old or malformed records rejected', async () => {
+  const { raiseGuestFailure } = await import('./vm-run.mjs');
+  const parent = await temporary();
+  try {
+    const valid = { schema: 2, code: 'replay_api', cause_code: null, detail: 'd'.repeat(1024) };
+    for (const [i, record] of [valid, { ...valid, detail: null }, { ...valid, schema: 1 },
+      { ...valid, detail: 'd'.repeat(1025) }, { ...valid, extra: true }, { ...valid, cause_code: 5 }].entries()) {
+      const directory = resolve(parent, String(i)); await io(() => mkdir(directory));
+      const c = { ...context(), runner: async (_file, argv) => {
+        await writeExclusive(argv.at(-1), JSON.stringify(record)); return { stdout: Buffer.alloc(0) };
+      } };
+      await assert.rejects(raiseGuestFailure(c, block.cells[0], directory, new Error('wrapper')), (error) => {
+        assert.equal(error.code, i < 2 ? 'replay_api' : 'guest_failure_invalid');
+        if (i < 2) assert.equal(error.detail, record.detail); return true;
+      });
+    }
+  } finally { await io(() => rm(parent, { recursive: true })); }
+});
+
+function failedAuditFixture() {
+  const record = (id, extra = {}) => ({ auditID: id, verb: 'create', objectRef: { resource: 'pods' }, responseStatus: { code: 201 }, ...extra });
+  const events = [record('server-error', { responseStatus: { code: 500 } }),
+    ...['create', 'update', 'patch', 'delete'].map((verb) => record(`lease-${verb}`, { verb,
+      objectRef: { resource: 'leases', namespace: 'kube-system' } })),
+    ...Array.from({ length: 3000 }, (_, i) => record(`other-${i}`))];
+  return { events, raw: events.map((event) => JSON.stringify(event)).join('\n') + '\n' };
+}
+
+test('VM failed-cell evidence: raw pulled, selection retained in file order, tails fail without masking cause', { timeout: 10000 }, async () => {
+  const { gunzipSync } = await import('node:zlib');
+  const directory = await temporary(), c = { ...context(), directory }, fixture = failedAuditFixture();
+  const originalLog = console.error, logs = []; console.error = (line) => logs.push(line);
+  let pulled = false, removed = false;
+  try {
+    await io(() => mkdir(resolve(directory, 'cells')));
+    const base = c.runner;
+    c.runner = async (file, argv, options) => {
+      if (argv.includes('cell')) throw new HarnessError('subprocess_exit', 'original failure');
+      if (argv.includes('stat')) return { stdout: Buffer.from(String(Buffer.byteLength(fixture.raw))) };
+      if (argv[0] === 'file' && argv[1] === 'pull') {
+        if (argv[2].endsWith('raw.jsonl')) { pulled = true; await writeExclusive(argv.at(-1), fixture.raw); }
+        else await writeExclusive(argv.at(-1), JSON.stringify(argv[2].endsWith('replay.json') ? { etcd_slow_apply_count: 7 }
+          : { schema: 2, code: 'replay_api', cause_code: null, detail: 'POST pod p code=500 reason=InternalError' }));
+        return { stdout: Buffer.alloc(0) };
+      }
+      if (argv.includes('remove-raw')) { removed = true; return { stdout: Buffer.alloc(0) }; }
+      if (argv.includes('tail')) {
+        if (argv.at(-1).endsWith('etcd.log')) throw new HarnessError('subprocess_timeout', 'tail deadline');
+        return { stdout: Buffer.from([0x61, 0xff]) };
+      }
+      return base(file, argv, options);
+    };
+    await runBlock({ ...block, cells: block.cells.slice(0, 1) }, c, { prepare: async () => {} });
+    const cellDir = resolve(directory, 'cells', `${block.seed}-${block.cells[0].id}`);
+    const retained = gunzipSync(await io(() => readFile(resolve(cellDir, 'failure-audit.jsonl.gz')))).toString('utf8');
+    const expected = [...fixture.events.slice(0, 5), ...fixture.events.slice(-2000)].map(JSON.stringify).join('\n') + '\n';
+    assert.equal(retained, expected); assert.equal(pulled, true); assert.equal(removed, true);
+    await assert.rejects(io(() => readFile(resolve(cellDir, 'raw.jsonl'))), { code: 'ENOENT' });
+    const guest = JSON.parse(await io(() => readFile(resolve(cellDir, 'guest-logs.json'), 'utf8')));
+    assert.equal(guest.schema, 1); assert.equal(guest.kube_apiserver_tail, 'a\ufffd'); assert.equal(guest.etcd_tail, null);
+    assert.ok(guest.evidence_errors.includes('etcd_tail:subprocess_timeout'));
+    assert.equal(c.outputs[0].reason, 'replay_api'); assert.equal(c.outputs[0].status, 'failed');
+    assert.equal(c.outputs[0].host_context.etcd_slow_apply_count, 7);
+    assert.match(JSON.parse(logs[0]).detail, /reason=InternalError/);
+  } finally { console.error = originalLog; await io(() => rm(directory, { recursive: true })); }
+});
+
+test('VM host context: load/PSI allow-list, missing files and malformed numbers become null', async () => {
+  const { parseHostSample, sampleHost, hostContext, HOST_CONTEXT_KEYS } = await import('./host-context.mjs');
+  const cpu = 'some avg10=17.46 avg60=22.11 avg300=20.28 total=123\n';
+  const ioPressure = 'some avg10=18.00 avg60=20.11 avg300=9.28 total=12\nfull avg10=6.70 avg60=4.11 avg300=2.28 total=3\n';
+  const start = parseHostSample('37.23 35.00 34.00 1/32 123\n', cpu, ioPressure);
+  assert.deepEqual(start, { load1: 37.23, psi_cpu_some_avg10: 17.46, psi_io_some_avg10: 18, psi_io_full_avg10: 6.7 });
+  const absent = await sampleHost(async (_path, cap, timeoutMs) => {
+    assert.equal(cap, 4096); assert.equal(timeoutMs, 1000); throw new Error('missing');
+  });
+  assert.ok(Object.values(absent).every((value) => value === null));
+  for (const value of ['NaN', 'Infinity', '-1', '1garbage', '1e999', '1e2', '']) {
+    const sample = parseHostSample(`${value} rest`, cpu.replace('17.46', value), ioPressure.replace('18.00', value).replace('6.70', value));
+    assert.ok(Object.values(sample).every((number) => number === null));
+  }
+  const record = hostContext(start, absent, 0);
+  assert.deepEqual(Object.keys(record).sort(), [...HOST_CONTEXT_KEYS].sort());
+  assert.equal(record.load1_start, 37.23); assert.equal(record.load1_end, null);
+  assert.equal(record.etcd_slow_apply_count, 0);
+});
+
+test('VM etcd context: appended range only, missing, rotated and over-cap logs return null', async () => {
+  const { etcdOffset, slowApplyCount } = await import('./host-context.mjs');
+  const { appendFile, truncate } = await import('node:fs/promises');
+  const directory = await temporary(), path = resolve(directory, 'etcd.log');
+  const slow = '{"msg":"apply request took too long"}\n';
+  try {
+    assert.equal(await etcdOffset(path), null); assert.equal(await slowApplyCount(null, path), null);
+    await writeExclusive(path, slow); const offset = await etcdOffset(path);
+    assert.equal(await slowApplyCount(offset, path), 0);
+    await io(() => appendFile(path, slow + 'ordinary\n' + slow));
+    assert.equal(await slowApplyCount(offset, path), 2);
+    await io(() => truncate(path, offset - 1)); assert.equal(await slowApplyCount(offset, path), null);
+    await io(() => truncate(path, offset + 67108865)); assert.equal(await slowApplyCount(offset, path), null);
+  } finally { await io(() => rm(directory, { recursive: true })); }
+});
+
+test('VM guest failure writer: schema 2 preserves and bounds API and https detail', async () => {
+  const original = console.error, exitCode = process.exitCode, writes = [];
+  console.error = () => {};
+  try {
+    for (const detail of ['DELETE delete p code=500 reason=InternalError', 'x'.repeat(1025), null]) {
+      const error = new HarnessError('replay_api', 'failed'); error.detail = detail;
+      await reportGuestFailure(['cell', '/opt/c001/traces/fixture.json'], error,
+        { write: async (path, value) => writes.push({ path, record: JSON.parse(value) }) });
+      const value = writes.at(-1); assert.equal(value.path, '/opt/c001/failure-fixture.json');
+      assert.deepEqual(Object.keys(value.record), ['schema', 'code', 'cause_code', 'detail']);
+      assert.equal(value.record.schema, 2); assert.equal(value.record.detail, detail?.slice(0, 1024) ?? null);
+    }
+  } finally { console.error = original; process.exitCode = exitCode; }
+});
+
+test('VM collection: raw metadata binds compressed lease excerpt before host/guest cleanup', async () => {
+  const { collectCell } = await import('./vm-run.mjs');
+  const { removeCellRaw } = await import('./evidence.mjs');
+  const { sha256 } = await import('./io.mjs');
+  const directory = await temporary(), c = context(), cell = block.cells[0]; let removed = false;
+  const fixture = await readFile(new URL('./fixtures/audit-probe-sample.jsonl', import.meta.url), { signal: AbortSignal.timeout(1000) });
+  c.runner = async (_file, argv) => {
+    if (argv[0] === 'file') await writeExclusive(argv.at(-1), argv[2].endsWith('raw.jsonl') ? fixture : '{}');
+    if (argv.includes('remove-raw')) removed = true;
+    return { stdout: Buffer.alloc(0) };
+  };
+  try {
+    const value = await collectCell(c, cell, directory); assert.equal(value.leaseFault, false);
+    const metadata = JSON.parse(await readFile(resolve(directory, 'raw-segment.json'), { signal: AbortSignal.timeout(1000) }));
+    assert.equal(metadata.sha256, sha256(fixture)); assert.equal(metadata.bytes, fixture.length);
+    const compressed = await readFile(resolve(directory, 'leases.jsonl.gz'), { signal: AbortSignal.timeout(1000) });
+    assert.equal(metadata.lease_excerpt_sha256, sha256(compressed)); assert.equal(metadata.lease_excerpt_lines, 2);
+    await removeCellRaw(c, cell, directory); assert.equal(removed, true);
+    await assert.rejects(readFile(resolve(directory, 'raw.jsonl'), { signal: AbortSignal.timeout(1000) }), { code: 'ENOENT' });
+  } finally { await io(() => rm(directory, { recursive: true })); }
+});
+
+test('VM failure excerpts: category caps, auditID deduplication and last-2000 boundary', { timeout: 10000 }, async () => {
+  const { failureExcerpt } = await import('./evidence.mjs');
+  const { gunzipSync } = await import('node:zlib');
+  const directory = await temporary(), raw = resolve(directory, 'raw'), target = resolve(directory, 'excerpt.gz');
+  try {
+    const record = (auditID, resource, verb, code) => ({ auditID, objectRef: { resource, namespace: 'other' }, verb, responseStatus: { code } });
+    const errors = Array.from({ length: 2001 }, (_, i) => record(`error-${i}`, 'pods', 'create', 500));
+    const leases = Array.from({ length: 20001 }, (_, i) => record(`lease-${i}`, 'leases', 'update', 200));
+    const ordinary = Array.from({ length: 2000 }, (_, i) => record(`tail-${i}`, 'pods', 'get', 200));
+    const events = [errors[0], ...errors, leases[0], ...leases, ...ordinary];
+    await writeExclusive(raw, events.map(JSON.stringify).join('\n') + '\n');
+    await failureExcerpt(raw, target, 67108864);
+    const retained = gunzipSync(await readFile(target, { signal: AbortSignal.timeout(1000) })).toString().trimEnd().split('\n').map(JSON.parse);
+    assert.deepEqual(retained.map((event) => event.auditID), [...errors.slice(0, 2000), ...leases.slice(0, 20000), ...ordinary].map((event) => event.auditID));
+    assert.equal(new Set(retained.map((event) => event.auditID)).size, 24000);
+    await assert.rejects(failureExcerpt(raw, resolve(directory, 'tiny.gz'), 1), /audit_cap/);
+  } finally { await io(() => rm(directory, { recursive: true })); }
+});
+
+test('VM lease cap: 20001 lease events save harness_fault and failure evidence without masking reason', { timeout: 20000 }, async () => {
+  const { writeFile } = await import('node:fs/promises');
+  const directory = await temporary(), c = { ...context(), directory };
+  const sample = (await readFile(new URL('./fixtures/audit-probe-sample.jsonl', import.meta.url),
+    { encoding: 'utf8', signal: AbortSignal.timeout(1000) })).trimEnd().split('\n').map(JSON.parse)[2];
+  const raw = Array.from({ length: 20001 }, (_, i) => JSON.stringify({ ...sample, auditID: `lease-${i}` })).join('\n') + '\n';
+  const cpu = [{ pid: 1, start_ticks: '1', cpu_s: 0 }];
+  const replay = { placements: {}, created_names: [], start_timestamp: '2026-11-19T11:40:23Z',
+    end_timestamp: '2026-11-19T11:41:23Z', before: cpu, after: cpu,
+    send_lag_p99_ms: 0, replay_lag: false, audit_offset: 0, etcd_slow_apply_count: 10 };
+  let removed = false; const base = c.runner;
+  c.runner = async (file, argv, options) => {
+    if (argv[0] === 'file' && argv[1] === 'pull') {
+      await io(() => writeFile(argv.at(-1), argv[2].endsWith('raw.jsonl') ? raw : JSON.stringify(replay)));
+      return { stdout: Buffer.alloc(0) };
+    }
+    if (argv.includes('stat')) return { stdout: Buffer.from(String(Buffer.byteLength(raw))) };
+    if (argv.includes('tail')) throw new HarnessError('subprocess_timeout', 'tail deadline');
+    if (argv.includes('remove-raw')) removed = true;
+    return base(file, argv, options);
+  };
+  try {
+    await io(() => mkdir(resolve(directory, 'cells')));
+    await runBlock({ ...block, cells: block.cells.slice(0, 1) }, c, { prepare: async () => {} });
+    const row = c.outputs[0], cellDir = resolve(directory, 'cells', `${block.seed}-${block.cells[0].id}`);
+    assert.equal(row.status, 'harness_fault'); assert.equal(row.reason, 'lease_excerpt_cap');
+    assert.ok(row.metrics.faults.includes('lease_excerpt_cap')); assert.equal(row.host_context.etcd_slow_apply_count, 10);
+    assert.equal(removed, true); await assert.rejects(readFile(resolve(cellDir, 'raw.jsonl'), { signal: AbortSignal.timeout(1000) }), { code: 'ENOENT' });
+    const files = await io(() => readdir(cellDir)); assert.ok(files.includes('failure-audit.jsonl.gz')); assert.ok(!files.includes('leases.jsonl.gz'));
+    const logs = JSON.parse(await readFile(resolve(cellDir, 'guest-logs.json'), { signal: AbortSignal.timeout(1000) }));
+    assert.ok(logs.evidence_errors.includes('etcd_tail:subprocess_timeout'));
+  } finally { await io(() => rm(directory, { recursive: true })); }
 });

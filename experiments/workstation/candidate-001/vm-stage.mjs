@@ -9,7 +9,7 @@ import { downloadPin } from './files.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const NFT_DEBS = ['libjansson4', 'libnftnl11', 'libnftables1', 'nftables'];
 const OWN_FILES = ['config.mjs', 'config.identity.json', 'harness.config.json', 'io.mjs', 'process.mjs',
-  'files.mjs', 'guest.mjs', 'replay.mjs', 'cpu.mjs', 'vm-config.mjs', 'audit-metrics.mjs',
+  'evidence.mjs', 'host-context.mjs', 'files.mjs', 'guest.mjs', 'replay.mjs', 'cpu.mjs', 'vm-config.mjs', 'audit-metrics.mjs',
   'trace.mjs', 'plan.mjs', 'vm-run.mjs', 'vm-stage.mjs', 'calibrate.mjs', 'freeze.mjs', 'contract.mjs',
   'output.schema.json', 'seeds/confirmation.unavailable.json'];
 const SHARED_FILES = ['canonical-json.mjs', 'exact-keys.mjs', 'percentile.mjs',

@@ -85,3 +85,42 @@ test('audit: accepted replay creates missing from audit cannot appear as zero pe
   assert.equal(run([event(0, 1, 'a')], { expectedCreates: ['p001'] }).metrics.status, 'completed');
   assert.throws(() => run([], { expectedCreates: ['unknown'] }), /unexpected replay/);
 });
+
+test('audit: lease excerpt preserves verbatim lines, all verbs/codes and replayed lease metrics', { timeout: 10000 }, async () => {
+  const { mkdir, mkdtemp, rm } = await import('node:fs/promises');
+  const { resolve } = await import('node:path');
+  const { gunzipSync } = await import('node:zlib');
+  const { deadline, writeExclusive, sha256 } = await import('./io.mjs');
+  const { leaseExcerpt } = await import('./evidence.mjs');
+  await deadline(() => mkdir('.workingdir', { recursive: true }), 1000);
+  const directory = await deadline(() => mkdtemp(resolve('.workingdir/c001-leases-')), 1000);
+  try {
+    const lease = (seconds, id, holder) => event(2, seconds, id, 'kube-scheduler', {
+      requestObject: { spec: { holderIdentity: holder, renewTime: t(seconds), acquireTime: t(seconds), leaseDurationSeconds: 5 } } });
+    const fixtures = [sample, [lease(1, 'a', 's1'), lease(4, 'b', 's1'), lease(12, 'c', 's2')],
+      [lease(1, 'a', 's1'), { ...lease(4, 'b', 's1'), verb: 'get', responseStatus: { code: 404 } },
+        { ...lease(12, 'c', 's2'), verb: 'delete', responseStatus: { code: 500 } }]];
+    for (const [index, events] of fixtures.entries()) {
+      const raw = resolve(directory, `raw-${index}`), target = resolve(directory, `leases-${index}.gz`);
+      const lines = events.map((event) => JSON.stringify(event)); await writeExclusive(raw, lines.join('\n') + '\n');
+      const result = await leaseExcerpt(raw, target, 67108864);
+      const bytes = await readFile(target, { signal: AbortSignal.timeout(1000) }), excerpt = gunzipSync(bytes);
+      const excerptPath = resolve(directory, `excerpt-${index}`); await writeExclusive(excerptPath, excerpt);
+      const expected = events.filter((e) => e.objectRef.resource === 'leases' && e.objectRef.namespace === 'kube-system');
+      assert.equal(excerpt.toString(), expected.map(JSON.stringify).join('\n') + (expected.length ? '\n' : ''));
+      assert.equal(result.lease_excerpt_lines, expected.length); assert.equal(result.lease_excerpt_sha256, sha256(bytes));
+      await assert.rejects(leaseExcerpt(raw, target, 67108864), { code: 'EEXIST' });
+      assert.equal(sha256(await readFile(target, { signal: AbortSignal.timeout(1000) })), result.lease_excerpt_sha256);
+      assert.deepEqual(leaseMetrics(await readAudit(excerptPath), options.start_ns, options.end_ns),
+        leaseMetrics(await readAudit(raw), options.start_ns, options.end_ns));
+    }
+    const raw = resolve(directory, 'cap'), target = resolve(directory, 'cap.gz');
+    const line = JSON.stringify(lease(1, 'boundary', 's1')) + '\n';
+    await writeExclusive(raw, line.repeat(20000));
+    assert.equal((await leaseExcerpt(raw, target, 67108864)).lease_excerpt_lines, 20000);
+    await deadline(() => rm(target), 1000); await deadline(() => rm(raw), 1000);
+    await writeExclusive(raw, line.repeat(20001));
+    await assert.rejects(leaseExcerpt(raw, target, 67108864), (error) => error.code === 'lease_excerpt_cap');
+    await assert.rejects(readFile(target, { signal: AbortSignal.timeout(1000) }), { code: 'ENOENT' });
+  } finally { await deadline(() => rm(directory, { recursive: true }), 1000); }
+});
