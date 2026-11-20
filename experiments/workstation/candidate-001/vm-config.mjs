@@ -1,4 +1,4 @@
-// R38 guest launch constants and network partition rules; NO_RESULT development code.
+// R38 guest launch constants and network partition rules; R49 commands; NO_RESULT development code.
 import { HarnessError } from './io.mjs';
 // VM_ROOT names the pinned guest path.
 export const VM_ROOT = '/opt/c001';
@@ -12,6 +12,27 @@ export const KWOK_WORKDIR = '/root/.kwok/clusters/c001';
 export const ETCD_DATA_DIR = `${KWOK_WORKDIR}/etcd`;
 // EFFECTIVE_CONFIG names the pinned guest path.
 export const EFFECTIVE_CONFIG = `${VM_ROOT}/effective-config.json`;
+
+// GUEST_COMMANDS freezes the R49/R51 PATH inventory for guest code and host incus exec.
+export const GUEST_COMMANDS = Object.freeze([
+  'chown', // Debian package: coreutils.
+  'dpkg', // Debian package: dpkg.
+  'findmnt', // Debian package: util-linux.
+  'getconf', // Debian package: libc-bin.
+  'hostname', // Debian package: hostname.
+  'mkdir', // Debian package: coreutils.
+  'mount', // Debian package: mount.
+  'nft', // Debian package: nftables.
+  'sha256sum', // Debian package: coreutils.
+  'stat', // Debian package: coreutils.
+  'systemctl', // Debian package: systemd.
+  'systemd-run', // Debian package: systemd.
+  'tail', // Debian package: coreutils.
+  'tar', // Debian package: tar.
+  'true', // Debian package: coreutils.
+  'unshare', // Debian package: util-linux.
+  'useradd', // Debian package: passwd.
+]);
 
 // launchArgs constructs or checks the pinned VM boundary.
 export function launchArgs(config, name) {

@@ -10,7 +10,7 @@ import { readBounded, writeExclusive, sha256, deadline, HarnessError } from './i
 const HERE = dirname(fileURLToPath(import.meta.url));
 // ARM_BUILD_DIRECTORY is the default host-side state location, shared by build and VM preflight.
 export const ARM_BUILD_DIRECTORY = resolve(HERE, '../../../.workingdir/c001-arm-build');
-const NAMES = Object.freeze(['c001-replica', 'c001-agent', 'c001-aggregator']);
+export const ARM_BINARY_NAMES = Object.freeze(['c001-replica', 'c001-agent', 'c001-aggregator']);
 const io = (operation) => deadline(operation, 30000, 'arm build filesystem');
 
 // checkBuildInfo validates the measured R38 go version -m fields, rejecting VCS provenance.
@@ -37,7 +37,7 @@ async function buildOnce(config, out, effects) {
   const options = { timeoutMs: 600000, outputCap: config.bounds.subprocess_output_bytes, cwd: resolve(HERE, 'arms') };
   await effects.run('env', [...environment, 'go', 'build', ...build.flags, '-o', `${directory}/`, './cmd/...'], options);
   const binaries = {}, settings = {};
-  for (const name of NAMES) {
+  for (const name of ARM_BINARY_NAMES) {
     const path = resolve(directory, name);
     binaries[name] = sha256(await effects.read(path, config.bounds.pin_bytes));
     const result = await effects.run('go', ['version', '-m', path], { timeoutMs: 30000, outputCap: 1048576 });
@@ -76,7 +76,7 @@ export async function verifyArmBinaries(config, directory = ARM_BUILD_DIRECTORY,
     const record = JSON.parse((await read(resolve(directory, 'build-record.json'), 1048576)).toString());
     if (!/^build-[A-Za-z0-9]{6}$/u.test(record.first?.directory)) throw new HarnessError('arm_binary_mismatch', 'build directory identity');
     const entries = [];
-    for (const name of NAMES) {
+    for (const name of ARM_BINARY_NAMES) {
       const path = resolve(directory, record.first.directory, name), digest = sha256(await read(path, config.bounds.pin_bytes));
       if (digest !== config.arm_build.binaries[name]) throw new HarnessError('arm_binary_mismatch', 'binary hash differs');
       entries.push({ name, path, sha256: digest });

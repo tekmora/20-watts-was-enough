@@ -67,6 +67,8 @@ export async function prepareVm(context, block) {
     await runner('incus', ['exec', name, '--', 'sha256sum', '--check', '-'],
       { timeoutMs: 30000, input: `${source.sha256}  ${VM_ROOT}/${source.relative}\n` });
   }
+  // Before staged-source preflight, mkdir, sha256sum, chown, tar and dpkg have only static inventory coverage.
+  await guest([VM_NODE, GUEST, 'preflight']);
   const documents = [['kwokctl.json', kwokConfig()], ['audit-policy.json', config.audit_policy], ['nodes.json', block.nodes],
     [EFFECTIVE_CONFIG.slice(VM_ROOT.length + 1), config]];
   for (const [file, value] of documents) {

@@ -7,6 +7,14 @@ the exact diff; this file records why the project changed.
 
 ### Added
 
+- Check the Candidate 001 guest command set before any guest setup
+  step. One frozen list names the 17 commands that guest code and host
+  incus exec calls find through PATH, each with its Debian package. A
+  static test scans every spawn route for names outside the list, and
+  a guest preflight refuses a missing command right after the sources
+  are staged. The guest version probe now runs systemctl. It is
+  NO_RESULT development code.
+
 - Require an explicit stream phase and canonical ID in the Candidate
   001 trace streams. Every planned block carries its phase, and the VM
   runner refuses a block that is not in the development phase before

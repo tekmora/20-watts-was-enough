@@ -1,12 +1,13 @@
-// R39/R45 guest arm launch and accounting; R46; R47; NO_RESULT development code.
-import { chmod, chown, stat, rm, copyFile, mkdir } from 'node:fs/promises';
+// R39/R45 guest arm launch and accounting; R46; R47; R49; NO_RESULT development code.
+import { access, chmod, chown, stat, rm, copyFile, mkdir } from 'node:fs/promises';
+import { constants } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { armLeaseNames, armPorts, isArm, loadConfig } from './config.mjs';
 import { traceIdentity, partitionTargetKey, requireArm } from './trace.mjs';
 import { readBounded, writeExclusive, deadline, HarnessError } from './io.mjs';
 import { startBounded, runBounded, stderrTail } from './process.mjs';
 import { kubeTransport, createNodes, replayTrace, realClock } from './replay.mjs';
-import { armUnits, schedulerConfig, nftRule, holderUid, VM_ROOT, VM_NODE, EFFECTIVE_CONFIG } from './vm-config.mjs';
+import { armUnits, schedulerConfig, nftRule, holderUid, VM_ROOT, VM_NODE, EFFECTIVE_CONFIG, GUEST_COMMANDS } from './vm-config.mjs';
 import { setupCgroup, moveArmPids, sampleCgroup, cgroupAccounting } from './cgroup.mjs';
 import { parseProcStat, armCpuCost } from './cpu.mjs';
 import { copyAuditSegment } from './files.mjs';
@@ -49,8 +50,48 @@ function checkEphemeral(ports, range) {
     || ports.some((port) => port >= range[0] && port <= range[1])) throw new HarnessError('arm_ports', 'ephemeral port overlap or invalid range');
 }
 
+function missingGuestCommands(names) {
+  const detail = [...names].sort().join(',').slice(0, 1024);
+  return Object.assign(new HarnessError('guest_command_missing', detail), { detail });
+}
+
+function guestSearchPath(env) {
+  if (typeof env.PATH !== 'string' || env.PATH.length > 65536) throw missingGuestCommands(GUEST_COMMANDS);
+  const paths = env.PATH.split(':');
+  if (paths.length > 32 || paths.some((path) => path.length === 0)) throw missingGuestCommands(GUEST_COMMANDS);
+  return paths;
+}
+
+async function executableRegularFile(path, effects) {
+  try {
+    await deadline(() => effects.access(path, constants.X_OK), 1000, 'guest command access');
+    const info = await deadline(() => effects.stat(path), 1000, 'guest command stat');
+    return info.isFile();
+  } catch (cause) {
+    if (['ENOENT', 'EACCES', 'ENOTDIR'].includes(cause.code)) return false;
+    throw Object.assign(missingGuestCommands([path.slice(path.lastIndexOf('/') + 1)]), { cause });
+  }
+}
+
+async function guestCommandPresent(name, paths, effects) {
+  for (let index = 0; index < paths.length; index += 1) {
+    if (await executableRegularFile(`${paths[index]}/${name}`, effects)) return true;
+  }
+  return false;
+}
+
+// checkGuestCommands checks staged-source preflight and the configureGuest second barrier.
+export async function checkGuestCommands({ access: accessFile = access, stat: statFile = stat, env = process.env } = {}) {
+  const paths = guestSearchPath(env), missing = [], effects = { access: accessFile, stat: statFile };
+  for (const name of GUEST_COMMANDS) {
+    if (!await guestCommandPresent(name, paths, effects)) missing.push(name);
+  }
+  if (missing.length) throw missingGuestCommands(missing);
+}
+
 // configureGuest installs R38 replica and read-only agent identities inside the guest only.
 export async function configureGuest(config, dependencies = {}) {
+  await checkGuestCommands(dependencies);
   const e = { ...guestEffects, ...dependencies }; config ??= await guestConfig();
   const range = (await e.read('/proc/sys/net/ipv4/ip_local_port_range', 128)).toString().trim().split(/\s+/u).map(Number);
   checkEphemeral([...armPorts(config.arm), 10260, 10261, 10262, 10263], range);
@@ -305,7 +346,7 @@ async function sampleAfterDrain(group, pids, identities, e) {
 // observeCell samples the explicit arm using the shared R46 tick accounting.
 export async function observeCell(trace, directory, config, e, state, cgroupRoot) {
   const arm = requireArm(trace.arm);
-  const version = (await e.run('systemd', ['--version'])).stdout.toString().split('\n')[0];
+  const version = (await e.run('systemctl', ['--version'])).stdout.toString().split('\n')[0];
   if (!/^systemd 257(?:[ .(]|$)/u.test(version)) throw new HarnessError('cgroup_setup', 'systemd version requires source review');
   const group = await e.setupGroup(cgroupRoot);
   state.api = await e.api(config.bounds); const api = state.api; await e.cleanup(api, e.clock, config);
@@ -362,10 +403,11 @@ function removeRaw(path) {
   return io(() => rm(`${path}/raw.jsonl`));
 }
 
-async function main(argv) {
-  if (process.version !== 'v26.13.0' || process.platform !== 'linux' || process.getuid() !== 0) throw new HarnessError('guest', 'pinned Node in root VM required');
+export async function main(argv, dependencies = {}) {
+  const runtime = dependencies.runtime ?? process;
+  if (runtime.version !== 'v26.13.0' || runtime.platform !== 'linux' || runtime.getuid() !== 0) throw new HarnessError('guest', 'pinned Node in root VM required');
   const [mode, arg, extra] = argv;
-  const operations = { configure: configureGuest, 'setup-nodes': () => setupGuestNodes(arg),
+  const operations = { preflight: () => checkGuestCommands(dependencies), configure: configureGuest, 'setup-nodes': () => setupGuestNodes(arg),
     'storage-prepare': async () => prepareEtcdStorage(await guestConfig()),
     'storage-verify': async () => verifyEtcdStorage(await guestConfig()),
     cell: () => guestCell(arg, extra, argv[3]), 'arm-runner': () => runArm(arg, Number(extra), argv[3]), replica: () => runReplica(Number(arg), extra), 'remove-raw': () => removeRaw(arg) };

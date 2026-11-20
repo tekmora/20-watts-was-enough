@@ -1,4 +1,4 @@
-// R45 synthetic retained lease replay; NO_RESULT development code.
+// R45 synthetic retained lease replay; R49/R50 refusal boundaries; NO_RESULT development code.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -9,7 +9,7 @@ import { armCounterRecord } from './vm-run.test.mjs';
 import { loadConfig } from './config.mjs';
 import { armUnits } from './vm-config.mjs';
 import { replayLeaseMetrics } from './lease-replay.mjs';
-import { writeExclusive, sha256, deadline } from './io.mjs';
+import { writeExclusive, sha256, deadline, HarnessError } from './io.mjs';
 const config = await loadConfig();
 const at = (s) => new Date(Date.parse('2100-01-01T00:00:00Z') + s * 1000).toISOString();
 function auditLease(index, duration) {
@@ -41,4 +41,16 @@ test('R45 replay: two-replica partition equals record; digest tampering refused'
     await assert.rejects(replayLeaseMetrics(directory, record, { ...config, bounds: { ...config.bounds, audit_segment_bytes: 32 } }), { code: 'lease_replay' });
     await assert.rejects(replayLeaseMetrics(directory, { ...record, metrics: { ...record.metrics, leaderless_s: 1 } }, config), { code: 'lease_replay' });
   } finally { await deadline(() => rm(directory, { recursive: true }), 1000); }
+});
+
+test('R50 lease replay: unknown arm and null metrics refused before reading any file', async () => {
+  const directory = await deadline(() => mkdtemp(resolve(tmpdir(), 'c001-replay-absent-')), 1000);
+  await deadline(() => rm(directory, { recursive: true }), 1000);
+  for (const record of [{ arm: 'unknown', metrics: {} }, { arm: 'A1', metrics: null }]) {
+    await assert.rejects(replayLeaseMetrics(directory, record, config), (error) => {
+      assert.ok(error instanceof HarnessError); assert.equal(error.code, 'lease_replay');
+      assert.equal(error.message, 'lease_replay: record arm or metrics');
+      assert.equal(error.cause, undefined); return true;
+    });
+  }
 });

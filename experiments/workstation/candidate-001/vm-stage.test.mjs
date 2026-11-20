@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { loadConfig } from './config.mjs';
 import { prepareVm, stageSources } from './vm-stage.mjs';
 import { deadline } from './io.mjs';
+import { VM_NODE, GUEST } from './vm-config.mjs';
 
 const config = await loadConfig();
 async function fixture(t) {
@@ -43,4 +44,18 @@ test('R38 staging: a binary read-back failure prevents cluster configuration', a
   };
   await assert.rejects(prepareVm(f, { nodes: [] }), /planted checksum failure/u);
   assert.ok(!f.calls.some(({ argv }) => argv.at(-1) === 'configure'));
+});
+
+test('R51 staging: preflight is the first guest node step, after sources and before documents and storage', async (t) => {
+  const f = await fixture(t);
+  f.sources = [{ path: '/fixture/guest.mjs', relative: 'guest.mjs', sha256: 'fixture' }];
+  await prepareVm(f, { nodes: [] });
+  const steps = f.calls.filter(({ argv }) => argv.includes(VM_NODE) && argv.includes(GUEST));
+  assert.equal(steps[0].argv.at(-1), 'preflight');
+  const preflight = f.calls.indexOf(steps[0]);
+  const source = f.calls.findIndex(({ options }) => options.input === 'fixture  /opt/c001/guest.mjs\n');
+  const document = f.calls.findIndex(({ argv }) => argv.at(-1).endsWith('/kwokctl.json'));
+  const storage = f.calls.findIndex(({ argv }) => argv.at(-1) === 'storage-prepare');
+  assert.equal(preflight, source + 1);
+  assert.ok(preflight < document); assert.ok(preflight < storage);
 });

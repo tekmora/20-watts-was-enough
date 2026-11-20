@@ -1,4 +1,4 @@
-// R47 explicit stream phases, fault retention and conformance.
+// R47 explicit stream phases, fault retention and conformance; R49/R50 guest defences.
 // R46 explicit-arm and accounting conformance; NO_RESULT development code.
 // R39/R45 harness conformance; NO_RESULT development code.
 // R38 injected guest conformance; NO_RESULT development code. No guest commands execute.
@@ -6,8 +6,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadConfig } from './config.mjs';
 import { agentKubeconfigs, armRBAC, configureGuest, armLaunchPlan, schedulerExits, partitionHandler,
-  startArms, stopSchedulers, runArm, runGuestCell } from './guest.mjs';
-import { armUnits } from './vm-config.mjs';
+  startArms, stopSchedulers, runArm, runGuestCell, checkGuestCommands, reportGuestFailure, main } from './guest.mjs';
+import { armUnits, GUEST_COMMANDS, VM_ROOT } from './vm-config.mjs';
+import { constants } from 'node:fs';
+import { HarnessError } from './io.mjs';
 import { armCpuCost } from './cpu.mjs';
 import { sampleCgroup } from './cgroup.mjs';
 
@@ -16,7 +18,9 @@ const cluster = { name: 'fixture', cluster: { server: 'https://127.0.0.1:6443', 
 const at = '2100-01-01T00:00:00.000Z';
 function guestFake() {
   const writes = [], modes = [], owners = [], calls = [];
-  return { writes, modes, owners, calls, clock: { now: () => 0, wall: () => at, wait: async () => {} },
+  return { writes, modes, owners, calls, env: { PATH: '/fixture/bin' },
+    access: async () => {}, stat: async () => ({ isFile: () => true }),
+    clock: { now: () => 0, wall: () => at, wait: async () => {} },
     read: async (path) => Buffer.from(path.endsWith('ip_local_port_range') ? '32768 60999' : JSON.stringify({ clusters: [cluster] })),
     write: async (path, bytes) => writes.push({ path, bytes }),
     mode: async (path, mode) => modes.push({ path, mode }), owner: async (path, uid) => owners.push({ path, uid }), copy: async () => {},
@@ -181,7 +185,9 @@ function cellFake(arm) {
     }, mkdir: async () => {}, stat: async () => ({ size: 0 }), etcdOffset: async () => 0,
     slowApplyCount: async () => 0, etcdDbBytes: async () => 1, copyAudit: async () => {},
     api: async () => ({ close() { events.push('api-close'); } }), cleanup: async () => {},
-    run: async () => ({ stdout: Buffer.from('systemd 257 (fixture)\n') }),
+    run: async (file, argv) => {
+      f.calls.push({ file, argv }); return { stdout: Buffer.from('systemd 257 (fixture)\n') };
+    },
     setupGroup: async (root) => { assert.equal(root, '/fake-cgroup'); events.push('setup'); return {}; },
     movePids: async (_group, pids) => { assert.equal(pids.length, armUnits(arm, 2).length); events.push('move'); },
     groupSample: async () => ({ usage_usec: monotonic * 1000, memory_peak_bytes: 4096, pids_events_max: 0 }),
@@ -196,10 +202,106 @@ function cellFake(arm) {
 test('R38 guest cell: injected A0 and arm paths share delegated CPU accounting and cleanup', async () => {
   for (const arm of ['A0', 'A1']) {
     const { f, writes, events } = cellFake(arm); await runGuestCell('/trace', f);
+    assert.deepEqual(f.calls[0], { file: 'systemctl', argv: ['--version'] });
     assert.deepEqual(events, ['setup', 'move', 'replay', 'stop', 'api-close']);
     const replay = JSON.parse(writes.find(({ path }) => path.endsWith('replay.json')).bytes);
     assert.equal(replay.cpu_method, 'tick'); assert.equal(replay.cpu_cgroup_s, 1); assert.equal(replay.memory_peak_bytes, 4096);
   }
+});
+
+test('R49 guest command list: frozen, unique and exact reviewed names', () => {
+  assert.ok(Object.isFrozen(GUEST_COMMANDS));
+  assert.deepEqual([...GUEST_COMMANDS].sort(), ['chown', 'dpkg', 'findmnt', 'getconf', 'hostname', 'mkdir', 'mount', 'nft',
+    'sha256sum', 'stat', 'systemctl', 'systemd-run', 'tail', 'tar', 'true', 'unshare', 'useradd']);
+});
+
+test('R51 guest main dispatches preflight alone and refuses a missing PATH command', async () => {
+  const f = guestFake(); f.runtime = { version: 'v26.13.0', platform: 'linux', getuid: () => 0 };
+  f.read = async () => assert.fail('preflight must not read configuration');
+  await main(['preflight'], f);
+  f.access = async (path) => {
+    if (path.endsWith('/unshare')) throw Object.assign(new Error('fixture missing'), { code: 'ENOENT' });
+  };
+  await assert.rejects(main(['preflight'], f), { code: 'guest_command_missing', detail: 'unshare' });
+  assert.deepEqual(f.calls, []); assert.deepEqual(f.writes, []);
+});
+
+test('R49 preflight: all commands executable regular files, later PATH entries searched', async () => {
+  const calls = [], f = guestFake(); f.env.PATH = '/absent:/fixture/bin';
+  f.access = async (path, mode) => {
+    calls.push(path); assert.equal(mode, constants.X_OK);
+    if (path.startsWith('/absent/')) throw Object.assign(new Error('fixture missing'), { code: 'ENOENT' });
+  };
+  await checkGuestCommands(f);
+  assert.equal(calls.length, GUEST_COMMANDS.length * 2);
+  assert.deepEqual(calls.filter((path) => path.startsWith('/fixture/bin/')).map((path) => path.split('/').at(-1)).sort(), [...GUEST_COMMANDS].sort());
+});
+
+test('R49 preflight: duplicate PATH matches accepted once per command; 32 entries accepted', async () => {
+  for (const entries of [2, 32]) {
+    const calls = [], f = guestFake(); f.env.PATH = Array(entries).fill('/fixture/bin').join(':');
+    f.access = async (path) => { calls.push(path); };
+    await checkGuestCommands(f);
+    assert.deepEqual(calls, GUEST_COMMANDS.map((name) => `/fixture/bin/${name}`));
+  }
+});
+
+test('R49 preflight: sorted missing detail precedes even effective configuration loading', async () => {
+  const f = guestFake();
+  f.access = async () => { throw Object.assign(new Error('fixture missing'), { code: 'ENOENT' }); };
+  await assert.rejects(configureGuest(undefined, f), (error) => {
+    assert.ok(error instanceof HarnessError); assert.equal(error.code, 'guest_command_missing');
+    assert.equal(error.detail, [...GUEST_COMMANDS].sort().join(',')); return true;
+  });
+  assert.deepEqual(f.calls, []); assert.deepEqual(f.writes, []);
+});
+
+test('R49 preflight: missing, directory and non-executable commands refused before setup', async (t) => {
+  for (const kind of ['missing', 'directory', 'non-executable']) {
+    await t.test(kind, async () => {
+      const f = guestFake(), effects = [];
+      f.access = async (path) => {
+        if (path.endsWith('/nft') && kind !== 'directory') {
+          throw Object.assign(new Error('fixture unavailable'), { code: kind === 'missing' ? 'ENOENT' : 'EACCES' });
+        }
+      };
+      f.stat = async (path) => ({ isFile: () => !(kind === 'directory' && path.endsWith('/nft')) });
+      f.read = async () => { effects.push('read'); return Buffer.from('32768 60999'); };
+      await assert.rejects(configureGuest(config, f), (error) => {
+        assert.ok(error instanceof HarnessError); assert.equal(error.code, 'guest_command_missing');
+        assert.equal(error.detail, 'nft'); return true;
+      });
+      assert.deepEqual(effects, []); assert.deepEqual(f.calls, []); assert.deepEqual(f.writes, []);
+    });
+  }
+});
+
+test('R49 preflight: empty, absent, trailing-empty and over-32 PATH refused without I/O', async () => {
+  for (const path of ['', undefined, '/fixture/bin:', Array(33).fill('/fixture/bin').join(':')]) {
+    const f = guestFake(); f.env = { PATH: path };
+    f.access = async () => assert.fail('invalid PATH must not access files');
+    f.stat = async () => assert.fail('invalid PATH must not stat files');
+    await assert.rejects(checkGuestCommands(f), (error) => {
+      assert.ok(error instanceof HarnessError); assert.equal(error.code, 'guest_command_missing');
+      assert.equal(error.detail, [...GUEST_COMMANDS].sort().join(',')); assert.ok(error.detail.length <= 1024); return true;
+    });
+  }
+});
+
+test('R50 guest failure detail: 1024 retained, 1025 truncated, non-string null', async (t) => {
+  const exitCode = process.exitCode, writes = [];
+  t.mock.method(console, 'error', () => {});
+  try {
+    for (const [detail, expected] of [['x'.repeat(1024), 'x'.repeat(1024)], ['y'.repeat(1025), 'y'.repeat(1024)], [42, null], [null, null]]) {
+      const error = new HarnessError('fixture_failure', 'fixture'); error.detail = detail;
+      await reportGuestFailure(['cell', `${VM_ROOT}/traces/fixture.json`], error,
+        { write: async (path, bytes) => { writes.push({ path, record: JSON.parse(bytes) }); } });
+      assert.equal(writes.at(-1).path, `${VM_ROOT}/failure-fixture.json`);
+      assert.equal(writes.at(-1).record.code, 'fixture_failure');
+      assert.equal(writes.at(-1).record.detail, expected);
+    }
+    assert.equal(writes.length, 4);
+  } finally { process.exitCode = exitCode; }
 });
 test('R38 guest cell: cgroup refusal persists failure-safe replay and closes acquired resources', async () => {
   const { f, writes, events } = cellFake('A1');
