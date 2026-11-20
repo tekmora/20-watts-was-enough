@@ -357,3 +357,28 @@ func TestDeleteProvisionalAndOfferIDReuse(t *testing.T) {
 		t.Fatal("delete retained provisional")
 	}
 }
+
+func TestReservationIDOwners(t *testing.T) {
+	a := newAgent(t)
+	for _, owner := range []int{0, 9} {
+		id := ReservationID("pod", owner, 10, 1)
+		if id != fmt.Sprintf("pod/%d/10/1", owner) {
+			t.Fatalf("reservation ID: %s", id)
+		}
+		r := reservation(id, 0, 1)
+		r.Owner, r.PodUID = owner, "pod"
+		enqueue(t, a, r, epoch)
+		if got, ok := a.Owner(id); !ok || got != owner {
+			t.Fatalf("tracked owner: %d %v", got, ok)
+		}
+	}
+	if len(a.entries) != 2 {
+		t.Fatal("owners collided")
+	}
+	for _, id := range []string{"missing", ReservationID("pod", 0, 10, 1)} {
+		a.Cancel(id, epoch)
+		if _, ok := a.Owner(id); ok {
+			t.Fatalf("untracked owner: %s", id)
+		}
+	}
+}

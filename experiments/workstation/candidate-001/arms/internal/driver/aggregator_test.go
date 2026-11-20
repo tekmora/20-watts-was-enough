@@ -2,6 +2,7 @@ package driver
 
 import (
 	"fmt"
+	"github.com/cordanaLLM/20-watts-was-enough/experiments/workstation/candidate-001/arms/internal/sample"
 	"reflect"
 	"testing"
 	"time"
@@ -140,5 +141,51 @@ func TestAggregatorCountersCopy(t *testing.T) {
 	before := g.Counters()
 	copy := g.Counters()
 	copy.ProtocolFaults["sender_range"] = 99
+	check(t, g.Counters().ProtocolFaults["sender_range"] == 1, "fault snapshot aliases role state")
 	check(t, reflect.DeepEqual(before, g.Counters()), "fault map aliased")
+}
+
+func replicaReport(sender int) wire.ReplicaReport {
+	return wire.ReplicaReport{Sender: sender, Epoch: 1, Seq: 1, Pending: []uint16{1}, SentAt: epoch()}
+}
+func TestAggregatorReplicaIdentity(t *testing.T) {
+	cases := []struct {
+		name   string
+		peer   Peer
+		msg    any
+		reason string
+	}{
+		{"negative", 9, replicaReport(-1), "replica_range"},
+		{"too_large", 9, replicaReport(sample.MaxNodes), "replica_range"},
+		{"negative_peer", -1, replicaReport(0), "replica_mismatch"},
+		{"agent_peer", 3, replicaReport(0), "replica_mismatch"},
+		{"another_replica", 8, replicaReport(1), "replica_mismatch"},
+		{"replica_as_agent", 8, wire.AgentReport{Sender: 0}, "sender_mismatch"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := testAggregator(t)
+			observeAgent(t, g, 3, 2, 1, epoch())
+			handle(t, g, frame(t, 8, "replica", replicaReport(0)), epoch())
+			before := g.Counters()
+			handle(t, g, frame(t, tc.peer, "bad", tc.msg), epoch())
+			after := g.Counters()
+			check(t, after.ProtocolFaults[tc.reason] == 1, "fault: %v", after)
+			check(t, after.Observed == before.Observed && reflect.DeepEqual(before.Core, after.Core), "fault reached core")
+		})
+	}
+}
+func TestAggregatorReplicaRebindClose(t *testing.T) {
+	g := testAggregator(t)
+	handle(t, g, frame(t, 8, "first", replicaReport(0)), epoch())
+	handle(t, g, frame(t, 9, "second", replicaReport(0)), epoch())
+	check(t, g.Counters().PeerRebinds == 1, "replica rebind not counted")
+	handle(t, g, PeerClosed{Peer: 8}, epoch())
+	handle(t, g, frame(t, 9, "wrong", replicaReport(1)), epoch())
+	check(t, g.Counters().ProtocolFaults["replica_mismatch"] == 1, "old close erased replacement")
+	handle(t, g, PeerClosed{Peer: 9}, epoch())
+	handle(t, g, frame(t, 10, "new", replicaReport(0)), epoch())
+	check(t, g.Counters().PeerRebinds == 1, "closed binding counted rebind")
+	handle(t, g, frame(t, 9, "reuse", wire.AgentReport{Sender: 0, Free: []res.Resources{resources(1)}}), epoch())
+	check(t, g.Counters().ProtocolFaults["sender_mismatch"] == 0, "closed replica peer remained bound")
 }

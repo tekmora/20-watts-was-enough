@@ -11,7 +11,7 @@ import (
 func (a *Agent) frame(f Frame, now time.Time) ([]Effect, error) {
 	msg, err := wire.Decode(f.Envelope)
 	if err != nil {
-		a.fault("decode")
+		a.counts.fault("decode")
 		return nil, nil
 	}
 	switch m := msg.(type) {
@@ -28,7 +28,7 @@ func (a *Agent) frame(f Frame, now time.Time) ([]Effect, error) {
 	case wire.VersionedCode:
 		a.contextFrame(f.Peer, m, now)
 	default:
-		a.fault(f.Envelope.Type + "_unexpected")
+		a.counts.fault(f.Envelope.Type + "_unexpected")
 	}
 	return nil, nil
 }
@@ -50,7 +50,7 @@ func (a *Agent) identity(peer Peer, owner int) error {
 	return nil
 }
 func (a *Agent) identityFault(reason string) error {
-	a.fault(reason)
+	a.counts.fault(reason)
 	return fmt.Errorf("driver agent identity: %s", reason)
 }
 func (a *Agent) admission(f Frame, r agent.Reservation, now time.Time, synchronous bool) ([]Effect, error) {
@@ -69,7 +69,7 @@ func (a *Agent) admission(f Frame, r agent.Reservation, now time.Time, synchrono
 func (a *Agent) accept(f Frame, id string, now time.Time) ([]Effect, error) {
 	owner, bound := a.peers[f.Peer]
 	if !bound {
-		a.fault("accept_unbound")
+		a.counts.fault("accept_unbound")
 		return a.refuseAccept(f, id, "accept_unbound")
 	}
 	entry := a.offers.byID[id]
@@ -78,7 +78,7 @@ func (a *Agent) accept(f Frame, id string, now time.Time) ([]Effect, error) {
 		return a.refuseAccept(f, id, "stale offer")
 	}
 	if entry.offer.Reservation.Owner != owner {
-		a.fault("accept_foreign")
+		a.counts.fault("accept_foreign")
 		return a.refuseAccept(f, id, "accept_foreign")
 	}
 	ok, err := a.core.Accept(id, now)
@@ -89,12 +89,17 @@ func (a *Agent) refuseAccept(f Frame, id, reason string) ([]Effect, error) {
 	return send(f.Peer, f.Envelope.ID, wire.AcceptResult{OfferID: id, Error: reason})
 }
 func (a *Agent) withdraw(peer Peer, id, reason string, now time.Time, cancel bool) {
-	if _, bound := a.peers[peer]; !bound {
+	owner, bound := a.peers[peer]
+	if !bound {
 		if cancel {
-			a.fault("cancel_unbound")
+			a.counts.fault("cancel_unbound")
 		} else {
-			a.fault("release_unbound")
+			a.counts.fault("release_unbound")
 		}
+		return
+	}
+	if trackedOwner, ok := a.core.Owner(id); ok && trackedOwner != owner {
+		a.counts.fault("withdraw_foreign")
 		return
 	}
 	if cancel {
@@ -106,12 +111,12 @@ func (a *Agent) withdraw(peer Peer, id, reason string, now time.Time, cancel boo
 }
 func (a *Agent) contextFrame(peer Peer, msg wire.VersionedCode, now time.Time) {
 	if a.context == nil || peer != a.aggregator {
-		a.fault("context_foreign")
+		a.counts.fault("context_foreign")
 		return
 	}
 	v, err := msg.Versioned()
 	if err != nil {
-		a.fault("context_decode")
+		a.counts.fault("context_decode")
 		return
 	}
 	if a.context.AcceptContext(v, now) {

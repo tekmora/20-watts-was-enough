@@ -102,7 +102,7 @@ func TestReservationsGoneRetry(t *testing.T) {
 		t.Fatal("early retry")
 	}
 	next := probe(t, c, actions[0].At, 2)
-	if next[0].ID != "pod/2/0" {
+	if next[0].ID != "pod/1/2/0" {
 		t.Fatal("retry ID")
 	}
 }
@@ -374,7 +374,7 @@ func TestInvalidAndRejectedAccept(t *testing.T) {
 
 func assertIDs(t *testing.T, r []agent.Reservation) {
 	t.Helper()
-	if r[0].ID != "pod/1/0" || r[1].ID != "pod/1/1" {
+	if r[0].ID != "pod/1/1/0" || r[1].ID != "pod/1/1/1" {
 		t.Fatal("reservation IDs")
 	}
 }

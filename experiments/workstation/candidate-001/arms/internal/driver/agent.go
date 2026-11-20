@@ -44,10 +44,7 @@ type AgentA4 struct {
 
 // AgentCounters is an independent snapshot of local driver and core counts.
 type AgentCounters struct {
-	// Core contains the underlying core counters.
-	Core agent.Counters `json:"core"`
-	// ProtocolFaults counts dropped frames by fixed protocol reason.
-	ProtocolFaults map[string]uint64 `json:"protocol_faults"`
+	RoleCounters[agent.Counters]
 	// OffersSent counts offers addressed to a bound owner.
 	OffersSent uint64 `json:"offers_sent"`
 	// OffersUndeliverable counts offers without a bound owner peer.
@@ -56,8 +53,6 @@ type AgentCounters struct {
 	AcceptsStale uint64 `json:"accepts_stale"`
 	// PodBoundForeign counts bound observations outside the owned node set.
 	PodBoundForeign uint64 `json:"pod_bound_foreign"`
-	// PeerRebinds counts replacement connections for an established identity.
-	PeerRebinds uint64 `json:"peer_rebinds"`
 	// NodeChangesIgnored counts changes to the frozen node set.
 	NodeChangesIgnored uint64 `json:"node_changes_ignored"`
 	// OwnerReleases counts formerly live replicas released after lease loss.
@@ -100,7 +95,7 @@ func NewAgent(cfg AgentConfig) (*Agent, error) {
 	}
 	a := &Agent{index: cfg.Index, replicas: cfg.Replicas, deadline: cfg.CellDeadline, now: cfg.CellStart,
 		cadence: newCadence(cfg.CellStart, cfg.CellDeadline), peers: make(map[Peer]int), owners: make(map[int]Peer),
-		nodes: make(map[int]bool), live: make(map[int]bool), offers: newOfferBook(), counts: AgentCounters{ProtocolFaults: make(map[string]uint64)}}
+		nodes: make(map[int]bool), live: make(map[int]bool), offers: newOfferBook(), counts: AgentCounters{RoleCounters: RoleCounters[agent.Counters]{ProtocolFaults: make(map[string]uint64)}}}
 	if err := a.newCore(cfg); err != nil {
 		return nil, fmt.Errorf("driver agent: %w", err)
 	}
@@ -193,7 +188,7 @@ func (a *Agent) snapshot(leases []owner.Lease) {
 	// Input snapshot length bounds validation; only in-range entries are retained.
 	for _, lease := range leases {
 		if lease.Replica < 0 || lease.Replica >= a.replicas {
-			a.fault("lease_range")
+			a.counts.fault("lease_range")
 			continue
 		}
 		a.leases = append(a.leases, lease)
@@ -285,12 +280,8 @@ func (a *Agent) Wake() time.Time {
 
 // Counters copies maps as well as the core's independent counters.
 func (a *Agent) Counters() AgentCounters {
-	c := a.counts
-	c.Core = a.core.Counters()
-	c.ProtocolFaults = copyFaults(c.ProtocolFaults)
-	return c
+	return snapshot[AgentCounters, agent.Counters](a.counts, a.core.Counters())
 }
-func (a *Agent) fault(reason string) { a.counts.ProtocolFaults[reason]++ }
 func (a *Agent) closePeer(peer Peer) {
 	if owner, ok := a.peers[peer]; ok {
 		delete(a.owners, owner)

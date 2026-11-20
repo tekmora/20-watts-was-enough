@@ -25,21 +25,13 @@ func (h offerHeap) Less(i, j int) bool {
 }
 
 // Swap updates both indexed heap positions.
-func (h offerHeap) Swap(i, j int) { h[i], h[j] = h[j], h[i]; h[i].index = i; h[j].index = j }
+func (h offerHeap) Swap(i, j int) { swapIndexed(h, i, j) }
 
 // Push appends a previously untracked offer.
 func (h *offerHeap) Push(x any) { e := x.(*trackedOffer); e.index = len(*h); *h = append(*h, e) }
 
 // Pop removes and clears the final heap slot.
-func (h *offerHeap) Pop() any {
-	old := *h
-	n := len(old) - 1
-	e := old[n]
-	old[n] = nil
-	*h = old[:n]
-	e.index = -1
-	return e
-}
+func (h *offerHeap) Pop() any { return popIndexed(h) }
 
 type offerBook struct {
 	heap          offerHeap
@@ -118,3 +110,5 @@ func (b *offerBook) wake() time.Time {
 	}
 	return b.heap[0].offer.Expires.Add(time.Nanosecond)
 }
+
+func (e *trackedOffer) setIndex(index int) { e.index = index }

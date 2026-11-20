@@ -1,6 +1,8 @@
 package driver
 
 import (
+	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -88,4 +90,40 @@ func TestAgentHandleInvariantErrors(t *testing.T) {
 	check(t, err != nil && len(effects) == 0, "invalid observation accepted")
 	effects, err = a.Handle(nil, epoch())
 	check(t, err != nil && len(effects) == 0, "nil event accepted")
+}
+
+func TestAgentWithdrawForeign(t *testing.T) {
+	for _, kind := range []string{"cancel", "release"} {
+		for _, accepted := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/%v", kind, accepted), func(t *testing.T) {
+				testWithdrawForeign(t, kind, accepted)
+			})
+		}
+	}
+}
+func testWithdrawForeign(t *testing.T, kind string, accepted bool) {
+	t.Helper()
+	a := testAgent(t)
+	o := firstOffer(t, enqueue(t, a, 7, reservation("owned", 1, 2), epoch()))
+	enqueue(t, a, 8, reservation("blocked", 0, 11), epoch())
+	if accepted {
+		check(t, acceptOffer(t, a, 7, o.ID, epoch()).Accepted, "initial accept")
+	}
+	var msg any = wire.Cancel{ID: "owned"}
+	if kind == "release" {
+		msg = wire.Release{ID: "owned", Reason: "binding_completion"}
+	}
+	before := a.Counters().Core
+	handle(t, a, frame(t, 8, "foreign", msg), epoch())
+	owner, ok := a.core.Owner("owned")
+	check(t, ok && owner == 1 && reflect.DeepEqual(before, a.Counters().Core), "foreign withdrawal touched core")
+	check(t, a.Counters().ProtocolFaults["withdraw_foreign"] == 1, "missing foreign fault")
+	if !accepted {
+		check(t, acceptOffer(t, a, 7, o.ID, epoch()).Accepted, "foreign withdrawal consumed offer")
+	}
+	handle(t, a, frame(t, 7, "owner", msg), epoch())
+	_, ok = a.core.Owner("owned")
+	check(t, !ok, "owner withdrawal retained reservation")
+	handle(t, a, frame(t, 8, "unknown", msg), epoch())
+	check(t, a.Counters().ProtocolFaults["withdraw_foreign"] == 1, "unknown ID faulted")
 }

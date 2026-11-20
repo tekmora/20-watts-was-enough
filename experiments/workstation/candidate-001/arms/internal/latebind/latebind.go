@@ -147,7 +147,7 @@ func (c *Coordinator) reservations(nodes []int, attempt int) ([]agent.Reservatio
 			return nil, fmt.Errorf("latebind reservations: duplicate or invalid node %d", node)
 		}
 		seen[node] = true
-		result[k] = agent.Reservation{ID: fmt.Sprintf("%s/%d/%d", c.pod.Ref.UID, attempt, k), PodUID: c.pod.Ref.UID, Owner: c.pod.Owner, Node: node, Req: c.pod.Req, Deadline: c.pod.Deadline}
+		result[k] = agent.Reservation{ID: agent.ReservationID(c.pod.Ref.UID, c.pod.Owner, attempt, k), PodUID: c.pod.Ref.UID, Owner: c.pod.Owner, Node: node, Req: c.pod.Req, Deadline: c.pod.Deadline}
 	}
 	return result, nil
 }

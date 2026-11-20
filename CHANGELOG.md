@@ -7,6 +7,18 @@ the exact diff; this file records why the project changed.
 
 ### Added
 
+- Add the Candidate 001 Replica role for the late-binding arms A1, A3 and
+  A3f. The role probes through the node agents only between cell start and
+  cell deadline, sends Bindings and reconcile reads as numbered calls with a
+  cap on outstanding calls, holds the pod events of a pod with a call in
+  flight and applies them in a fixed order afterwards, and expires every
+  coordinator at the cell deadline. A3 and A3f reinforce node weights on
+  every accepted placement and count created and reconciled placements
+  apart. Reservation IDs now name the owning replica, the Agent role refuses
+  a cancel or release from another owner, the Aggregator role binds each
+  replica report to one connection, and all roles share one counter
+  snapshot. It is NO_RESULT development code.
+
 - Add the Candidate 001 driver loop and the Agent and Aggregator process
   roles. Each arm process runs one role in one loop that receives time as an
   argument and returns all I/O as effects. The Agent role answers every

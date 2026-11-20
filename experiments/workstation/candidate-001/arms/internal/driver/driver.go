@@ -1,4 +1,4 @@
-// Package driver implements candidate-001 process roles under host record R31.
+// Package driver implements candidate-001 process roles under host records R31 and R32.
 // NO_RESULT development code, no scientific evidence.
 package driver
 
@@ -77,6 +77,29 @@ type Leases struct {
 	Leases []owner.Lease
 }
 
+// BindDone completes exactly one Binding API call with its assigned token.
+type BindDone struct {
+	// Token matches the outstanding API call.
+	Token uint64
+	// Outcome carries the executor's authoritative R26 classification.
+	Outcome bind.Outcome
+	// Err identifies an internal executor failure.
+	Err error
+}
+
+// ReconcileDone completes a GET; a non-nil Err leaves the Binding unresolved.
+type ReconcileDone struct {
+	// Token matches the outstanding API call.
+	Token uint64
+	// Result carries the UID-verified reconcile classification.
+	Result bind.ReconcileResult
+	// Err identifies an internal executor failure.
+	Err error
+}
+
+func (BindDone) isEvent()      {}
+func (ReconcileDone) isEvent() {}
+
 func (Timer) isEvent()      {}
 func (Frame) isEvent()      {}
 func (PeerClosed) isEvent() {}
@@ -94,6 +117,29 @@ type Send struct {
 	// Envelope carries the typed protocol frame.
 	Envelope wire.Envelope
 }
+
+// BindCall asks cmd to execute a Binding POST under the R26 deadline.
+type BindCall struct {
+	// Token is strictly increasing from one across all API effects.
+	Token uint64
+	// Ref binds the call to a pod UID and API identity.
+	Ref bind.PodRef
+	// Node names the frozen Binding target.
+	Node string
+}
+
+// ReconcileCall asks cmd to reconcile with the two-second GET cap.
+type ReconcileCall struct {
+	// Token is strictly increasing from one across all API effects.
+	Token uint64
+	// Ref binds the call to a pod UID and API identity.
+	Ref bind.PodRef
+	// Node names the frozen Binding target.
+	Node string
+}
+
+func (BindCall) isEffect()      {}
+func (ReconcileCall) isEffect() {}
 
 func (Send) isEffect() {}
 

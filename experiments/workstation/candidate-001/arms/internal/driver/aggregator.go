@@ -7,6 +7,7 @@ import (
 	"github.com/cordanaLLM/20-watts-was-enough/experiments/workstation/candidate-001/arms/internal/agent"
 	"github.com/cordanaLLM/20-watts-was-enough/experiments/workstation/candidate-001/arms/internal/aggregator"
 	"github.com/cordanaLLM/20-watts-was-enough/experiments/workstation/candidate-001/arms/internal/res"
+	"github.com/cordanaLLM/20-watts-was-enough/experiments/workstation/candidate-001/arms/internal/sample"
 	"github.com/cordanaLLM/20-watts-was-enough/experiments/workstation/candidate-001/arms/internal/wire"
 )
 
@@ -22,10 +23,7 @@ type AggregatorConfig struct {
 
 // AggregatorCounters snapshots driver observations and core traffic accounting.
 type AggregatorCounters struct {
-	// Core contains the underlying core counters.
-	Core aggregator.Counters `json:"core"`
-	// ProtocolFaults counts dropped frames by fixed protocol reason.
-	ProtocolFaults map[string]uint64 `json:"protocol_faults"`
+	RoleCounters[aggregator.Counters]
 	// Observed counts reports accepted by the core.
 	Observed uint64 `json:"observed"`
 	// Ignored counts duplicate or older reports ignored by the core.
@@ -36,8 +34,6 @@ type AggregatorCounters struct {
 	CodesDenied uint64 `json:"codes_denied"`
 	// CodesUndeliverable counts destinations without a bound peer.
 	CodesUndeliverable uint64 `json:"codes_undeliverable"`
-	// PeerRebinds counts replacement connections for an established identity.
-	PeerRebinds uint64 `json:"peer_rebinds"`
 }
 
 // Aggregator owns the upward reports and downward context state machine.
@@ -47,6 +43,8 @@ type Aggregator struct {
 	deadline, now time.Time
 	peers         map[Peer]int
 	agents        map[int]Peer
+	replicaPeers  map[Peer]int
+	replicas      map[int]Peer
 	counts        AggregatorCounters
 }
 
@@ -60,7 +58,7 @@ func NewAggregator(cfg AggregatorConfig) (*Aggregator, error) {
 		return nil, fmt.Errorf("driver aggregator core: %w", err)
 	}
 	return &Aggregator{core: core, cadence: newCadence(cfg.CellStart, cfg.CellDeadline), deadline: cfg.CellDeadline, now: cfg.CellStart,
-		peers: make(map[Peer]int), agents: make(map[int]Peer), counts: AggregatorCounters{ProtocolFaults: make(map[string]uint64)}}, nil
+		peers: make(map[Peer]int), agents: make(map[int]Peer), replicaPeers: make(map[Peer]int), replicas: make(map[int]Peer), counts: AggregatorCounters{RoleCounters: RoleCounters[aggregator.Counters]{ProtocolFaults: make(map[string]uint64)}}}, nil
 }
 
 // Handle observes one frame or connection event and emits due context in order.
@@ -116,12 +114,15 @@ func (g *Aggregator) code(dest int, peer Peer, now time.Time) ([]Effect, error) 
 func (g *Aggregator) frame(f Frame) {
 	msg, err := wire.Decode(f.Envelope)
 	if err != nil {
-		g.fault("decode")
+		g.counts.fault("decode")
 		return
 	}
 	var report any
 	switch m := msg.(type) {
 	case wire.ReplicaReport:
+		if !g.replicaIdentity(f.Peer, m.Sender) {
+			return
+		}
 		report = aggregator.ReplicaReport(m)
 	case wire.AgentReport:
 		if !g.identity(f.Peer, m.Sender) {
@@ -129,12 +130,12 @@ func (g *Aggregator) frame(f Frame) {
 		}
 		report = aggregator.AgentReport(m)
 	default:
-		g.fault(f.Envelope.Type + "_unexpected")
+		g.counts.fault(f.Envelope.Type + "_unexpected")
 		return
 	}
 	ok, err := g.core.Observe(report)
 	if err != nil {
-		g.fault(f.Envelope.Type + "_invalid")
+		g.counts.fault(f.Envelope.Type + "_invalid")
 		return
 	}
 	if ok {
@@ -145,11 +146,12 @@ func (g *Aggregator) frame(f Frame) {
 }
 func (g *Aggregator) identity(peer Peer, sender int) bool {
 	if sender < 0 || sender >= agent.AgentsPerCell {
-		g.fault("sender_range")
+		g.counts.fault("sender_range")
 		return false
 	}
-	if old, ok := g.peers[peer]; peer < 0 || (ok && old != sender) {
-		g.fault("sender_mismatch")
+	_, replica := g.replicaPeers[peer]
+	if old, ok := g.peers[peer]; peer < 0 || replica || (ok && old != sender) {
+		g.counts.fault("sender_mismatch")
 		return false
 	}
 	if old, ok := g.agents[sender]; ok && old != peer {
@@ -160,12 +162,15 @@ func (g *Aggregator) identity(peer Peer, sender int) bool {
 	return true
 }
 func (g *Aggregator) closePeer(peer Peer) {
+	if sender, ok := g.replicaPeers[peer]; ok {
+		delete(g.replicas, sender)
+		delete(g.replicaPeers, peer)
+	}
 	if sender, ok := g.peers[peer]; ok {
 		delete(g.agents, sender)
 		delete(g.peers, peer)
 	}
 }
-func (g *Aggregator) fault(reason string) { g.counts.ProtocolFaults[reason]++ }
 
 // Wake returns the next boundary or deadline, and zero after the cell ends.
 func (g *Aggregator) Wake() time.Time {
@@ -177,8 +182,23 @@ func (g *Aggregator) Wake() time.Time {
 
 // Counters returns an independent copy, including the fault map.
 func (g *Aggregator) Counters() AggregatorCounters {
-	c := g.counts
-	c.Core = g.core.Counters()
-	c.ProtocolFaults = copyFaults(c.ProtocolFaults)
-	return c
+	return snapshot[AggregatorCounters, aggregator.Counters](g.counts, g.core.Counters())
+}
+
+func (g *Aggregator) replicaIdentity(peer Peer, sender int) bool {
+	if sender < 0 || sender >= sample.MaxNodes {
+		g.counts.fault("replica_range")
+		return false
+	}
+	_, agentPeer := g.peers[peer]
+	if old, ok := g.replicaPeers[peer]; peer < 0 || agentPeer || (ok && old != sender) {
+		g.counts.fault("replica_mismatch")
+		return false
+	}
+	if old, ok := g.replicas[sender]; ok && old != peer {
+		delete(g.replicaPeers, old)
+		g.counts.PeerRebinds++
+	}
+	g.replicaPeers[peer], g.replicas[sender] = sender, peer
+	return true
 }

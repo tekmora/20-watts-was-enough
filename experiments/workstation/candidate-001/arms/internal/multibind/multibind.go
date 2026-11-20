@@ -93,7 +93,7 @@ func Commit(ctx context.Context, client AgentClient, binder bind.Binder, getter 
 	defer cancel()
 	// validate bounds ranked to MaxCandidates == 3.
 	for k, node := range ranked {
-		r := agent.Reservation{ID: fmt.Sprintf("%s/%d/%d", p.request.Ref.UID, attempt, k), PodUID: p.request.Ref.UID, Owner: p.request.Owner, Node: node, Req: p.request.Req, Deadline: p.request.Deadline}
+		r := agent.Reservation{ID: agent.ReservationID(p.request.Ref.UID, p.request.Owner, attempt, k), PodUID: p.request.Ref.UID, Owner: p.request.Owner, Node: node, Req: p.request.Req, Deadline: p.request.Deadline}
 		accepted, err := client.Admit(r, now)
 		if err != nil {
 			return p.requeueWithError(now, fmt.Errorf("multibind admit node %d: %w", node, err))

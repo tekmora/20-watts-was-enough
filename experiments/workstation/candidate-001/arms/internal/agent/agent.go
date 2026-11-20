@@ -168,3 +168,17 @@ func (a *Agent) fits(r Reservation) (bool, error) {
 	}
 	return r.Req.Fits(left), nil
 }
+
+// ReservationID identifies one owner's candidate within a pod attempt.
+func ReservationID(uid string, owner, attempt, k int) string {
+	return fmt.Sprintf("%s/%d/%d/%d", uid, owner, attempt, k)
+}
+
+// Owner returns the owner of a tracked queued, offered or accepted reservation.
+func (a *Agent) Owner(id string) (int, bool) {
+	e, ok := a.entries[id]
+	if !ok {
+		return 0, false
+	}
+	return e.reservation.Owner, true
+}

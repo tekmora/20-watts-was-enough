@@ -246,7 +246,7 @@ func assertParkedCommit(t *testing.T, client *recordingClient, g *getter, result
 	if result.Kind != Unresolved {
 		return
 	}
-	if len(client.releases) != 0 || g.calls != 1 || result.ReservationID != "pod/1/0" {
+	if len(client.releases) != 0 || g.calls != 1 || result.ReservationID != "pod/1/1/0" {
 		t.Fatalf("parked released or missing reconcile identity: %v %v", client.releases, result)
 	}
 }
@@ -340,7 +340,7 @@ func assertBinderErrorStopped(t *testing.T, p *Pod, client *recordingClient, b *
 	if len(client.admits) != 1 || len(b.calls) != 1 {
 		t.Fatalf("binder error tried next candidate: admits %v, bindings %v", client.admits, b.calls)
 	}
-	if len(client.releases) != 1 || client.releases[0] != (releaseCall{id: "pod/1/0", reason: "binder_error", now: epoch}) {
+	if len(client.releases) != 1 || client.releases[0] != (releaseCall{id: "pod/1/1/0", reason: "binder_error", now: epoch}) {
 		t.Fatalf("binder error release %v", client.releases)
 	}
 	if left(t, client.Agent, 0) != unit || p.Counters() != (bind.Counters{}) {

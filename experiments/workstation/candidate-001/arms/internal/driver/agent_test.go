@@ -252,6 +252,7 @@ func TestAgentWakeAndCountersCopy(t *testing.T) {
 	copy := a.Counters()
 	copy.ProtocolFaults["owner_mismatch"] = 99
 	copy.Core.AgentRejects["test"] = 99
+	check(t, a.Counters().ProtocolFaults["owner_mismatch"] == 1, "fault snapshot aliases role state")
 	check(t, reflect.DeepEqual(before, a.Counters()), "counter maps aliased")
 	handle(t, a, Timer{}, agentConfig().CellDeadline)
 	check(t, a.Wake().IsZero(), "deadline wake nonzero")
