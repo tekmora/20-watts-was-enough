@@ -7,6 +7,15 @@ the exact diff; this file records why the project changed.
 
 ### Added
 
+- Add the Candidate 001 driver loop and the Agent and Aggregator process
+  roles. Each arm process runs one role in one loop that receives time as an
+  argument and returns all I/O as effects. The Agent role answers every
+  reservation request exactly once, drops frames that contradict a learned
+  peer identity, expires offers after two seconds and releases the
+  reservations of a replica whose lease has lapsed; with A4 on, it reports
+  free capacity per shard each second, and the Aggregator role answers with
+  one scarcity code per agent. It is NO_RESULT development code.
+
 - Add the Candidate 001 Kubernetes adapter and control-port wire. Arm
   processes reach the API through client-go v0.36.6 with the stock
   scheduler's lease settings and the reflector's own watch timeouts, pass
