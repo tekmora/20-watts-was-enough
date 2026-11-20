@@ -1,6 +1,7 @@
-// R39/R45 append-only run records; R46; NO_RESULT development code.
+// R39/R45 append-only run records; R46; R47; NO_RESULT development code.
 import { exactKeys } from '../lib/exact-keys.mjs';
 import { HarnessError } from './io.mjs';
+import { isArm } from './config.mjs';
 import { partitionTargetKey } from './trace.mjs';
 import committed from './harness.config.json' with { type: 'json' };
 import { HOST_CONTEXT_KEYS } from './host-context.mjs';
@@ -61,21 +62,27 @@ function validHostContext(context) {
     && [null, 'disk', 'tmpfs'].includes(context.etcd_storage);
 }
 
+function assertObservedStatus(record) {
+  const { status, metrics, replay } = record;
+  requireCell(validMetrics(metrics) && validReplay(replay)
+    && hash(record.trace_sha256) && hash(record.raw_segment_sha256)
+    && count(record.raw_segment_bytes) && count(record.audit_offset_bytes) && metrics.status === status);
+}
+
+function assertCompletedStatus(reason, metrics) {
+  requireCell(reason === null && metrics.faults.length === 0 && metrics.admission_rejects === 0
+    && (metrics.g_adm === 0 || metrics.g_adm === null));
+}
+
 function assertStatus(record) {
   const { status, reason, metrics, replay } = record;
   if (status === 'failed' || status === 'not_run') {
     requireCell(metrics === null && replay === null && text(reason, 1, 4096));
     return;
   }
-  requireCell(validMetrics(metrics) && validReplay(replay)
-    && hash(record.trace_sha256) && hash(record.raw_segment_sha256)
-    && count(record.raw_segment_bytes) && count(record.audit_offset_bytes) && metrics.status === status);
-  if (status === 'completed') {
-    requireCell(reason === null && metrics.faults.length === 0 && metrics.admission_rejects === 0
-      && (metrics.g_adm === 0 || metrics.g_adm === null));
-  } else {
-    requireCell(text(reason, 1, 4096) && metrics.faults.length >= 1);
-  }
+  assertObservedStatus(record);
+  if (status === 'completed') assertCompletedStatus(reason, metrics);
+  else requireCell(text(reason, 1, 4096) && metrics.faults.length >= 1);
 }
 
 // assertCandidate001Cell: Validates append-only arm records while retaining legacy A0 records.
@@ -118,7 +125,7 @@ function assertExtensions(record, config) {
 function assertRecordIdentity(record, config) {
   requireCell(record.schema === 1 && record.artifact === 'candidate-001' && record.authority === 'NO_RESULT');
   requireCell(typeof record.run_id === 'string' && /^[a-f0-9]{16}$/u.test(record.run_id));
-  requireCell([...config.arms, ...config.development_arms].includes(record.arm));
+  requireCell(isArm(config, record.arm));
   requireCell(record.phase === 'development' && [101, 202, 303].includes(record.seed));
   requireCell(validCell(record.cell) && ['completed', 'harness_fault', 'failed', 'not_run'].includes(record.status));
   requireCell(record.cell_id === `${record.arm}-${record.cell.id}`

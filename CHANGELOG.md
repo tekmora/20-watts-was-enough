@@ -7,6 +7,13 @@ the exact diff; this file records why the project changed.
 
 ### Added
 
+- Require an explicit stream phase and canonical ID in the Candidate
+  001 trace streams. Every planned block carries its phase, and the VM
+  runner refuses a block that is not in the development phase before
+  any VM call. A cell lists every fault it hit, one constant bounds
+  the cells per block and one function checks arm membership. It is
+  NO_RESULT development code.
+
 - Record the Candidate 001 scheduler accounting per run unit. A
   completed record carries cgroup and tick CPU seconds, peak memory,
   the pids event count and the CPU method, and a cell whose guest tick

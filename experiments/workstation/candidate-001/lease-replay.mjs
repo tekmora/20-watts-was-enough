@@ -1,4 +1,5 @@
-// R45 single-store lease metric replay; NO_RESULT development code.
+// R45 single-store lease metric replay; R47; NO_RESULT development code.
+import { isArm } from './config.mjs';
 import { gunzipSync } from 'node:zlib';
 import { resolve } from 'node:path';
 import { parseAuditText, timestampNs, leaseMetrics, perReplicaLeaseMetrics } from './audit-metrics.mjs';
@@ -31,7 +32,7 @@ async function excerptEvents(directory, record, config) {
 // replayLeaseMetrics verifies retained bytes, replays the frozen law and checks record equality.
 export async function replayLeaseMetrics(directory, record, config) {
   try {
-    if (![...config.arms, ...config.development_arms].includes(record.arm) || !record.metrics) {
+    if (!isArm(config, record.arm) || !record.metrics) {
       throw new HarnessError('lease_replay', 'record arm or metrics');
     }
     const events = await excerptEvents(directory, record, config);

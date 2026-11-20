@@ -1,3 +1,4 @@
+// R47 explicit stream phases, fault retention and conformance.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
@@ -28,11 +29,11 @@ test('c001 streams: frozen labels, raw draws and midpoint uniforms regenerate ex
 
 test('c001 arm stream scopes: pairing, isolation and validation', () => {
   for (const scope of ['order', 'probe', 'shard']) {
-    assert.equal(stream(1, scope, '99').nextUint64(), stream(1, scope, '99').nextUint64());
+    assert.equal(stream(1, scope, '99', 'development').nextUint64(), stream(1, scope, '99', 'development').nextUint64());
   }
-  assert.notEqual(stream(1, 'probe', '99').nextUint64(), stream(1, 'shard', '99').nextUint64());
-  assert.notEqual(stream(1, 'probe', '99').nextUint64(), stream(1, 'probe', '100').nextUint64());
-  assert.throws(() => stream(1, 'probe', '01'), /canonical ID/);
+  assert.notEqual(stream(1, 'probe', '99', 'development').nextUint64(), stream(1, 'shard', '99', 'development').nextUint64());
+  assert.notEqual(stream(1, 'probe', '99', 'development').nextUint64(), stream(1, 'probe', '100', 'development').nextUint64());
+  assert.throws(() => stream(1, 'probe', '01', 'development'), /canonical ID/);
   assert.throws(() => stream(1, 'probe', '0', 'unknown'), /phase/);
-  assert.throws(() => stream(1, 'unknown'), /scope/);
+  assert.throws(() => stream(1, 'unknown', '0', 'development'), /scope/);
 });

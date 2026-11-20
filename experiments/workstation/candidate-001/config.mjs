@@ -1,9 +1,14 @@
-// R39/R45 frozen arm identities and bounds; NO_RESULT development code.
+// R39/R45 frozen arm identities and bounds; R47; NO_RESULT development code.
 import { canonicalJson } from '../lib/canonical-json.mjs';
 import { exactKeys } from '../lib/exact-keys.mjs';
 import { readBounded, sha256, HarnessError } from './io.mjs';
 import identity from './config.identity.json' with { type: 'json' };
 import committed from './harness.config.json' with { type: 'json' };
+
+// isArm checks membership in the frozen primary and development arm sets.
+export function isArm(config, arm) {
+  return [...config.arms, ...config.development_arms].includes(arm);
+}
 
 // COMMITTED_ETCD_STORAGE anchors the permitted development storage override.
 export const COMMITTED_ETCD_STORAGE = committed.cluster.etcd_storage;

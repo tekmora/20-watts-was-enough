@@ -1,4 +1,4 @@
-// R39/R45 arm binary preflight, counters pull and delegated guest scope; R46; NO_RESULT development code.
+// R39/R45 arm binary preflight, counters pull and delegated guest scope; R46; R47; NO_RESULT development code.
 import { mkdir } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,13 +8,13 @@ import { canonicalJson } from '../lib/canonical-json.mjs';
 import { exactKeys } from '../lib/exact-keys.mjs';
 import { acquireLock } from '../lib/output-lock.mjs';
 import { createExperimentExecutionReceipt } from '../lib/execution-receipt.mjs';
-import { loadConfig, withEtcdStorage } from './config.mjs';
+import { isArm, loadConfig, withEtcdStorage } from './config.mjs';
 import { assertCandidate001Cell } from './contract.mjs';
 import { realClock } from './replay.mjs';
 import { readAudit, computeMetrics, timestampNs } from './audit-metrics.mjs';
 import { armCpuCost } from './cpu.mjs';
 import { generateTrace, nodeSet, partitionTargetKey, requireArm } from './trace.mjs';
-import { planBlocks } from './plan.mjs';
+import { CELL_CAP, planBlocks } from './plan.mjs';
 import { armUnits, launchArgs, VM_ROOT, VM_NODE, GUEST } from './vm-config.mjs';
 import { prepareVm, stagePins, stageSources } from './vm-stage.mjs';
 import { verifyArmBinaries } from './arm-build.mjs';
@@ -143,7 +143,7 @@ async function attemptBlock(block, context, operations) {
     const setupContext = { ...context, runner: boundedRunner(context.runner, clock,
       Math.min(context.end, clock.now() + config.bounds.block_setup_s * 1000)) };
     await launchVm(setupContext); await waitAgent(setupContext);
-    await prepare(setupContext, { ...block, nodes: nodeSet(config, block, block.seed) }); ready = true;
+    await prepare(setupContext, { ...block, nodes: nodeSet(config, block, block.seed, block.phase) }); ready = true;
     await runCells(block, context, cell, save);
   } catch (error) {
     if (ready) throw error;
@@ -213,14 +213,22 @@ export async function raiseGuestFailure(context, cell, directory, original) {
   let record;
   try { record = JSON.parse((await readBounded(path, 8192)).toString()); }
   catch (cause) { throw new HarnessError('guest_failure_invalid', 'invalid guest failure JSON', { cause }); }
-  if (!exactKeys(record, ['schema', 'code', 'cause_code', 'detail']) || record.schema !== 2
-    || typeof record.code !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/u.test(record.code)
-    || !(record.cause_code === null || (typeof record.cause_code === 'string' && /^[A-Za-z0-9_-]{1,64}$/u.test(record.cause_code)))
-    || !(record.detail === null || (typeof record.detail === 'string' && record.detail.length <= 1024))) throw new HarnessError('guest_failure_invalid', 'invalid guest failure record');
+  validateGuestFailure(record);
   const error = new HarnessError(record.code, 'VM cell failed', { cause: original });
   error.guest_cause_code = record.cause_code; error.detail = record.detail;
   error.stderr_tail = original.stderr_tail;
   throw error;
+}
+
+function nullableGuestFailureField(value, valid) { return value === null || valid(value); }
+function guestFailureCode(value) { return typeof value === 'string' && /^[A-Za-z0-9_-]{1,64}$/u.test(value); }
+function guestFailureDetail(value) { return typeof value === 'string' && value.length <= 1024; }
+function validateGuestFailure(record) {
+  if (!exactKeys(record, ['schema', 'code', 'cause_code', 'detail']) || record.schema !== 2
+    || !guestFailureCode(record.code) || !nullableGuestFailureField(record.cause_code, guestFailureCode)
+    || !nullableGuestFailureField(record.detail, guestFailureDetail)) {
+    throw new HarnessError('guest_failure_invalid', 'invalid guest failure record');
+  }
 }
 
 async function executeCell(context, block, unit) {
@@ -228,7 +236,7 @@ async function executeCell(context, block, unit) {
   context = { ...context, arm: unit.arm };
   const directory = resolve(context.directory, 'cells', `${block.seed}-${unit.id}`);
   await deadline(() => mkdir(directory), 30000, 'cell directory');
-  const generated = generateTrace(context.config, cell, block.seed);
+  const generated = generateTrace(context.config, cell, block.seed, block.phase);
   const path = resolve(directory, 'trace.json'); await writeExclusive(path, generated.json);
   const remote = `${VM_ROOT}/traces/${unit.id}.json`;
   await context.runner('incus', ['file', 'push', '-p', path, `${context.name}${remote}`], { timeoutMs: 30000 });
@@ -497,12 +505,14 @@ export function aggregateCounters(counters) {
 }
 
 function validatePlanUnits(block, config) {
-  if (!Array.isArray(block.run_units) || block.run_units.length > 5760) throw planUnitFault('bounded run_units required');
+  if (block.phase !== 'development') throw planUnitFault('development phase required; confirmation execution unavailable');
+  const cap = CELL_CAP * (config.arms.length + config.development_arms.length);
+  if (!Array.isArray(block.run_units) || block.run_units.length > cap) throw planUnitFault('bounded run_units required');
   for (const unit of block.run_units) validatePlanUnit(unit, config);
 }
 
 function validatePlanUnit(unit, config) {
-  if (!unit || !unit.cell || ![...config.arms, ...config.development_arms].includes(unit.arm)) {
+  if (!unit || !unit.cell || !isArm(config, unit.arm)) {
     throw planUnitFault('explicit arm and cell required');
   }
 }
@@ -515,12 +525,12 @@ async function saveBlockRefusal(block, context, operations, start, refusal) {
 }
 
 function cellFaultReason(metrics, replay, leaseFault) {
-  if (replay.cpu_tick_s !== metrics.scheduler_cpu_s) {
-    metrics.status = 'harness_fault'; metrics.faults.push('cpu_accounting');
-    return 'cpu_accounting';
-  }
-  if (leaseFault) { metrics.status = 'harness_fault'; metrics.faults.push('lease_excerpt_cap'); return 'lease_excerpt_cap'; }
-  return 'audit_consistency_or_admission_fault';
+  const faults = [];
+  if (replay.cpu_tick_s !== metrics.scheduler_cpu_s) faults.push('cpu_accounting');
+  if (leaseFault) faults.push('lease_excerpt_cap');
+  metrics.faults.push(...faults);
+  if (faults.length > 0) metrics.status = 'harness_fault';
+  return faults[0] ?? 'audit_consistency_or_admission_fault';
 }
 
 function recordAccounting(replay, status) {

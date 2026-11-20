@@ -1,7 +1,7 @@
-// R39/R45 guest arm launch and accounting; R46; NO_RESULT development code.
+// R39/R45 guest arm launch and accounting; R46; R47; NO_RESULT development code.
 import { chmod, chown, stat, rm, copyFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { armLeaseNames, armPorts, loadConfig } from './config.mjs';
+import { armLeaseNames, armPorts, isArm, loadConfig } from './config.mjs';
 import { traceIdentity, partitionTargetKey, requireArm } from './trace.mjs';
 import { readBounded, writeExclusive, deadline, HarnessError } from './io.mjs';
 import { startBounded, runBounded, stderrTail } from './process.mjs';
@@ -373,14 +373,22 @@ async function main(argv) {
   return operations[mode]();
 }
 
+function guestFailureRecord(error, code) {
+  return { schema: 2, code, cause_code: error.cause?.code ?? null,
+    detail: typeof error.detail === 'string' ? error.detail.slice(0, 1024) : null };
+}
+
+async function writeGuestFailure(path, error, code, write) {
+  try { await write(path, JSON.stringify(guestFailureRecord(error, code))); }
+  catch (cause) { console.error(`guest_failure_record:${cause.code ?? 'unknown'}`); }
+}
+
 // reportGuestFailure preserves the guest fault classification without exposing configuration.
 export async function reportGuestFailure(argv, error, { write = writeExclusive } = {}) {
   const code = error.code ?? 'guest_failure';
   const match = argv[1]?.match(/^\/opt\/c001\/traces\/([A-Za-z0-9-]{1,64})\.json$/u);
   if (argv[0] === 'cell' && match) {
-    try { await write(`${VM_ROOT}/failure-${match[1]}.json`, JSON.stringify({
-      schema: 2, code, cause_code: error.cause?.code ?? null, detail: typeof error.detail === 'string' ? error.detail.slice(0, 1024) : null })); }
-    catch (cause) { console.error(`guest_failure_record:${cause.code ?? 'unknown'}`); }
+    await writeGuestFailure(`${VM_ROOT}/failure-${match[1]}.json`, error, code, write);
   }
   console.error(`${code}: ${String(error.message).slice(0, 2000)}`.replace(/[\r\n]/gu, ' ')); process.exitCode = 1;
 }
@@ -528,7 +536,7 @@ export function guestRunTrace(stored, config, requestedArm) {
   if (Object.hasOwn(stored, 'arm')) throw new HarnessError('arm', 'stored trace must be arm-free');
   if (Object.hasOwn(stored, 'phase') && stored.phase !== 'development') throw new HarnessError('phase', 'development trace required');
   const arm = requireArm(requestedArm);
-  if (![...config.arms, ...config.development_arms].includes(arm)) throw new HarnessError('arm', 'unknown run arm');
+  if (!isArm(config, arm)) throw new HarnessError('arm', 'unknown run arm');
   const trace = { ...stored, arm, phase: 'development', trace_id: stored.trace_id ?? traceIdentity(config, stored.cell),
     scenario: stored.scenario ?? config.grid.scenarios.findIndex((s) => s.replicas === stored.cell.replicas && s.partition === stored.cell.partition) };
   if (trace.partition) trace.partition = { ...trace.partition, target: partitionTarget(config, trace, arm) };

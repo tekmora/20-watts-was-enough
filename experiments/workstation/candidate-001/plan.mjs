@@ -1,4 +1,4 @@
-// R39 cell-major Williams planning; R46; NO_RESULT development code.
+// R39 cell-major Williams planning; R46; R47; NO_RESULT development code.
 import { canonicalJson } from '../lib/canonical-json.mjs';
 import { stream } from './trace.mjs';
 import { HarnessError, sha256 } from './io.mjs';
@@ -15,11 +15,11 @@ export function calibrationGrid(config) {
 }
 
 // permuteCells: Permutes cells deterministically from the block-labelled seed.
-export function permuteCells(cells, seed, blockId) {
-  if (!Array.isArray(cells) || cells.length > 720 || !Number.isSafeInteger(blockId) || blockId < 0) {
+export function permuteCells(cells, seed, blockId, phase) {
+  if (!Array.isArray(cells) || cells.length > CELL_CAP || !Number.isSafeInteger(blockId) || blockId < 0) {
     throw new HarnessError('plan', 'permutation bounds');
   }
-  const result = [...cells], rng = stream(seed, 'order', String(blockId));
+  const result = [...cells], rng = stream(seed, 'order', String(blockId), phase);
   for (let i = result.length - 1; i > 0; i -= 1) {
     const j = Math.floor(Number(rng.nextUint64() >> 11n) / 9007199254740992 * (i + 1));
     [result[i], result[j]] = [result[j], result[i]];
@@ -28,7 +28,7 @@ export function permuteCells(cells, seed, blockId) {
 }
 
 // planCells: Builds and permutes rate/scenario cells for one block.
-export function planCells(config, { n, heterogeneity, seed }, rates = config.lambda_pods_s) {
+export function planCells(config, { n, heterogeneity, seed, phase }, rates = config.lambda_pods_s) {
   if (!config.grid.node_counts.includes(n) || !config.grid.heterogeneity.includes(heterogeneity)
     || !rates.length || rates.length > 32 || rates.some((v) => !(v > 0) || v > 550)) throw new HarnessError('plan', 'unfrozen rates or block');
   const cells = [];
@@ -39,8 +39,11 @@ export function planCells(config, { n, heterogeneity, seed }, rates = config.lam
         n, heterogeneity, lambda_pods_s: rates[rateIndex], replicas: s.replicas, partition: s.partition });
     }
   }
-  return permuteCells(cells, seed, config.grid.node_counts.indexOf(n) * 2 + Number(heterogeneity === 'heterogeneous'));
+  return permuteCells(cells, seed, config.grid.node_counts.indexOf(n) * 2 + Number(heterogeneity === 'heterogeneous'), phase);
 }
+
+// CELL_CAP bounds the number of cells in any block.
+export const CELL_CAP = 720;
 
 // planBlocks: Builds A0 diagnostics or the full paired-arm run plan.
 export function planBlocks(config, profile, { seeds: releasedSeeds } = {}) {
@@ -48,7 +51,7 @@ export function planBlocks(config, profile, { seeds: releasedSeeds } = {}) {
   if (!['calibration', 'smoke'].includes(profile)) throw new HarnessError('profile', 'only development calibration or smoke; confirmation unavailable');
   const seeds = profile === 'calibration' ? config.seeds.development : config.seeds.development.slice(0, 1);
   return seeds.map((seed) => {
-    const block = { n: 100, heterogeneity: 'homogeneous', seed };
+    const block = { n: 100, heterogeneity: 'homogeneous', seed, phase: 'development' };
     const cells = profile === 'calibration'
       ? planCells(config, block, calibrationGrid(config)).filter((c) => c.replicas === 1 && !c.partition)
       : planCells(config, block, [config.calibration.grid_start_pods_s]);
@@ -93,7 +96,7 @@ export function calibrationResult(config, outputs, receipt) {
 // armOrder validates the configured six-symbol Williams square and rotates its row.
 export function armOrder(config, block, position, phase) {
   validateWilliamsConfig(config);
-  if (![block, position].every((v) => Number.isSafeInteger(v) && v >= 0 && v < 720)
+  if (![block, position].every((v) => Number.isSafeInteger(v) && v >= 0 && v < CELL_CAP)
     || !['development', 'confirmation'].includes(phase)) throw new HarnessError('plan', 'Williams position or phase');
   const { arms, run_order: { arm_order: order } } = config;
   const row = (block + position) % 6;
@@ -105,7 +108,7 @@ export function armOrder(config, block, position, phase) {
 
 // planRunUnits expands permuted cells into paired, uniquely named arm runs.
 export function planRunUnits(config, cells, block, phase) {
-  if (!Array.isArray(cells) || cells.length > 720) throw new HarnessError('plan', 'cell count');
+  if (!Array.isArray(cells) || cells.length > CELL_CAP) throw new HarnessError('plan', 'cell count');
   armOrder(config, block, 0, phase);
   const units = cells.flatMap((cell, position) => armOrder(config, block, position, phase)
     .map((arm) => ({ id: `${arm}-${cell.id}`, arm, position, cell })));
@@ -121,7 +124,7 @@ function fullBlocks(config, phase, releasedSeeds) {
     throw new HarnessError('profile', 'confirmation unavailable without released seeds');
   }
   const blocks = config.grid.node_counts.flatMap((n) => config.grid.heterogeneity.flatMap((heterogeneity) =>
-    seeds.map((seed) => ({ n, heterogeneity, seed }))));
+    seeds.map((seed) => ({ n, heterogeneity, seed, phase }))));
   return blocks.map((block, ordinal) => {
     const cells = planCells(config, block);
     return { ...block, cells, ordinal, phase, run_units: planRunUnits(config, cells, ordinal, phase) };

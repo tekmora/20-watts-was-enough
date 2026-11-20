@@ -1,3 +1,4 @@
+// R47 explicit stream phases, fault retention and conformance.
 // R46 explicit-arm and accounting conformance; NO_RESULT development code.
 // R39/R45 harness conformance; NO_RESULT development code.
 // R38 NO_RESULT development conformance tests.
@@ -271,6 +272,22 @@ test('VM cell: guest bound failure survives the Incus exit wrapper', async () =>
   } finally { console.error = originalError; await io(() => rm(directory, { recursive: true })); }
 });
 
+function addStagingDirectories(dirs, command) {
+  for (const path of command.slice(2)) {
+    let current = path;
+    for (let parent = 0; parent < 16 && current !== '/'; parent += 1) {
+      dirs.add(current); current = posix.dirname(current);
+    }
+  }
+}
+
+function stagingVersion(argv, command, nodeVersion, nftVersion) {
+  if (argv.includes('volatile.base_image')) return config.vm.image_fingerprint;
+  if (command[0] === '/opt/c001/node/bin/node' && command[1] === '--version') return nodeVersion;
+  if (command[0] === 'nft' && command[1] === '--version') return nftVersion;
+  return '';
+}
+
 function stagingRunner(c, { nodeVersion = config.pins.node.version, nftVersion = 'nftables v1.1.3 (Commodore Bullmoose)' } = {}) {
   const dirs = new Set(['/']);
   return async (file, argv, options) => {
@@ -279,16 +296,8 @@ function stagingRunner(c, { nodeVersion = config.pins.node.version, nftVersion =
     if (cwd >= 0 && !dirs.has(argv[cwd + 1])) {
       const error = new HarnessError('subprocess_exit', 'cwd does not exist'); error.exit_code = 127; throw error;
     }
-    if (argv[0] === 'exec' && command[0] === 'mkdir') {
-      for (const path of command.slice(2)) {
-        let current = path;
-        for (let parent = 0; parent < 16 && current !== '/'; parent += 1) { dirs.add(current); current = posix.dirname(current); }
-      }
-    }
-    const text = argv.includes('volatile.base_image') ? config.vm.image_fingerprint
-      : command[0] === '/opt/c001/node/bin/node' && command[1] === '--version' ? nodeVersion
-      : command[0] === 'nft' && command[1] === '--version' ? nftVersion : '';
-    return { stdout: Buffer.from(text) };
+    if (argv[0] === 'exec' && command[0] === 'mkdir') addStagingDirectories(dirs, command);
+    return { stdout: Buffer.from(stagingVersion(argv, command, nodeVersion, nftVersion)) };
   };
 }
 
@@ -783,9 +792,9 @@ test('VM storage: default and disk preserve base workload bytes, cell order and 
     assert.deepEqual(blocks, planBlocks(base, profile)); assert.deepEqual(blocks, planBlocks(disk, profile));
     for (const block of blocks) {
       for (const cell of [block.cells[0], block.cells.at(-1)]) {
-        const expected = generateTrace(base, cell, block.seed).json;
-        assert.equal(generateTrace(config, cell, block.seed).json, expected);
-        assert.equal(generateTrace(disk, cell, block.seed).json, expected);
+        const expected = generateTrace(base, cell, block.seed, 'development').json;
+        assert.equal(generateTrace(config, cell, block.seed, 'development').json, expected);
+        assert.equal(generateTrace(disk, cell, block.seed, 'development').json, expected);
       }
     }
   }
@@ -964,16 +973,17 @@ test('R46 counters: missing arm refused before any pull', async () => {
   assert.deepEqual(await collectCounters({ ...c, arm: 'A0' }, block.cells[0], '/unused', {}), []);
 });
 
-function accountingFixture(c, tick) {
+function accountingFixture(c, tick, leaseCount = 1) {
   const start = '2100-01-01T00:00:00Z', end = '2100-01-01T00:00:01Z';
   const cpu = { pid: 100, start_ticks: '1', cpu_s: 0 };
   const replay = { before: [cpu], after: [{ ...cpu, cpu_s: 1 }], cpu_tick_s: tick, cpu_cgroup_s: 1.25,
     memory_peak_bytes: 4096, pids_events_max: 0, cpu_method: 'tick', placements: {}, created_names: [],
     start_timestamp: start, end_timestamp: end, audit_offset: 0, send_lag_p99_ms: 0, replay_lag: false };
-  const raw = JSON.stringify({ kind: 'Event', apiVersion: 'audit.k8s.io/v1', stage: 'ResponseComplete',
+  const event = { kind: 'Event', apiVersion: 'audit.k8s.io/v1', stage: 'ResponseComplete',
     auditID: 'lease', stageTimestamp: start, verb: 'create', responseStatus: { code: 201 },
     objectRef: { resource: 'leases', namespace: 'kube-system', name: 'kube-scheduler' },
-    requestObject: { spec: { holderIdentity: 's1', renewTime: start, leaseDurationSeconds: 15 } } }) + '\n';
+    requestObject: { spec: { holderIdentity: 's1', renewTime: start, leaseDurationSeconds: 15 } } };
+  const raw = Array.from({ length: leaseCount }, (_, index) => JSON.stringify({ ...event, auditID: `lease-${index}` })).join('\n') + '\n';
   const base = c.runner;
   return async (file, argv, options) => {
     if (argv[0] === 'file' && argv[1] === 'pull') {
@@ -1002,3 +1012,37 @@ for (const [tick, status, reason] of [[1, 'completed', null], [2, 'harness_fault
     } finally { await io(() => rm(directory, { recursive: true })); }
   });
 }
+
+
+for (const phase of ['confirmation', undefined, 'x']) {
+  test(`R47 block phase: ${phase} refused before sampling or VM calls`, async () => {
+    const c = context(); let samples = 0;
+    c.sample = async () => { samples += 1; return startSample; };
+    const planned = { ...block, phase };
+    if (phase === undefined) delete planned.phase;
+    await assert.rejects(runBlock(planned, c), { code: 'plan_unit', status: 'harness_fault' });
+    assert.equal(samples, 0); assert.deepEqual(c.calls, []); assert.deepEqual(c.outputs, []);
+  });
+}
+test('R47 run-unit cap: cap accepted and cap plus one refused before VM calls', async () => {
+  const { CELL_CAP } = await import('./plan.mjs');
+  const cap = CELL_CAP * (config.arms.length + config.development_arms.length);
+  const c = context(), run_units = Array(cap).fill(block.run_units[0]); let saved = 0;
+  const result = await runBlock({ ...block, run_units }, c, {
+    sample: async () => ({ ...startSample, psi_cpu_some_avg10: 31 }), save: async () => { saved += 1; } });
+  assert.equal(result.reason, 'host_contention'); assert.equal(saved, cap); assert.deepEqual(c.calls, []);
+  await assert.rejects(runBlock({ ...block, run_units: [...run_units, run_units[0]] }, c), { code: 'plan_unit', status: 'harness_fault' });
+  assert.deepEqual(c.calls, []); assert.equal(saved, cap);
+});
+test('R47 cell faults: CPU then lease cap both retained with first reason', async () => {
+  const directory = await temporary();
+  const c = { ...context(), directory, config: { ...config, bounds: { ...config.bounds, lease_writes_count: 1 } } };
+  c.runner = accountingFixture(c, 2, 2);
+  try {
+    await io(() => mkdir(resolve(directory, 'cells')));
+    await runBlock({ ...block, run_units: block.run_units.slice(0, 1) }, c, { prepare: async () => {} });
+    const row = c.outputs[0];
+    assert.equal(row.status, 'harness_fault'); assert.equal(row.reason, 'cpu_accounting');
+    assert.deepEqual(row.metrics.faults, ['cpu_accounting', 'lease_excerpt_cap']);
+  } finally { await io(() => rm(directory, { recursive: true })); }
+});

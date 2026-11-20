@@ -1,3 +1,4 @@
+// R47 explicit stream phases, fault retention and conformance.
 // R46 explicit-arm and accounting conformance; NO_RESULT development code.
 // R39/R45 harness conformance; NO_RESULT development code.
 // R38 injected guest conformance; NO_RESULT development code. No guest commands execute.
@@ -7,6 +8,7 @@ import { loadConfig } from './config.mjs';
 import { agentKubeconfigs, armRBAC, configureGuest, armLaunchPlan, schedulerExits, partitionHandler,
   startArms, stopSchedulers, runArm, runGuestCell } from './guest.mjs';
 import { armUnits } from './vm-config.mjs';
+import { armCpuCost } from './cpu.mjs';
 import { sampleCgroup } from './cgroup.mjs';
 
 const config = await loadConfig();
@@ -354,4 +356,17 @@ test('R46 guest trace: only CLI arm; stored arm and confirmation phase refused',
   assert.throws(() => guestRunTrace({ ...stored, phase: 'confirmation' }, config, 'A0'), { code: 'phase' });
   assert.throws(() => guestRunTrace(stored, config), { code: 'arm' });
   assert.throws(() => guestRunTrace(stored, config, 'unknown'), { code: 'arm' });
+});
+
+
+test('R47 guest tick sum: replay equals nonzero before-after CPU cost', async () => {
+  for (const arm of ['A0', 'A1', 'A4-nogate']) {
+    const { f, writes } = cellFake(arm);
+    await runGuestCell('/trace', f);
+    const replay = JSON.parse(writes.find(({ path }) => path.endsWith('/replay.json')).bytes);
+    const expected = armCpuCost(replay.before, replay.after, 0).scheduler_cpu_s;
+    assert.ok(expected > 0);
+    assert.equal(replay.cpu_tick_s, expected);
+    assert.ok(replay.cpu_tick_s > 0);
+  }
 });

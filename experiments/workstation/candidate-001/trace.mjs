@@ -1,20 +1,23 @@
-// R39 arm-free paired traces; R46; NO_RESULT development code.
+// R39 arm-free paired traces; R46; R47; NO_RESULT development code.
 import { LabelSeededPcg64Dxsm } from '../lib/pcg64-dxsm.mjs';
 import { formatStreamPreimage, formatSeedHex, uint32SeedBytes } from '../lib/stream-seed.mjs';
 import { canonicalJson } from '../lib/canonical-json.mjs';
 import { exactKeys } from '../lib/exact-keys.mjs';
 import { sha256, HarnessError } from './io.mjs';
 
+const STREAM_SCOPES = Object.freeze(['nodes', 'arrivals', 'classes', 'lifetimes', 'order', 'analysis', 'probe', 'shard']);
+
 // stream: Creates a phase- and scope-labelled deterministic random stream.
-export function stream(seed, scope, canonicalId = '0', phase = 'development') {
-  if (!['nodes', 'arrivals', 'classes', 'lifetimes', 'order', 'analysis', 'probe', 'shard'].includes(scope)) {
-    throw new HarnessError('trace', 'unknown stream scope');
-  }
-  const label = formatStreamPreimage({ version: 'c001.v1', phase, protocol: 'cluster-placement',
-    seedHex: formatSeedHex(uint32SeedBytes(seed)), scope, canonicalId,
-    isValidProtocol: (value) => value === 'cluster-placement',
-    validScopes: new Set(['nodes', 'arrivals', 'classes', 'lifetimes', 'order', 'analysis', 'probe', 'shard']) });
-  return new LabelSeededPcg64Dxsm(label);
+export function stream(seed, scope, canonicalId, phase) {
+  if (!STREAM_SCOPES.includes(scope)) throw new HarnessError('trace', 'unknown stream scope');
+  if (canonicalId === undefined) throw new HarnessError('trace', 'canonical ID required');
+  if (!['development', 'confirmation'].includes(phase)) throw new HarnessError('trace', 'explicit supported phase required');
+  try {
+    const label = formatStreamPreimage({ version: 'c001.v1', phase, protocol: 'cluster-placement',
+      seedHex: formatSeedHex(uint32SeedBytes(seed)), scope, canonicalId,
+      isValidProtocol: (value) => value === 'cluster-placement', validScopes: new Set(STREAM_SCOPES) });
+    return new LabelSeededPcg64Dxsm(label);
+  } catch (cause) { throw new HarnessError('trace', cause.message, { cause }); }
 }
 
 function uniform(rng) { return (Number(rng.nextUint64() >> 12n) + 0.5) / 4503599627370496; }
@@ -63,11 +66,11 @@ export function capacityCheck(config, lambda, heterogeneity = 'homogeneous') {
 }
 
 // nodeSet: Generates the seeded allocatable node resources.
-export function nodeSet(config, { n, heterogeneity }, seed) {
+export function nodeSet(config, { n, heterogeneity }, seed, phase) {
   if (!config.grid.node_counts.includes(n)) throw new HarnessError('trace', 'node count');
   const classes = config.node_classes[heterogeneity];
   if (!classes) throw new HarnessError('trace', 'unknown class');
-  const rng = stream(seed, 'nodes', String(n + (heterogeneity === 'heterogeneous' ? 1 : 0)));
+  const rng = stream(seed, 'nodes', String(n + (heterogeneity === 'heterogeneous' ? 1 : 0)), phase);
   return Array.from({ length: n }, (_, index) => {
     const selected = drawClass(classes, rng);
     return { name: `c001-node-${index}`, cpu_m: selected.cpu_m,
@@ -76,12 +79,12 @@ export function nodeSet(config, { n, heterogeneity }, seed) {
 }
 
 // generateTrace: Generates canonical arm-free workload bytes and their digest.
-export function generateTrace(config, cell, seed) {
+export function generateTrace(config, cell, seed, phase) {
   validateCell(config, cell);
   const id = String(traceIdentity(config, cell));
-  const arrivals = stream(seed, 'arrivals', id);
-  const classes = stream(seed, 'classes', id);
-  const lifetimes = stream(seed, 'lifetimes', id);
+  const arrivals = stream(seed, 'arrivals', id, phase);
+  const classes = stream(seed, 'classes', id, phase);
+  const lifetimes = stream(seed, 'lifetimes', id, phase);
   const pods = [];
   let arrival_s = 0;
   for (let index = 0; index < config.bounds.trace_pods_count; index += 1) {
@@ -98,7 +101,7 @@ export function generateTrace(config, cell, seed) {
     end_s: config.grid.partition_start_s + config.grid.partition_duration_s,
     target: config.grid.partition_target_A0, partition_target_A0: config.grid.partition_target_A0,
     partition_target_later: config.grid.partition_target_later } : null;
-  const trace = { schema: 1, seed, cell, nodes: nodeSet(config, cell, seed), pods, partition };
+  const trace = { schema: 1, seed, cell, nodes: nodeSet(config, cell, seed, phase), pods, partition };
   const json = canonicalJson(trace);
   return { trace, json, sha256: sha256(json) };
 }

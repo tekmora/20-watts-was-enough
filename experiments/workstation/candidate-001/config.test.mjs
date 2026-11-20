@@ -1,3 +1,4 @@
+// R47 explicit stream phases, fault retention and conformance.
 // R46 explicit-arm and accounting conformance; NO_RESULT development code.
 // R39/R45 harness conformance; NO_RESULT development code.
 // R38 NO_RESULT development conformance tests.
@@ -197,4 +198,11 @@ test('R46 policy: lease create after update is refused', async () => {
   assert.ok(create < update); assert.doesNotThrow(() => validateLeasePolicy(c));
   [rules[create], rules[update]] = [rules[update], rules[create]];
   assert.throws(() => validateLeasePolicy(c), { code: 'config' });
+});
+
+
+test('R47 arm membership: all configured arms and rejected identities', async () => {
+  const { isArm } = await import('./config.mjs');
+  for (const arm of [...config.arms, ...config.development_arms]) assert.equal(isArm(config, arm), true, arm);
+  for (const arm of ['A9', '', undefined, null]) assert.equal(isArm(config, arm), false);
 });

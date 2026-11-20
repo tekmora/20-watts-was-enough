@@ -1,3 +1,4 @@
+// R47 explicit stream phases, fault retention and conformance.
 // R46 explicit-arm and accounting conformance; NO_RESULT development code.
 // R39/R45 harness conformance; NO_RESULT development code.
 import test from 'node:test';
@@ -24,18 +25,18 @@ test('plan: calibration grid, development identities and 120-cell full design', 
   assert.equal(blocks.length, 3); assert.equal(blocks[0].cells.length, 8);
   assert.ok(blocks.every((b) => b.cells.every((c) => c.replicas === 1 && !c.partition)));
   const full = config.grid.node_counts.flatMap((n) => config.grid.heterogeneity.flatMap((heterogeneity) =>
-    planCells(config, { n, heterogeneity, seed: 101 }, [20, 50, 90])));
+    planCells(config, { n, heterogeneity, seed: 101, phase: 'development' }, [20, 50, 90])));
   assert.equal(full.length, 120);
   assert.equal(full.filter((c) => c.id.includes('-l3-') && c.replicas > 1 && !c.partition).length, 16);
   assert.equal(planBlocks(config, 'smoke')[0].cells.length, 5);
 });
 test('plan: deterministic permutation, no omissions, refusals and empty boundary', () => {
   const cells = [1, 2, 3, 4, 5, 6, 7, 8];
-  assert.deepEqual(permuteCells(cells, 101, 0), permuteCells(cells, 101, 0));
-  assert.deepEqual(permuteCells(cells, 101, 0).toSorted(), cells);
-  assert.deepEqual(permuteCells([], 101, 0), []);
-  assert.throws(() => permuteCells(Array(721), 101, 0), /bounds/);
-  assert.throws(() => planCells(config, { n: 100, heterogeneity: 'homogeneous', seed: 101 }), /unfrozen/);
+  assert.deepEqual(permuteCells(cells, 101, 0, 'development'), permuteCells(cells, 101, 0, 'development'));
+  assert.deepEqual(permuteCells(cells, 101, 0, 'development').toSorted(), cells);
+  assert.deepEqual(permuteCells([], 101, 0, 'development'), []);
+  assert.throws(() => permuteCells(Array(721), 101, 0, 'development'), /bounds/);
+  assert.throws(() => planCells(config, { n: 100, heterogeneity: 'homogeneous', seed: 101, phase: 'development' }), /unfrozen/);
   assert.throws(() => planBlocks(config, 'confirmation'), /confirmation unavailable/);
   assert.throws(() => calibrationGrid({ calibration: { grid_start_pods_s: 1, grid_ratio: 1, grid_cap_pods_s: 550 } }), /bound/);
 });
@@ -76,7 +77,7 @@ test('R39 Williams: 24 and 48 blocks balance positions and ordered carryover', (
     const positions = Array.from({ length: 6 }, () => Object.fromEntries(config.arms.map((arm) => [arm, 0])));
     const pairs = new Map();
     for (let b = 0; b < blocks; b += 1) {
-      const cells = planCells(frozen, { n: 100, heterogeneity: 'homogeneous', seed: 101 });
+      const cells = planCells(frozen, { n: 100, heterogeneity: 'homogeneous', seed: 101, phase: 'development' });
       const units = planRunUnits(frozen, cells, b, 'confirmation');
       assert.equal(units.length, 90); assert.equal(new Set(units.map((u) => u.id)).size, 90);
       for (let p = 0; p < 15; p += 1) {
@@ -117,4 +118,29 @@ test('R46 Williams: explicit phase required', () => {
   assert.throws(() => armOrder(config, 0, 0), { code: 'plan' });
   assert.throws(() => planRunUnits(config, [], 0), { code: 'plan' });
   assert.deepEqual(planRunUnits(config, [], 0, 'development'), []);
+});
+
+
+test('R47 plan: every block carries its explicit stream phase', () => {
+  const frozen = { ...config, lambda_pods_s: [20, 50, 90] };
+  for (const profile of ['calibration', 'smoke', 'development', 'confirmation']) {
+    const blocks = planBlocks(frozen, profile, { seeds: [1, 2, 3, 4, 5, 6] });
+    const phase = profile === 'confirmation' ? profile : 'development';
+    assert.ok(blocks.length > 0);
+    assert.ok(blocks.every((block) => block.phase === phase), profile);
+    assert.deepEqual(blocks[0].cells, planCells(frozen, blocks[0],
+      profile === 'calibration' ? calibrationGrid(config) : profile === 'smoke' ? [25] : frozen.lambda_pods_s)
+      .filter((cell) => profile !== 'calibration' || (cell.replicas === 1 && !cell.partition)));
+  }
+});
+test('R47 permutation: required phase and cell cap boundaries', async () => {
+  const { CELL_CAP } = await import('./plan.mjs');
+  for (const phase of [undefined, 'x']) assert.throws(() => permuteCells([], 101, 0, phase), { code: 'trace' });
+  assert.equal(permuteCells(Array(CELL_CAP).fill(1), 101, 0, 'development').length, CELL_CAP);
+  assert.throws(() => permuteCells(Array(CELL_CAP + 1), 101, 0, 'development'), { code: 'plan' });
+  assert.equal(armOrder(config, CELL_CAP - 1, CELL_CAP - 1, 'development').length, 8);
+  assert.throws(() => armOrder(config, CELL_CAP, 0, 'development'), { code: 'plan' });
+  const cells = Array.from({ length: CELL_CAP }, (_, id) => ({ id: String(id) }));
+  assert.equal(planRunUnits(config, cells, 0, 'development').length, CELL_CAP * 8);
+  assert.throws(() => planRunUnits(config, [...cells, { id: 'extra' }], 0, 'development'), { code: 'plan' });
 });
