@@ -44,7 +44,8 @@ type translationCounts struct{ ignoredNodes, refusedNodes, unsupportedPods, skip
 // no adapter event queue or per-event goroutines. Callbacks must honor ctx.
 // Resync is zero. One Run owns one controller/reflector set (at most 12
 // client-go workers including list/watch decoding), bounded by caller ctx and
-// the per-I/O timeout; no worker is added per observed object.
+// the LIST deadline or reflector WATCH duration plus LIST slack.
+// No worker is added per observed object.
 // The Kubernetes store/FIFO retains the API snapshot, not a scheduling queue.
 type Informer struct {
 	store      cache.Store
@@ -72,15 +73,16 @@ func (i *Informer) Counters() TranslationSnapshot {
 }
 
 // NewPodInformer watches all namespaces. agentIndex == -1 selects replica
-// intake/deletion only; 0..3 additionally delivers bound pods owned by that
-// agent, using the core's node-index modulo AgentsPerCell ownership rule.
-func NewPodInformer(client kubernetes.Interface, n, agentIndex int, timeout time.Duration, emit func(context.Context, PodEvent)) (*Informer, error) {
-	if client == nil || n <= 0 || agentIndex < -1 || agentIndex >= agent.AgentsPerCell || timeout <= 0 || emit == nil {
+// intake/deletion and bound pods on every declared cell node; 0..3 delivers
+// intake/deletion and bound pods owned by that agent, using the core's
+// node-index modulo AgentsPerCell ownership rule.
+func NewPodInformer(client kubernetes.Interface, n, agentIndex int, listDeadline time.Duration, emit func(context.Context, PodEvent)) (*Informer, error) {
+	if client == nil || n <= 0 || agentIndex < -1 || agentIndex >= agent.AgentsPerCell || listDeadline <= 0 || emit == nil {
 		return nil, fmt.Errorf("kube pod informer: invalid client, cell, agent, timeout or callback")
 	}
 	i := &Informer{}
 	handle := func(ctx context.Context, obj any, deleted bool) { i.podEvent(ctx, obj, deleted, n, agentIndex, emit) }
-	i.configure(&corev1.Pod{}, listWatch(client, timeout,
+	i.configure(&corev1.Pod{}, listWatch(client, listDeadline,
 		func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
 			return client.CoreV1().Pods("").List(ctx, o)
 		},
@@ -120,8 +122,8 @@ func (i *Informer) podEvent(ctx context.Context, obj any, deleted bool, n, index
 	emit(ctx, PodEvent{Kind: kind, Ref: ref, Node: node, Req: req})
 }
 
-func NewNodeInformer(client kubernetes.Interface, n int, timeout time.Duration, emit func(context.Context, NodeEvent)) (*Informer, error) {
-	if client == nil || n <= 0 || timeout <= 0 || emit == nil {
+func NewNodeInformer(client kubernetes.Interface, n int, listDeadline time.Duration, emit func(context.Context, NodeEvent)) (*Informer, error) {
+	if client == nil || n <= 0 || listDeadline <= 0 || emit == nil {
 		return nil, fmt.Errorf("kube node informer: invalid client, cell, timeout or callback")
 	}
 	i := &Informer{}
@@ -143,7 +145,7 @@ func NewNodeInformer(client kubernetes.Interface, n int, timeout time.Duration, 
 		}
 		emit(ctx, NodeEvent{Deleted: deleted, Node: translated})
 	}
-	i.configure(&corev1.Node{}, listWatch(client, timeout,
+	i.configure(&corev1.Node{}, listWatch(client, listDeadline,
 		func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
 			return client.CoreV1().Nodes().List(ctx, o)
 		},
@@ -154,17 +156,18 @@ func NewNodeInformer(client kubernetes.Interface, n int, timeout time.Duration, 
 }
 
 // NewLeaseInformer emits a full translated snapshot after each cache change.
+// Only canonical replica indices in [0, replicas) are included.
 // SkippedLeases counts invalid events once, rather than recounting the cache.
-func NewLeaseInformer(client kubernetes.Interface, timeout time.Duration, emit func(context.Context, []owner.Lease)) (*Informer, error) {
-	if client == nil || timeout <= 0 || emit == nil {
-		return nil, fmt.Errorf("kube lease informer: invalid client, timeout or callback")
+func NewLeaseInformer(client kubernetes.Interface, replicas int, listDeadline time.Duration, emit func(context.Context, []owner.Lease)) (*Informer, error) {
+	if client == nil || replicas < 1 || listDeadline <= 0 || emit == nil {
+		return nil, fmt.Errorf("kube lease informer: invalid client, replicas, deadline or callback")
 	}
 	i := &Informer{}
 	handle := func(ctx context.Context, obj any, deleted bool) {
 		lease, ok := unwrapped(obj).(*coordinationv1.Lease)
 		if !ok {
 			i.counts.skippedLeases.Add(1)
-		} else if _, err := leaseObject(lease); err != nil {
+		} else if _, err := leaseObject(lease, replicas); err != nil {
 			i.counts.skippedLeases.Add(1)
 		}
 		objects := i.store.List()
@@ -175,9 +178,9 @@ func NewLeaseInformer(client kubernetes.Interface, timeout time.Duration, emit f
 				leases = append(leases, l)
 			}
 		}
-		emit(ctx, LeasesFromObjects(leases))
+		emit(ctx, LeasesFromObjects(leases, replicas))
 	}
-	i.configure(&coordinationv1.Lease{}, listWatch(client, timeout,
+	i.configure(&coordinationv1.Lease{}, listWatch(client, listDeadline,
 		func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
 			return client.CoordinationV1().Leases("kube-system").List(ctx, o)
 		},
@@ -223,5 +226,5 @@ func (h *eventHandler) OnDelete(obj any) { h.handle(h.ctx, obj, true) }
 
 func ownedPodNode(name string, n, index int) (int, bool) {
 	node, err := decimalIndex(name, "c001-node-", true)
-	return node, err == nil && node < n && index >= 0 && node%agent.AgentsPerCell == index
+	return node, err == nil && node < n && (index == -1 || node%agent.AgentsPerCell == index)
 }

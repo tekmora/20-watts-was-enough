@@ -62,6 +62,12 @@ func New(pod bind.Pod, nodeNames []string, now time.Time) (*Pod, error) {
 	if len(nodeNames) == 0 || len(nodeNames) > sample.MaxNodes {
 		return nil, fmt.Errorf("multibind new: invalid node-name count")
 	}
+	// The validated node-name count bounds this scan.
+	for _, name := range nodeNames {
+		if name == "" {
+			return nil, fmt.Errorf("multibind new: empty node name")
+		}
+	}
 	return &Pod{request: pod, names: append([]string{}, nodeNames...)}, nil
 }
 

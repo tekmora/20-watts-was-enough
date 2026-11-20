@@ -90,15 +90,16 @@ func TestBinderInvalid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ref := bind.PodRef{UID: "u", Name: "p"}
+	ref := bind.PodRef{UID: "u", Namespace: "ns", Name: "p"}
 	cases := []struct {
 		name string
 		ctx  context.Context
 		ref  bind.PodRef
 		node string
 	}{
-		{"nilcontext", nil, ref, "n"}, {"uid", t.Context(), bind.PodRef{Name: "p"}, "n"},
-		{"name", t.Context(), bind.PodRef{UID: "u"}, "n"}, {"node", t.Context(), ref, ""},
+		{"nilcontext", nil, ref, "n"}, {"uid", t.Context(), bind.PodRef{Namespace: "ns", Name: "p"}, "n"},
+		{"name", t.Context(), bind.PodRef{UID: "u", Namespace: "ns"}, "n"},
+		{"namespace", t.Context(), bind.PodRef{UID: "u", Name: "p"}, "n"}, {"node", t.Context(), ref, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -130,7 +131,7 @@ func TestBinderCanceled(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	out, err := b.Bind(ctx, bind.PodRef{UID: "u", Name: "p"}, "n")
+	out, err := b.Bind(ctx, bind.PodRef{UID: "u", Namespace: "ns", Name: "p"}, "n")
 	if err != nil || out.Class != bind.Timeout || len(client.Actions()) != 0 {
 		t.Fatalf("cancel=%+v %v", out, err)
 	}
@@ -150,9 +151,7 @@ func TestGetter(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			client := fake.NewSimpleClientset()
 			client.PrependReactor("get", "pods", func(a k8stesting.Action) (bool, runtime.Object, error) {
-				if a.GetNamespace() != "ns" || a.(k8stesting.GetAction).GetName() != "p" {
-					t.Fatal("wrong GET identity")
-				}
+				assertGetAction(t, a)
 				p := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "ns"}}
 				p.UID = typesUID(tc.uid)
 				p.Spec.NodeName = tc.node
@@ -182,12 +181,12 @@ func TestGetterInvalid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, ref := range []bind.PodRef{{}, {UID: "u"}, {Name: "p"}} {
+	for _, ref := range []bind.PodRef{{}, {UID: "u"}, {Name: "p"}, {Namespace: "ns", Name: "p"}, {UID: "u", Namespace: "ns"}, {UID: "u", Name: "p"}} {
 		if _, err := g.Get(t.Context(), ref); err == nil {
 			t.Fatal("invalid ref accepted")
 		}
 	}
-	if _, err := g.Get(nil, bind.PodRef{UID: "u", Name: "p"}); err == nil {
+	if _, err := g.Get(nil, bind.PodRef{UID: "u", Namespace: "ns", Name: "p"}); err == nil {
 		t.Fatal("nil context accepted")
 	}
 	if len(client.Actions()) != 0 {
@@ -203,5 +202,12 @@ func assertBindingAction(t *testing.T, a k8stesting.Action) {
 	obj := a.(k8stesting.CreateAction).GetObject().(*corev1.Binding)
 	if obj.UID != "uid" || obj.Namespace != "ns" || obj.Name != "p" || obj.Target.Kind != "Node" || obj.Target.Name != "node" {
 		t.Fatalf("binding=%+v", obj)
+	}
+}
+
+func assertGetAction(t *testing.T, a k8stesting.Action) {
+	t.Helper()
+	if a.GetNamespace() != "ns" || a.(k8stesting.GetAction).GetName() != "p" {
+		t.Fatal("wrong GET identity")
 	}
 }

@@ -1,14 +1,15 @@
 package kube
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -17,34 +18,16 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 func bodyTransport(t *testing.T) (http.RoundTripper, string) {
 	t.Helper()
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Logf("loopback unavailable: %v; using in-memory RoundTripper", err)
-		return roundTripFunc(func(r *http.Request) (*http.Response, error) {
-			if r.Body != nil {
-				if _, err := io.Copy(io.Discard, r.Body); err != nil {
-					return nil, fmt.Errorf("fixture body: %w", err)
-				}
+	return roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Body != nil {
+			if _, err := io.Copy(io.Discard, r.Body); err != nil {
+				return nil, fmt.Errorf("fixture body: %w", err)
 			}
-			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("response")), Header: make(http.Header)}, nil
-		}), "http://127.0.0.1"
-	}
-	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, err := io.Copy(io.Discard, r.Body); err != nil {
-			t.Errorf("request read: %v", err)
 		}
-		if _, err := io.WriteString(w, "response"); err != nil {
-			t.Errorf("response write: %v", err)
-		}
-	}))
-	if err := server.Listener.Close(); err != nil {
-		t.Fatal(err)
-	}
-	server.Listener = listener
-	server.Start()
-	t.Cleanup(server.Close)
-	return server.Client().Transport, server.URL
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("response")), Header: make(http.Header)}, nil
+	}), "http://127.0.0.1"
 }
+
 func TestAPICounters(t *testing.T) {
 	next, url := bodyTransport(t)
 	counts := &APICounters{}
@@ -192,5 +175,56 @@ func TestAPICountersConcurrent(t *testing.T) {
 	<-done
 	if c.Snapshot().Get.Requests != 1000 {
 		t.Fatal("lost increments")
+	}
+}
+
+func TestTransportErrorIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"unexpected_eof", io.ErrUnexpectedEOF}, {"eof", io.EOF},
+		{"network", &net.OpError{Op: "read", Net: "tcp", Err: io.ErrUnexpectedEOF}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			counts := &APICounters{}
+			transport := counts.WrapTransport(roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, tc.err }))
+			req, err := http.NewRequestWithContext(t.Context(), "GET", "http://127.0.0.1/api/v1/pods/p", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			response, got := transport.RoundTrip(req)
+			if got != tc.err || !errors.Is(got, tc.err) || response != nil {
+				t.Fatalf("error identity: got=%v want=%v response=%v", got, tc.err, response)
+			}
+			if counts.Snapshot().Get.Requests != 1 {
+				t.Fatal("attempt not counted")
+			}
+		})
+	}
+}
+
+type errorBody struct{ err error }
+
+func (b errorBody) Read(p []byte) (int, error) { return copy(p, "abc"), b.err }
+func (b errorBody) Close() error               { return b.err }
+
+func TestBodyErrorIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{{"unexpected_eof", io.ErrUnexpectedEOF}, {"eof", io.EOF}, {"nil", nil}} {
+		t.Run(tc.name, func(t *testing.T) {
+			count := &atomic.Uint64{}
+			body := &countBody{ReadCloser: errorBody{tc.err}, count: count}
+			buffer := make([]byte, 8)
+			n, err := body.Read(buffer)
+			if err != tc.err || !errors.Is(err, tc.err) || n != 3 || count.Load() != 3 || string(buffer[:n]) != "abc" {
+				t.Fatalf("read=%d err=%v count=%d body=%q", n, err, count.Load(), buffer[:n])
+			}
+			if err := body.Close(); err != tc.err || !errors.Is(err, tc.err) {
+				t.Fatalf("close identity: got=%v want=%v", err, tc.err)
+			}
+		})
 	}
 }

@@ -153,10 +153,13 @@ func TestLeasesFromObjects(t *testing.T) {
 		ok     bool
 	}{
 		{"exact", func(l *coordinationv1.Lease) {}, true},
+		{"last", func(l *coordinationv1.Lease) { l.Name = "c001-arm-s1" }, true},
+		{"boundary", func(l *coordinationv1.Lease) { l.Name = "c001-arm-s2" }, false},
+		{"negative", func(l *coordinationv1.Lease) { l.Name = "c001-arm-s-1" }, false},
 		{"other", func(l *coordinationv1.Lease) { l.Name = "unrelated" }, false},
 		{"suffix", func(l *coordinationv1.Lease) { l.Name = "c001-arm-s1x" }, false},
 		{"sign", func(l *coordinationv1.Lease) { l.Name = "c001-arm-s+1" }, false},
-		{"digits", func(l *coordinationv1.Lease) { l.Name = "c001-arm-s01" }, true},
+		{"digits", func(l *coordinationv1.Lease) { l.Name = "c001-arm-s01" }, false},
 		{"overflow", func(l *coordinationv1.Lease) { l.Name = "c001-arm-s999999999999999999999" }, false},
 		{"missingtime", func(l *coordinationv1.Lease) { l.Spec.RenewTime = nil }, false},
 		{"missingduration", func(l *coordinationv1.Lease) { l.Spec.LeaseDurationSeconds = nil }, false},
@@ -167,7 +170,7 @@ func TestLeasesFromObjects(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			l := leaseObjectFixture()
 			tc.change(l)
-			got := LeasesFromObjects([]*coordinationv1.Lease{nil, l})
+			got := LeasesFromObjects([]*coordinationv1.Lease{nil, l}, 2)
 			if (len(got) == 1) != tc.ok {
 				t.Fatalf("leases=%+v", got)
 			}
@@ -179,7 +182,7 @@ func TestLeasesFromObjects(t *testing.T) {
 			}
 		})
 	}
-	if len(LeasesFromObjects(nil)) != 0 {
+	if len(LeasesFromObjects(nil, 2)) != 0 {
 		t.Fatal("nil slice")
 	}
 }

@@ -140,21 +140,7 @@ func TestAllRejectedRequeueAndPending(t *testing.T) {
 				occupy(t, a, 8)
 			}
 			b, g := &binding{}, &getter{}
-			now := epoch
-			for attempt := 1; attempt <= 10; attempt++ {
-				result := commit(t, p, a, b, g, tc.nodes, attempt, now)
-				if attempt == 10 {
-					if result.Kind != Pending {
-						t.Fatalf("final %v", result)
-					}
-					break
-				}
-				delay := 100 * time.Millisecond << min(attempt-1, 5)
-				if result.Kind != Requeue || result.At != now.Add(delay) {
-					t.Fatalf("retry %v", result)
-				}
-				now = result.At
-			}
+			assertRejectedAttempts(t, p, a, b, g, tc.nodes)
 			if len(b.calls) != 0 || p.Counters().APIRejected != 0 {
 				t.Fatal("capacity/no eligible sent Binding")
 			}
@@ -289,10 +275,8 @@ func TestUnresolvedWatchAndCellDeadline(t *testing.T) {
 			if err != nil || result.Kind != tc.want {
 				t.Fatalf("watch %v %v", result, err)
 			}
-			if tc.want != Bound {
-				if left(t, a, 0) != unit {
-					t.Fatal("watch did not release")
-				}
+			if tc.want != Bound && left(t, a, 0) != unit {
+				t.Fatal("watch did not release")
 			}
 		})
 	}
@@ -372,5 +356,50 @@ func assertNoSecondBinding(t *testing.T, p *Pod, a *agent.Agent, b *binding, g *
 	again := commit(t, p, a, b, g, []int{4}, 2, epoch.Add(time.Minute))
 	if again != result || len(b.calls) != 1 {
 		t.Fatal("second unresolved Binding")
+	}
+}
+
+func TestNewNodeNames(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		names   []string
+		wantErr string
+	}{
+		{"valid", []string{"a"}, ""},
+		{"empty_last", []string{"a", ""}, "multibind new: empty node name"},
+		{"empty_first", []string{"", "a"}, "multibind new: empty node name"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := bind.Pod{Ref: bind.PodRef{UID: "pod"}, Req: unit, Owner: 1, Deadline: epoch.Add(time.Hour)}
+			pod, err := New(request, tc.names, epoch)
+			if tc.wantErr == "" {
+				if err != nil || pod == nil {
+					t.Fatalf("pod=%v err=%v", pod, err)
+				}
+				return
+			}
+			if err == nil || err.Error() != tc.wantErr || pod != nil {
+				t.Fatalf("pod=%v err=%v want=%s", pod, err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func assertRejectedAttempts(t *testing.T, p *Pod, a *agent.Agent, b *binding, g *getter, nodes []int) {
+	t.Helper()
+	now := epoch
+	for attempt := 1; attempt <= 10; attempt++ {
+		result := commit(t, p, a, b, g, nodes, attempt, now)
+		if attempt == 10 {
+			if result.Kind != Pending {
+				t.Fatalf("final %v", result)
+			}
+			break
+		}
+		delay := 100 * time.Millisecond << min(attempt-1, 5)
+		if result.Kind != Requeue || result.At != now.Add(delay) {
+			t.Fatalf("retry %v", result)
+		}
+		now = result.At
 	}
 }

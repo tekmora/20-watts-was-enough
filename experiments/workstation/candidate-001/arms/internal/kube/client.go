@@ -79,13 +79,14 @@ type countTransport struct {
 func (t *countTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	m := &t.counters.classes[verbClass(req)]
 	m.requests.Add(1)
-	copy := req.Clone(req.Context())
+	outbound := req.Clone(req.Context())
 	if req.Body != nil {
-		copy.Body = &countBody{ReadCloser: req.Body, count: &m.requestBytes}
+		outbound.Body = &countBody{ReadCloser: req.Body, count: &m.requestBytes}
 	}
-	response, err := t.next.RoundTrip(copy)
+	response, err := t.next.RoundTrip(outbound)
 	if err != nil {
-		return response, fmt.Errorf("kube transport %s: %w", req.Method, err)
+		// R30(b): client-go compares this error by identity (IsProbableEOF); do not wrap.
+		return response, err
 	}
 	if response.Body != nil {
 		response.Body = &countBody{ReadCloser: response.Body, count: &m.responseBytes}
@@ -101,17 +102,13 @@ type countBody struct {
 func (b *countBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
 	b.count.Add(uint64(n))
-	if err != nil && err != io.EOF {
-		return n, fmt.Errorf("kube body read: %w", err)
-	}
+	// R30(b): client-go compares this error by identity (IsProbableEOF); do not wrap.
 	return n, err
 }
 
 func (b *countBody) Close() error {
-	if err := b.ReadCloser.Close(); err != nil {
-		return fmt.Errorf("kube body close: %w", err)
-	}
-	return nil
+	// R30(b): client-go compares this error by identity (IsProbableEOF); do not wrap.
+	return b.ReadCloser.Close()
 }
 
 func verbClass(req *http.Request) int {

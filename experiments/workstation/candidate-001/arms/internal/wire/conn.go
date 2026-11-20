@@ -11,12 +11,14 @@ import (
 	"time"
 )
 
-// Conn permits one concurrent reader and one writer, with per-frame deadlines.
+// Conn permits one concurrent reader and one writer. R30(f) bounds idle wait
+// separately; the first prefix byte starts the frame-I/O deadline.
 // No worker goroutine is created. The caller closes it on context cancellation.
 type Conn struct {
 	socket          net.Conn
 	channel         Channel
 	deadline        time.Duration
+	idleDeadline    time.Duration
 	counters        *Counters
 	readMu, writeMu sync.Mutex
 	closeOnce       sync.Once
@@ -24,8 +26,8 @@ type Conn struct {
 	release         func()
 }
 
-func newConn(socket net.Conn, channel Channel, deadline time.Duration, counters *Counters) *Conn {
-	return &Conn{socket: socket, channel: channel, deadline: deadline, counters: counters}
+func newConn(socket net.Conn, channel Channel, deadline, idleDeadline time.Duration, counters *Counters) *Conn {
+	return &Conn{socket: socket, channel: channel, deadline: deadline, idleDeadline: idleDeadline, counters: counters}
 }
 func (c *Conn) Counters() Snapshot { return c.counters.Snapshot() }
 func (c *Conn) Close() error {
@@ -122,11 +124,19 @@ func (c *Conn) Recv() (Envelope, error) {
 	return msg, nil
 }
 func (c *Conn) readFrame() ([]byte, int, error) {
-	if err := c.socket.SetReadDeadline(time.Now().Add(c.deadline)); err != nil {
+	if err := c.socket.SetReadDeadline(time.Now().Add(c.idleDeadline)); err != nil {
 		return nil, 0, fmt.Errorf("wire read deadline: %w", err)
 	}
 	var prefix [4]byte
-	n, err := io.ReadFull(c.socket, prefix[:])
+	n, err := io.ReadFull(c.socket, prefix[:1])
+	if err != nil {
+		return nil, n, errors.Join(fmt.Errorf("wire read length: %w", err), c.Close())
+	}
+	if err := c.socket.SetReadDeadline(time.Now().Add(c.deadline)); err != nil {
+		return nil, n, errors.Join(fmt.Errorf("wire frame deadline: %w", err), c.Close())
+	}
+	rest, err := io.ReadFull(c.socket, prefix[1:])
+	n += rest
 	if err != nil {
 		return nil, n, errors.Join(fmt.Errorf("wire read length: %w", err), c.Close())
 	}

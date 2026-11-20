@@ -9,12 +9,14 @@ the exact diff; this file records why the project changed.
 
 - Add the Candidate 001 Kubernetes adapter and control-port wire. Arm
   processes reach the API through client-go v0.36.6 with the stock
-  scheduler's lease settings, translate replay nodes and pods with exact
-  quantities only, classify every Binding answer in one place and count API
-  bytes per request class. Replicas, agents and the aggregator exchange
-  length-prefixed JSON frames over loopback TCP with a 64 KiB frame cap,
-  per-frame deadlines and per-channel counters. It is NO_RESULT development
-  code.
+  scheduler's lease settings and the reflector's own watch timeouts, pass
+  transport errors through unchanged so client-go retries as it does for the
+  stock scheduler, translate replay nodes and pods with exact quantities only,
+  classify every Binding answer in one place and count API bytes per request
+  class. Replicas, agents and the aggregator exchange length-prefixed JSON
+  frames over loopback TCP with a 64 KiB frame cap, an idle deadline before
+  each frame, per-frame deadlines and per-channel counters. It is NO_RESULT
+  development code.
 
 - Add the Candidate 001 A4 context loop: replicas report pending pods per
   class, agents report free capacity per shard, and one aggregator turns both

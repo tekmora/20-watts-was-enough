@@ -96,12 +96,13 @@ func IsPending(obj *corev1.Pod) bool {
 }
 
 // LeasesFromObjects takes no clock; owner.Live applies the caller's now,
-// including exact expiry. Invalid/incomplete lease records are omitted.
-func LeasesFromObjects(objects []*coordinationv1.Lease) []owner.Lease {
+// including exact expiry. Invalid/incomplete records and noncanonical or
+// out-of-range replica names are omitted; replicas is the exclusive index bound.
+func LeasesFromObjects(objects []*coordinationv1.Lease, replicas int) []owner.Lease {
 	result := make([]owner.Lease, 0, len(objects))
 	// Input slice length bounds the scan; the informer supplies its finite cache.
 	for _, obj := range objects {
-		lease, err := leaseObject(obj)
+		lease, err := leaseObject(obj, replicas)
 		if err != nil {
 			continue
 		}
@@ -110,13 +111,16 @@ func LeasesFromObjects(objects []*coordinationv1.Lease) []owner.Lease {
 	return result
 }
 
-func leaseObject(obj *coordinationv1.Lease) (owner.Lease, error) {
+func leaseObject(obj *coordinationv1.Lease, replicas int) (owner.Lease, error) {
 	if obj == nil || obj.Namespace != "kube-system" {
 		return owner.Lease{}, fmt.Errorf("kube lease: kube-system object required")
 	}
-	i, err := decimalIndex(obj.Name, "c001-arm-s", false)
+	i, err := decimalIndex(obj.Name, "c001-arm-s", true)
 	if err != nil {
 		return owner.Lease{}, fmt.Errorf("kube lease name: %w", err)
+	}
+	if i >= replicas {
+		return owner.Lease{}, fmt.Errorf("kube lease: replica index outside declared replicas")
 	}
 	if obj.Spec.RenewTime == nil || obj.Spec.LeaseDurationSeconds == nil || *obj.Spec.LeaseDurationSeconds <= 0 {
 		return owner.Lease{}, fmt.Errorf("kube lease: positive duration and renewTime required")

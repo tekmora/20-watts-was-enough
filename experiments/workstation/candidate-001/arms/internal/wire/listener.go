@@ -20,27 +20,30 @@ const (
 // Close interrupts Accept and closes all at most 64 admitted connections.
 // Excess connections are accepted then immediately closed by Accept.
 type Listener struct {
-	listener net.Listener
-	deadline time.Duration
-	max      int
-	mu       sync.Mutex
-	active   map[*Conn]bool
-	closed   bool
-	counters Counters
+	listener     net.Listener
+	deadline     time.Duration
+	idleDeadline time.Duration
+	max          int
+	mu           sync.Mutex
+	active       map[*Conn]bool
+	closed       bool
+	counters     Counters
 }
 
-func Listen(addr string, maxConns int, ioDeadline time.Duration) (*Listener, error) {
+// Listen uses separate frame-I/O and idle deadlines (R30(f));
+// 0 < ioDeadline <= idleDeadline <= one hour.
+func Listen(addr string, maxConns int, ioDeadline, idleDeadline time.Duration) (*Listener, error) {
 	if err := loopbackAddress(addr); err != nil {
 		return nil, fmt.Errorf("wire listen: %w", err)
 	}
-	if maxConns < 1 || maxConns > MaxConnections || ioDeadline <= 0 {
-		return nil, fmt.Errorf("wire listen: connections must be 1..64 and deadline positive")
+	if maxConns < 1 || maxConns > MaxConnections || ioDeadline <= 0 || idleDeadline < ioDeadline || idleDeadline > time.Hour {
+		return nil, fmt.Errorf("wire listen: connections must be 1..64 and 0 < I/O deadline <= idle deadline <= one hour")
 	}
 	socket, err := net.Listen("tcp4", addr)
 	if err != nil {
 		return nil, fmt.Errorf("wire listen socket: %w", err)
 	}
-	return &Listener{listener: socket, deadline: ioDeadline, max: maxConns, active: make(map[*Conn]bool)}, nil
+	return &Listener{listener: socket, deadline: ioDeadline, idleDeadline: idleDeadline, max: maxConns, active: make(map[*Conn]bool)}, nil
 }
 func loopbackAddress(addr string) error {
 	host, port, err := net.SplitHostPort(addr)
@@ -74,7 +77,7 @@ func (l *Listener) Accept(channel Channel) (*Conn, error) {
 		l.counters.refusedConnections.Add(1)
 		return nil, errors.Join(fmt.Errorf("wire accept: connection limit or closed listener"), socket.Close())
 	}
-	c := newConn(socket, channel, l.deadline, &l.counters)
+	c := newConn(socket, channel, l.deadline, l.idleDeadline, &l.counters)
 	c.release = func() { l.mu.Lock(); delete(l.active, c); l.mu.Unlock() }
 	l.active[c] = true
 	return c, nil
@@ -101,9 +104,12 @@ func (l *Listener) Close() error {
 	}
 	return nil
 }
-func Dial(ctx context.Context, addr string, channel Channel, ioDeadline time.Duration) (*Conn, error) {
-	if ctx == nil || ioDeadline <= 0 {
-		return nil, fmt.Errorf("wire dial: context and positive deadline required")
+
+// Dial uses separate frame-I/O and idle deadlines (R30(f));
+// 0 < ioDeadline <= idleDeadline <= one hour.
+func Dial(ctx context.Context, addr string, channel Channel, ioDeadline, idleDeadline time.Duration) (*Conn, error) {
+	if ctx == nil || ioDeadline <= 0 || idleDeadline < ioDeadline || idleDeadline > time.Hour {
+		return nil, fmt.Errorf("wire dial: context and 0 < I/O deadline <= idle deadline <= one hour required")
 	}
 	if err := loopbackAddress(addr); err != nil {
 		return nil, fmt.Errorf("wire dial: %w", err)
@@ -115,5 +121,5 @@ func Dial(ctx context.Context, addr string, channel Channel, ioDeadline time.Dur
 	if err != nil {
 		return nil, fmt.Errorf("wire dial socket: %w", err)
 	}
-	return newConn(socket, channel, ioDeadline, &Counters{}), nil
+	return newConn(socket, channel, ioDeadline, idleDeadline, &Counters{}), nil
 }

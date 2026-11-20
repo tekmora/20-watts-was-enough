@@ -20,16 +20,16 @@ func closeForTest(t *testing.T, c interface{ Close() error }) {
 }
 func pair(t *testing.T, ch Channel, deadline time.Duration) (*Conn, *Conn) {
 	t.Helper()
-	listener, err := Listen("127.0.0.1:0", 64, deadline)
+	listener, err := Listen("127.0.0.1:0", 64, deadline, deadline)
 	if err != nil {
 		t.Logf("loopback unavailable: %v; using net.Pipe", err)
 		left, right := net.Pipe()
-		a, b := newConn(left, ch, deadline, &Counters{}), newConn(right, ch, deadline, &Counters{})
+		a, b := newConn(left, ch, deadline, deadline, &Counters{}), newConn(right, ch, deadline, deadline, &Counters{})
 		t.Cleanup(func() { closeForTest(t, a); closeForTest(t, b) })
 		return a, b
 	}
 	t.Cleanup(func() { closeForTest(t, listener) })
-	a, err := Dial(t.Context(), listener.Addr().String(), ch, deadline)
+	a, err := Dial(t.Context(), listener.Addr().String(), ch, deadline, deadline)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,17 +81,7 @@ func TestRoundTrip(t *testing.T) {
 			if again.Type != env.Type || again.ID != env.ID || !bytes.Equal(again.Body, env.Body) {
 				t.Fatalf("got=%+v", again)
 			}
-			raw, err := json.Marshal(env)
-			if err != nil {
-				t.Fatal(err)
-			}
-			want := Traffic{Sent: 1, Received: 1, SentBytes: uint64(len(raw) + 4), ReceivedBytes: uint64(len(raw) + 4)}
-			if got := trafficFor(a.Counters(), ch); got != want {
-				t.Fatalf("client=%+v want=%+v", got, want)
-			}
-			if got := trafficFor(b.Counters(), ch); got != want {
-				t.Fatalf("server=%+v want=%+v", got, want)
-			}
+			assertRoundTripCounts(t, a, b, ch, env)
 		})
 	}
 }
@@ -253,7 +243,7 @@ func TestDuplexCounters(t *testing.T) {
 }
 func TestWriteDeadline(t *testing.T) {
 	left, right := net.Pipe()
-	a := newConn(left, ReplicaAgent, 10*time.Millisecond, &Counters{})
+	a := newConn(left, ReplicaAgent, 10*time.Millisecond, time.Second, &Counters{})
 	defer closeForTest(t, a)
 	defer closeForTest(t, right)
 	msg, err := Encode("r", Cancel{ID: "r"})
@@ -268,4 +258,134 @@ func TestWriteDeadline(t *testing.T) {
 	if !timed.Timeout() || a.Counters().ReplicaAgent.Sent != 0 {
 		t.Fatal("silent peer write did not time out")
 	}
+}
+
+func assertRoundTripCounts(t *testing.T, a, b *Conn, ch Channel, env Envelope) {
+	t.Helper()
+	raw, err := json.Marshal(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Traffic{Sent: 1, Received: 1, SentBytes: uint64(len(raw) + 4), ReceivedBytes: uint64(len(raw) + 4)}
+	if got := trafficFor(a.Counters(), ch); got != want {
+		t.Fatalf("client=%+v want=%+v", got, want)
+	}
+	if got := trafficFor(b.Counters(), ch); got != want {
+		t.Fatalf("server=%+v want=%+v", got, want)
+	}
+}
+
+func tcpPair(t *testing.T, ioDeadline, idleDeadline time.Duration) (*Conn, *Conn) {
+	t.Helper()
+	listener, err := Listen("127.0.0.1:0", 2, ioDeadline, idleDeadline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeForTest(t, listener) })
+	if err := listener.listener.(*net.TCPListener).SetDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	a, err := Dial(t.Context(), listener.Addr().String(), ReplicaAgent, ioDeadline, idleDeadline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeForTest(t, a) })
+	b, err := listener.Accept(ReplicaAgent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a, b
+}
+
+func TestIdleBeforeFrame(t *testing.T) {
+	a, b := tcpPair(t, 50*time.Millisecond, 400*time.Millisecond)
+	env, err := Encode("r", Cancel{ID: "r"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		done <- a.Send(env)
+	}()
+	got, readErr := b.Recv()
+	writeErr := <-done
+	if readErr != nil || writeErr != nil || got.Type != env.Type || got.ID != env.ID || !bytes.Equal(got.Body, env.Body) {
+		t.Fatalf("frame=%+v read=%v write=%v", got, readErr, writeErr)
+	}
+	raw, err := json.Marshal(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Traffic{Received: 1, ReceivedBytes: uint64(len(raw) + 4)}
+	if got := b.Counters().ReplicaAgent; got != want {
+		t.Fatalf("counts=%+v want=%+v", got, want)
+	}
+}
+
+func TestReadTimeoutCloses(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		prefix  []byte
+		minimum time.Duration
+	}{
+		{"idle", nil, 400 * time.Millisecond},
+		{"partial_prefix", []byte{0}, 50 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) { testReadTimeoutCloses(t, tc.prefix, tc.minimum) })
+	}
+}
+
+func testReadTimeoutCloses(t *testing.T, prefix []byte, minimum time.Duration) {
+	t.Helper()
+	a, b := tcpPair(t, 50*time.Millisecond, 400*time.Millisecond)
+	if len(prefix) != 0 {
+		if err := <-writeRaw(t, a, prefix); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deadlines := &readDeadlineConn{Conn: b.socket, want: []time.Duration{400 * time.Millisecond, 50 * time.Millisecond}}
+	if len(prefix) == 0 {
+		deadlines.want = deadlines.want[:1]
+	}
+	b.socket = deadlines
+	start := time.Now()
+	_, err := b.Recv()
+	var timed interface{ Timeout() bool }
+	if !errors.As(err, &timed) || !timed.Timeout() || time.Since(start) < minimum {
+		t.Fatalf("read error=%v elapsed=%s", err, time.Since(start))
+	}
+	if len(deadlines.want) != 0 {
+		t.Fatalf("missing read deadline calls: %v", deadlines.want)
+	}
+	b.socket = deadlines.Conn
+	if _, err := b.Recv(); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("connection not closed: %v", err)
+	}
+	want := Traffic{ReceivedBytes: uint64(len(prefix))}
+	if got := b.Counters().ReplicaAgent; got != want {
+		t.Fatalf("counts=%+v want=%+v", got, want)
+	}
+}
+
+// Observe deadline selection synchronously; scheduler delays can only shorten
+// time.Until, so the check needs no wall-clock upper bound on test execution.
+type readDeadlineConn struct {
+	net.Conn
+	want []time.Duration
+}
+
+func (c *readDeadlineConn) SetReadDeadline(deadline time.Time) error {
+	if len(c.want) == 0 {
+		return fmt.Errorf("fixture read deadline: unexpected call")
+	}
+	limit := c.want[0]
+	c.want = c.want[1:]
+	if time.Until(deadline) > limit {
+		return fmt.Errorf("fixture read deadline: exceeds %s", limit)
+	}
+	if err := c.Conn.SetReadDeadline(deadline); err != nil {
+		return fmt.Errorf("fixture read deadline: %w", err)
+	}
+	return nil
 }

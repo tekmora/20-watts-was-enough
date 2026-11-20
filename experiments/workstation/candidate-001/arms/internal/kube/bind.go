@@ -96,4 +96,4 @@ func (g *Getter) Get(ctx context.Context, ref bind.PodRef) (bind.PodState, error
 	return bind.PodState{Exists: true, NodeName: pod.Spec.NodeName}, nil
 }
 
-func validRef(ref bind.PodRef) bool { return ref.UID != "" && ref.Name != "" }
+func validRef(ref bind.PodRef) bool { return ref.UID != "" && ref.Namespace != "" && ref.Name != "" }

@@ -63,7 +63,7 @@ func TestNodeInformerEvents(t *testing.T) {
 }
 func TestLeaseInformerEvents(t *testing.T) {
 	var snapshot []owner.Lease
-	i, err := NewLeaseInformer(fake.NewSimpleClientset(), time.Second, func(ctx context.Context, l []owner.Lease) { snapshot = l })
+	i, err := NewLeaseInformer(fake.NewSimpleClientset(), 2, time.Second, func(ctx context.Context, l []owner.Lease) { snapshot = l })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestInformerInvalid(t *testing.T) {
 	if _, err := NewNodeInformer(client, 1, 0, func(context.Context, NodeEvent) {}); err == nil {
 		t.Fatal("invalid timeout")
 	}
-	if _, err := NewLeaseInformer(client, time.Second, nil); err == nil {
+	if _, err := NewLeaseInformer(client, 2, time.Second, nil); err == nil {
 		t.Fatal("nil callback")
 	}
 	i, err := NewNodeInformer(client, 1, time.Second, func(context.Context, NodeEvent) {})
@@ -169,5 +169,82 @@ func TestPodInformerReplacementUID(t *testing.T) {
 	}
 	if events[0].Kind != Deleted || events[0].Ref.UID != "uid" || events[1].Kind != Bound || events[1].Ref.UID != "new-uid" {
 		t.Fatalf("replacement=%+v", events)
+	}
+}
+
+func TestPodInformerBoundOwnership(t *testing.T) {
+	for _, tc := range []struct {
+		name, node    string
+		index, events int
+		wantNode      int
+	}{
+		{"replica", "c001-node-3", -1, 1, 3},
+		{"boundary", "c001-node-8", -1, 0, 0},
+		{"noncanonical", "c001-node-03", -1, 0, 0},
+		{"foreign", "worker-3", -1, 0, 0},
+		{"agent_foreign", "c001-node-3", 1, 0, 0},
+		{"agent_owned", "c001-node-5", 1, 1, 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var events []PodEvent
+			i, err := NewPodInformer(fake.NewSimpleClientset(), 8, tc.index, time.Second,
+				func(ctx context.Context, e PodEvent) { events = append(events, e) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			i.handler.ctx = t.Context()
+			pod := podObject()
+			pod.Spec.NodeName = tc.node
+			i.handler.OnAdd(pod, false)
+			if len(events) != tc.events {
+				t.Fatalf("events=%+v want count=%d", events, tc.events)
+			}
+			if tc.events == 1 && (events[0].Kind != Bound || events[0].Node != tc.wantNode) {
+				t.Fatalf("bound event=%+v", events[0])
+			}
+		})
+	}
+}
+
+func TestLeaseInformerReplicaBounds(t *testing.T) {
+	for _, tc := range []struct {
+		name, namespace string
+		accepted        bool
+	}{
+		{"c001-arm-s0", "kube-system", true}, {"c001-arm-s1", "kube-system", true},
+		{"c001-arm-s2", "kube-system", false}, {"c001-arm-s01", "kube-system", false},
+		{"c001-arm-s+1", "kube-system", false}, {"c001-arm-s-1", "kube-system", false},
+		{"c001-arm-s0", "default", false},
+	} {
+		t.Run(tc.namespace+"/"+tc.name, func(t *testing.T) {
+			var snapshot []owner.Lease
+			i, err := NewLeaseInformer(fake.NewSimpleClientset(), 2, time.Second,
+				func(ctx context.Context, leases []owner.Lease) { snapshot = leases })
+			if err != nil {
+				t.Fatal(err)
+			}
+			i.handler.ctx = t.Context()
+			lease := leaseObjectFixture()
+			lease.Name, lease.Namespace = tc.name, tc.namespace
+			if err := i.store.Add(lease); err != nil {
+				t.Fatal(err)
+			}
+			i.handler.OnAdd(lease, true)
+			wantCount, wantSkipped := 0, uint64(1)
+			if tc.accepted {
+				wantCount, wantSkipped = 1, 0
+			}
+			if len(snapshot) != wantCount || i.Counters().SkippedLeases != wantSkipped {
+				t.Fatalf("snapshot=%+v counts=%+v", snapshot, i.Counters())
+			}
+		})
+	}
+}
+
+func TestLeaseInformerInvalidReplicas(t *testing.T) {
+	for _, replicas := range []int{0, -1} {
+		if i, err := NewLeaseInformer(fake.NewSimpleClientset(), replicas, time.Second, func(context.Context, []owner.Lease) {}); err == nil || i != nil {
+			t.Fatalf("replicas=%d informer=%v err=%v", replicas, i, err)
+		}
 	}
 }

@@ -10,7 +10,7 @@ import (
 
 func TestListenAddresses(t *testing.T) {
 	for _, addr := range []string{"0.0.0.0:0", "localhost:0", "[::1]:0", "127.0.0.2:0", "127.0.0.1", "127.0.0.1:", "127.0.0.1:-1", "127.0.0.1:65536"} {
-		l, err := Listen(addr, 64, time.Second)
+		l, err := Listen(addr, 64, time.Second, time.Second)
 		if l != nil {
 			closeForTest(t, l)
 		}
@@ -19,12 +19,12 @@ func TestListenAddresses(t *testing.T) {
 		}
 	}
 	for _, max := range []int{0, 65, -1} {
-		if l, err := Listen("127.0.0.1:0", max, time.Second); err == nil {
+		if l, err := Listen("127.0.0.1:0", max, time.Second, time.Second); err == nil {
 			closeForTest(t, l)
 			t.Fatal("invalid limit")
 		}
 	}
-	if l, err := Listen("127.0.0.1:0", 1, 0); err == nil {
+	if l, err := Listen("127.0.0.1:0", 1, 0, time.Second); err == nil {
 		closeForTest(t, l)
 		t.Fatal("zero deadline")
 	}
@@ -49,11 +49,11 @@ func (p *pipeListener) Close() error   { close(p.closed); return nil }
 func (p *pipeListener) Addr() net.Addr { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)} }
 func limitListener(t *testing.T) (*Listener, func() net.Conn) {
 	t.Helper()
-	l, err := Listen("127.0.0.1:0", 64, time.Second)
+	l, err := Listen("127.0.0.1:0", 64, time.Second, time.Second)
 	if err != nil {
 		t.Logf("loopback unavailable: %v; using net.Pipe listener", err)
 		p := &pipeListener{queue: make(chan net.Conn, 1), closed: make(chan struct{})}
-		l = &Listener{listener: p, max: 64, deadline: time.Second, active: make(map[*Conn]bool)}
+		l = &Listener{listener: p, max: 64, deadline: time.Second, idleDeadline: time.Second, active: make(map[*Conn]bool)}
 		return l, func() net.Conn { a, b := net.Pipe(); p.queue <- b; return a }
 	}
 	return l, func() net.Conn {
@@ -125,7 +125,7 @@ func TestDialInvalid(t *testing.T) {
 		{ctx, "127.0.0.1:0", ReplicaAgent, time.Second},
 	}
 	for _, tc := range cases {
-		c, err := Dial(tc.ctx, tc.addr, tc.ch, tc.deadline)
+		c, err := Dial(tc.ctx, tc.addr, tc.ch, tc.deadline, time.Second)
 		if c != nil {
 			closeForTest(t, c)
 		}
@@ -146,5 +146,48 @@ func TestDialInvalid(t *testing.T) {
 	}
 	if c.Counters() != (Snapshot{}) {
 		t.Fatal("empty counters")
+	}
+}
+
+func TestDeadlineBounds(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		io, idle time.Duration
+		ok       bool
+	}{
+		{"equal", time.Second, time.Second, true},
+		{"hour", time.Second, time.Hour, true},
+		{"inverted", time.Second, time.Second - time.Nanosecond, false},
+		{"over_hour", time.Second, time.Hour + time.Nanosecond, false},
+		{"zero_io", 0, time.Second, false},
+		{"negative_io", -time.Second, time.Second, false},
+		{"zero_idle", time.Second, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) { testDeadlineBounds(t, tc.io, tc.idle, tc.ok) })
+	}
+}
+
+func testDeadlineBounds(t *testing.T, ioDeadline, idleDeadline time.Duration, valid bool) {
+	t.Helper()
+	l, err := Listen("127.0.0.1:0", 1, ioDeadline, idleDeadline)
+	if l != nil {
+		defer closeForTest(t, l)
+	}
+	if (err == nil) != valid {
+		t.Fatalf("listen valid=%v err=%v", valid, err)
+	}
+	if l == nil {
+		l, err = Listen("127.0.0.1:0", 1, time.Second, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer closeForTest(t, l)
+	}
+	c, err := Dial(t.Context(), l.Addr().String(), ReplicaAgent, ioDeadline, idleDeadline)
+	if c != nil {
+		defer closeForTest(t, c)
+	}
+	if (err == nil) != valid {
+		t.Fatalf("dial valid=%v err=%v", valid, err)
 	}
 }
