@@ -279,3 +279,22 @@ func TestReplicaWeightedAdvanceBeforeProbe(t *testing.T) {
 	check(t, err == nil && got[0].Node == want[0] && got[1].Node == want[1], "advanced weighted sample")
 	check(t, weightSnapshot(t, r)[0] == cfg.Weights.W0*(1-cfg.Weights.Rho), "weights did not advance before sampling")
 }
+
+func TestReplicaIdentityStorageBounds(t *testing.T) {
+	for _, field := range []string{"MaxPods", "Replicas"} {
+		for _, value := range []int{sample.MaxNodes, sample.MaxNodes + 1} {
+			t.Run(fmt.Sprintf("%s/%d", field, value), func(t *testing.T) {
+				cfg := replicaConfig(ArmA1)
+				if field == "MaxPods" {
+					cfg.MaxPods = value
+				} else {
+					cfg.Replicas = value
+				}
+				_, err := NewReplica(cfg)
+				if (err != nil) != (value > sample.MaxNodes) {
+					t.Fatalf("%s=%d: %v", field, value, err)
+				}
+			})
+		}
+	}
+}

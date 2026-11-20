@@ -7,6 +7,18 @@ the exact diff; this file records why the project changed.
 
 ### Added
 
+- Add the Candidate 001 commands c001-replica, c001-agent and
+  c001-aggregator and the runner they share. Each command validates
+  every flag before it connects and refuses a flag its arm does not use.
+  One event loop reads a bounded event queue; at most K API workers bind
+  pods, and only while the replica holds its lease. The A2 admit client
+  counts a lost agent reply as a reject and releases the agent debit.
+  The A4 aggregator listens for replicas and agents on two ports and
+  replies to each agent on that agent's own connection. A2 retries now
+  follow the same backoff schedule as the other arms. Every process runs
+  under a two-hour ceiling, refuses a cell deadline past it, and writes
+  one counters file when it stops. It is NO_RESULT development code.
+
 - Add the Candidate 001 Replica role for the arms A2, A4, A4-noctx and
   A4-nogate. A2 and every A4 variant rank candidate nodes through one
   sampling path, so the A2 versus A4 contrast isolates gate and context.

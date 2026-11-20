@@ -191,3 +191,14 @@ func TestReplicaA2BinderErrorFinishes(t *testing.T) {
 	cts := r.Counters()
 	check(t, cts.InternalErrors == 1 && cts.PendingBinderError == 1 && cts.CommitCalls == 1 && cts.Requeues == 0, "Binder error restarted: %v", cts)
 }
+
+func TestReplicaA2ElsewhereCountsAndTombstone(t *testing.T) {
+	r := testReplica(t, rankedConfig(ArmA2))
+	call := startCommit(t, r, "elsewhere", epoch())
+	done := CommitDone{Token: call.Token, Result: multibind.Result{Kind: multibind.Elsewhere}}
+	check(t, len(handle(t, r, done, epoch())) == 0, "unexpected effects")
+	counts := r.Counters()
+	check(t, counts.Elsewhere == 1 && counts.BoundByOther == 1, "elsewhere counters: %v", counts)
+	p := r.pods["elsewhere"]
+	check(t, p.tombstone && p.phase == 0 && p.call == nil, "unfinished elsewhere record: %+v", p)
+}

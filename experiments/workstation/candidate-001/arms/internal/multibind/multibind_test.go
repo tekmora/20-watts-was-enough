@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/cordanaLLM/20-watts-was-enough/experiments/workstation/candidate-001/arms/internal/agent"
+	"github.com/cordanaLLM/20-watts-was-enough/experiments/workstation/candidate-001/arms/internal/backoff"
 	"github.com/cordanaLLM/20-watts-was-enough/experiments/workstation/candidate-001/arms/internal/bind"
 	"github.com/cordanaLLM/20-watts-was-enough/experiments/workstation/candidate-001/arms/internal/res"
 )
@@ -265,19 +266,7 @@ func TestUnresolvedWatchAndCellDeadline(t *testing.T) {
 		{name: "deadline", state: bind.PodState{Exists: true}, now: epoch.Add(time.Hour), want: Pending},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p, a := setup(t)
-			b := &binding{outcomes: []bind.Outcome{{Class: bind.Timeout}}}
-			g := &getter{cause: errors.New("get failed")}
-			if result, err := Commit(context.Background(), a, b, g, p, []int{0}, 1, epoch); err != nil || result.Kind != Unresolved {
-				t.Fatalf("initial unresolved %v %v", result, err)
-			}
-			result, err := p.Observe(a, tc.state, tc.now)
-			if err != nil || result.Kind != tc.want {
-				t.Fatalf("watch %v %v", result, err)
-			}
-			if tc.want != Bound && left(t, a, 0) != unit {
-				t.Fatal("watch did not release")
-			}
+			checkUnresolvedWatchAndCellDeadline(t, tc.name, tc.state, tc.now, tc.want)
 		})
 	}
 }
@@ -401,5 +390,75 @@ func assertRejectedAttempts(t *testing.T, p *Pod, a *agent.Agent, b *binding, g 
 			t.Fatalf("retry %v", result)
 		}
 		now = result.At
+	}
+}
+
+func TestObserveUnboundRetrySchedule(t *testing.T) {
+	cases := []struct {
+		name      string
+		attempt   int
+		remaining time.Duration
+		want      Kind
+	}{
+		{"retry", 1, time.Hour, Requeue},
+		{"final_attempt", backoff.Default().MaxAttempts, time.Hour, Pending},
+		{"at_deadline", 1, 100 * time.Millisecond, Pending},
+		{"after_deadline", 1, time.Nanosecond, Pending},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			checkObserveUnboundRetrySchedule(t, tc.attempt, tc.remaining, tc.want)
+		})
+	}
+}
+
+func assertRetryAt(t *testing.T, result Result, attempt int, now time.Time) {
+	t.Helper()
+	at, pending, err := backoff.Next(attempt, now)
+	if err != nil || pending || !result.At.Equal(at) {
+		t.Fatalf("retry time: got %v want %v (%v)", result.At, at, err)
+	}
+}
+
+func checkUnresolvedWatchAndCellDeadline(t *testing.T, name string, state bind.PodState, now time.Time, want Kind) {
+	t.Helper()
+	p, a := setup(t)
+	b := &binding{outcomes: []bind.Outcome{{Class: bind.Timeout}}}
+	g := &getter{cause: errors.New("get failed")}
+	if result, err := Commit(context.Background(), a, b, g, p, []int{0}, 1, epoch); err != nil || result.Kind != Unresolved {
+		t.Fatalf("initial unresolved %v %v", result, err)
+	}
+	result, err := p.Observe(a, state, now)
+	if err != nil || result.Kind != want {
+		t.Fatalf("watch %v %v", result, err)
+	}
+	if name == "still_unbound" {
+		assertRetryAt(t, result, 1, now)
+	}
+	if want != Bound && left(t, a, 0) != unit {
+		t.Fatal("watch did not release")
+	}
+}
+
+func checkObserveUnboundRetrySchedule(t *testing.T, attempt int, remaining time.Duration, want Kind) {
+	t.Helper()
+	p, a := setup(t)
+	client := &recordingClient{Agent: a}
+	p.request.Deadline = epoch.Add(remaining)
+	p.attempt = attempt - 1
+	b := &binding{outcomes: []bind.Outcome{{Class: bind.Timeout}}}
+	got, err := Commit(context.Background(), client, b, &getter{cause: errors.New("unresolved")}, p, []int{0}, attempt, epoch)
+	if err != nil || got.Kind != Unresolved {
+		t.Fatalf("commit: %v %v", got, err)
+	}
+	got, err = p.Observe(client, bind.PodState{Exists: true}, epoch)
+	if err != nil || got.Kind != want {
+		t.Fatalf("observe: %v %v", got, err)
+	}
+	if len(client.releases) != 1 || left(t, a, 0) != unit {
+		t.Fatalf("release: %v", client.releases)
+	}
+	if want == Requeue {
+		assertRetryAt(t, got, attempt, epoch)
 	}
 }

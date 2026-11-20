@@ -71,5 +71,6 @@ func messageChannel(kind string) Channel {
 	}
 }
 func compatible(a, b Channel) bool {
-	return a == b || a == ReplicaAgent && b == AgentReplica || a == AgentReplica && b == ReplicaAgent
+	return a == b || a == ReplicaAgent && b == AgentReplica || a == AgentReplica && b == ReplicaAgent ||
+		a == AgentAggregator && b == AggregatorAgent || a == AggregatorAgent && b == AgentAggregator
 }

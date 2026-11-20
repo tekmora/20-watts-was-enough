@@ -389,3 +389,97 @@ func (c *readDeadlineConn) SetReadDeadline(deadline time.Time) error {
 	}
 	return nil
 }
+
+func aggregatorPair(t *testing.T) (*Conn, *Conn) {
+	t.Helper()
+	listener, err := Listen("127.0.0.1:0", 1, time.Second, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeForTest(t, listener) })
+	if err := listener.listener.(*net.TCPListener).SetDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	dialing, err := Dial(t.Context(), listener.Addr().String(), AgentAggregator, time.Second, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeForTest(t, dialing) })
+	accepting, err := listener.Accept(AgentAggregator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dialing, accepting
+}
+func TestAggregatorDuplex(t *testing.T) {
+	dialing, accepting := aggregatorPair(t)
+	report, err := Encode("report", AgentReport{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := Encode("code", VersionedCode{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dialing.Send(report); err != nil {
+		t.Fatal(err)
+	}
+	got, err := accepting.Recv()
+	if err != nil || got.Type != "agent_report" {
+		t.Fatalf("report: %+v %v", got, err)
+	}
+	if err := accepting.Send(code); err != nil {
+		t.Fatal(err)
+	}
+	got, err = dialing.Recv()
+	if err != nil || got.Type != "versioned_code" {
+		t.Fatalf("code: %+v %v", got, err)
+	}
+	assertAggregatorCounts(t, dialing.Counters(), accepting.Counters(), report, code)
+}
+func assertAggregatorCounts(t *testing.T, dialing, accepting Snapshot, report, code Envelope) {
+	t.Helper()
+	reportJSON, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	codeJSON, err := json.Marshal(code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	up := uint64(len(reportJSON) + 4)
+	down := uint64(len(codeJSON) + 4)
+	if dialing.AgentAggregator != (Traffic{Sent: 1, SentBytes: up}) || accepting.AgentAggregator != (Traffic{Received: 1, ReceivedBytes: up}) {
+		t.Fatalf("up counters: %+v %+v", dialing, accepting)
+	}
+	if dialing.AggregatorAgent != (Traffic{Received: 1, ReceivedBytes: down}) || accepting.AggregatorAgent != (Traffic{Sent: 1, SentBytes: down}) {
+		t.Fatalf("down counters: %+v %+v", dialing, accepting)
+	}
+}
+func TestAggregatorChannelRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		channel Channel
+		message any
+	}{
+		{"replica_code", ReplicaAggregator, VersionedCode{}},
+		{"agent_admit", AgentAggregator, Admit{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dialing, accepting := pair(t, tc.channel, time.Second)
+			env, err := Encode("refused", tc.message)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := accepting.Send(env); err == nil {
+				t.Fatal("incompatible message accepted")
+			}
+			if got := trafficFor(accepting.Counters(), tc.channel); got.Refused != 1 {
+				t.Fatalf("refusal: %+v", got)
+			}
+			if _, err := dialing.Recv(); err == nil {
+				t.Fatal("refusal left connection open")
+			}
+		})
+	}
+}

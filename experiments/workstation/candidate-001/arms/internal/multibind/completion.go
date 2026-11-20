@@ -73,7 +73,11 @@ func (p *Pod) Observe(client AgentClient, state bind.PodState, now time.Time) (R
 	if err != nil {
 		return p.last, fmt.Errorf("multibind observe: %w", err)
 	}
-	return p.complete(client, d, now), nil
+	p.complete(client, d, now)
+	if d.Status == bind.Retry {
+		return p.requeue(now)
+	}
+	return p.last, nil
 }
 
 func (p *Pod) settledAtDeadline(client AgentClient, now time.Time) (Result, bool) {

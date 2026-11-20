@@ -61,8 +61,9 @@ func loopbackAddress(addr string) error {
 func (l *Listener) Addr() net.Addr     { return l.listener.Addr() }
 func (l *Listener) Counters() Snapshot { return l.counters.Snapshot() }
 
-// Accept's channel identifies this control port; the replica/agent pair may
-// carry replies in its reverse channel. No connection-count permit is queued.
+// Accept's channel identifies this control port; replica/agent and agent/aggregator
+// connections carry replies on their reverse message channels. Replica/aggregator
+// connections carry only reports. No connection-count permit is queued.
 func (l *Listener) Accept(channel Channel) (*Conn, error) {
 	if _, err := channelIndex(channel); err != nil {
 		return nil, fmt.Errorf("wire accept: %w", err)

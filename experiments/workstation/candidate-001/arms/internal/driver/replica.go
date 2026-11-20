@@ -179,10 +179,10 @@ func validateReplica(c ReplicaConfig) error {
 	return validateRanked(c)
 }
 func validateReplicaIdentity(c ReplicaConfig) error {
-	if c.Replicas < 1 || c.Index < 0 || c.Index >= c.Replicas {
+	if c.Replicas < 1 || c.Replicas > sample.MaxNodes || c.Index < 0 || c.Index >= c.Replicas {
 		return fmt.Errorf("invalid replica identity")
 	}
-	if c.MaxPods < 1 || c.MaxCalls < 1 || nilValue(c.Random) {
+	if c.MaxPods < 1 || c.MaxPods > sample.MaxNodes || c.MaxCalls < 1 || nilValue(c.Random) {
 		return fmt.Errorf("missing random source or invalid state bounds")
 	}
 	return nil
