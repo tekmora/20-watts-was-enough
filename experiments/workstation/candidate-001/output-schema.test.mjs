@@ -1,3 +1,4 @@
+// R39/R45 harness conformance; NO_RESULT development code.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { lstat } from 'node:fs/promises';
@@ -50,4 +51,12 @@ test('schema: Ajv rejects extra, missing, negative, relabelled and incomplete su
   assert.equal(validate(negative), false);
   const fault = structuredClone(success); fault.metrics.admission_rejects = 1;
   assert.equal(validate(fault), false);
+});
+
+
+test('R39 schema: append-only arms, lease role and bounded excerpt fields', () => {
+  assert.deepEqual(schema.properties.arm.enum, ['A0', 'A1', 'A2', 'A3', 'A3f', 'A4', 'A4-noctx', 'A4-nogate']);
+  assert.deepEqual(schema.definitions.metrics.properties.lease_role.enum, ['leader', 'no-leader', 'per-replica']);
+  assert.equal(schema.properties.lease_excerpt_lines.anyOf[0].maximum, 4096);
+  assert.equal(schema.properties.lease_excerpt_sha256.anyOf[0].pattern, '^[a-f0-9]{64}$');
 });

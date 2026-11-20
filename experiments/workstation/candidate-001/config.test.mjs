@@ -1,3 +1,4 @@
+// R39/R45 harness conformance; NO_RESULT development code.
 // R38 NO_RESULT development conformance tests.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -166,4 +167,23 @@ test('R38 config fields: positive, negative and unknown-key tables', async () =>
     const c = structuredClone(config), object = path.reduce((value, key) => value[key], c); object.unknown = 1;
     assert.throws(() => validateArmConfig(c), /config/u);
   }
+});
+
+test('R45 policy: exact arm names, unfiltered create and grid-derived maximum', async () => {
+  const { validateLeasePolicy, armLeaseNames } = await import('./config.mjs');
+  assert.deepEqual(armLeaseNames(config), ['c001-arm-s0', 'c001-arm-s1', 'c001-arm-s2', 'c001-arm-s3']);
+  assert.doesNotThrow(() => validateLeasePolicy(config));
+  const changes = [
+    (c) => { c.audit_policy.rules.find((r) => r.verbs?.includes('update') && r.level === 'Request').resources[0].resourceNames.pop(); },
+    (c) => { c.audit_policy.rules.find((r) => r.verbs?.includes('update') && r.level === 'Request').resources[0].resourceNames.push('c001-arm-s4'); },
+    (c) => { c.audit_policy.rules = c.audit_policy.rules.filter((r) => !(r.level === 'Request' && r.verbs?.join() === 'create')); },
+    (c) => { c.audit_policy.rules.find((r) => r.level === 'Request' && r.verbs?.join() === 'create').resources[0].resourceNames = ['kube-scheduler']; },
+  ];
+  for (const change of changes) {
+    const c = structuredClone(config); change(c);
+    assert.throws(() => validateLeasePolicy(c), { code: 'config' });
+    assert.throws(() => validateConfig(c), { code: 'config' });
+  }
+  const smaller = structuredClone(config); smaller.grid.scenarios = [{ replicas: 2, partition: false }];
+  assert.throws(() => validateLeasePolicy(smaller), { code: 'config' });
 });

@@ -1,7 +1,9 @@
+// R39 cell-major Williams planning; NO_RESULT development code.
 import { canonicalJson } from '../lib/canonical-json.mjs';
 import { stream } from './trace.mjs';
 import { HarnessError, sha256 } from './io.mjs';
 
+// calibrationGrid: Expands the bounded geometric calibration grid.
 export function calibrationGrid(config) {
   const rule = config.calibration, rates = [];
   for (let k = 0; k < 32; k += 1) {
@@ -12,6 +14,7 @@ export function calibrationGrid(config) {
   throw new HarnessError('calibration', 'grid bound exceeded');
 }
 
+// permuteCells: Permutes cells deterministically from the block-labelled seed.
 export function permuteCells(cells, seed, blockId) {
   if (!Array.isArray(cells) || cells.length > 720 || !Number.isSafeInteger(blockId) || blockId < 0) {
     throw new HarnessError('plan', 'permutation bounds');
@@ -24,6 +27,7 @@ export function permuteCells(cells, seed, blockId) {
   return result;
 }
 
+// planCells: Builds and permutes rate/scenario cells for one block.
 export function planCells(config, { n, heterogeneity, seed }, rates = config.lambda_pods_s) {
   if (!config.grid.node_counts.includes(n) || !config.grid.heterogeneity.includes(heterogeneity)
     || !rates.length || rates.length > 32 || rates.some((v) => !(v > 0) || v > 550)) throw new HarnessError('plan', 'unfrozen rates or block');
@@ -38,7 +42,9 @@ export function planCells(config, { n, heterogeneity, seed }, rates = config.lam
   return permuteCells(cells, seed, config.grid.node_counts.indexOf(n) * 2 + Number(heterogeneity === 'heterogeneous'));
 }
 
-export function planBlocks(config, profile) {
+// planBlocks: Builds A0 diagnostics or the full paired-arm run plan.
+export function planBlocks(config, profile, { seeds: releasedSeeds } = {}) {
+  if (['development', 'confirmation'].includes(profile)) return fullBlocks(config, profile, releasedSeeds);
   if (!['calibration', 'smoke'].includes(profile)) throw new HarnessError('profile', 'only development calibration or smoke; confirmation unavailable');
   const seeds = profile === 'calibration' ? config.seeds.development : config.seeds.development.slice(0, 1);
   return seeds.map((seed) => {
@@ -61,6 +67,7 @@ function validateCalibrationRow(config, row, grid, receipt) {
   }
 }
 
+// calibrationResult: Derives eligible arrival rates from receipt-bound A0 calibration rows.
 export function calibrationResult(config, outputs, receipt) {
   if (receipt?.result_authority !== 'NO_RESULT' || receipt.profile !== 'calibration'
     || receipt.artifact !== 'candidate-001') throw new HarnessError('calibration', 'receipt identity');
@@ -81,4 +88,43 @@ export function calibrationResult(config, outputs, receipt) {
     mu0_pods_s, lambda_pods_s: config.calibration.lambda_fractions.map((f) => Math.floor(f * mu0_pods_s)),
     receipt_sha256: sha256(canonicalJson(receipt)), cells_sha256: sha256(canonicalJson(outputs)),
     config_sha256: sha256(canonicalJson({ ...config, lambda_pods_s: [null, null, null] })) };
+}
+
+// armOrder validates the configured six-symbol Williams square and rotates its row.
+export function armOrder(config, block, position, phase = 'development') {
+  const { arms, run_order: { arm_order: order } } = config;
+  if (!Array.isArray(arms) || arms.length !== 6 || new Set(arms).size !== 6 || order.rule !== 'williams-cell-major'
+    || canonicalJson(order.first_row) !== canonicalJson([0, 1, 5, 2, 4, 3])
+    || ![block, position].every((v) => Number.isSafeInteger(v) && v >= 0 && v < 720)
+    || !['development', 'confirmation'].includes(phase)) throw new HarnessError('plan', 'Williams six-symbol order');
+  const row = (block + position) % 6;
+  const result = order.first_row.map((symbol) => arms[(symbol + row) % 6]);
+  if (phase === 'development') result.push(...config.development_arms);
+  if (new Set(result).size !== result.length) throw new HarnessError('plan', 'duplicate arm');
+  return result;
+}
+
+// planRunUnits expands permuted cells into paired, uniquely named arm runs.
+export function planRunUnits(config, cells, block, phase = 'development') {
+  if (!Array.isArray(cells) || cells.length > 720) throw new HarnessError('plan', 'cell count');
+  armOrder(config, block, 0, phase);
+  const units = cells.flatMap((cell, position) => armOrder(config, block, position, phase)
+    .map((arm) => ({ id: `${arm}-${cell.id}`, arm, position, cell })));
+  if (new Set(units.map((unit) => unit.id)).size !== units.length) throw new HarnessError('plan', 'duplicate run unit');
+  return units;
+}
+
+function fullBlocks(config, phase, releasedSeeds) {
+  const seeds = phase === 'development' ? config.seeds.development : releasedSeeds;
+  if (!Array.isArray(seeds) || seeds.length !== (phase === 'development' ? 3 : config.seeds.confirmation_count)
+    || new Set(seeds).size !== seeds.length || seeds.some((s) => !Number.isSafeInteger(s) || s < 0 || s > 4294967295)
+    || (phase === 'confirmation' && seeds.some((s) => config.seeds.development.includes(s)))) {
+    throw new HarnessError('profile', 'confirmation unavailable without released seeds');
+  }
+  const blocks = config.grid.node_counts.flatMap((n) => config.grid.heterogeneity.flatMap((heterogeneity) =>
+    seeds.map((seed) => ({ n, heterogeneity, seed }))));
+  return blocks.map((block, ordinal) => {
+    const cells = planCells(config, block);
+    return { ...block, cells, ordinal, phase, run_units: planRunUnits(config, cells, ordinal, phase) };
+  });
 }

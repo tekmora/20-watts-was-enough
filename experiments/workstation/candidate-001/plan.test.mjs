@@ -1,7 +1,8 @@
+// R39/R45 harness conformance; NO_RESULT development code.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadConfig } from './config.mjs';
-import { calibrationGrid, permuteCells, planCells, planBlocks, calibrationResult } from './plan.mjs';
+import { armOrder, planRunUnits, calibrationGrid, permuteCells, planCells, planBlocks, calibrationResult } from './plan.mjs';
 import { freezeConfig } from './freeze.mjs';
 import { createExperimentExecutionReceipt } from '../lib/execution-receipt.mjs';
 import { canonicalJson } from '../lib/canonical-json.mjs';
@@ -65,4 +66,40 @@ test('calibration: incomplete, relabelled, duplicate, failed, lagged and tampere
   assert.throws(() => freezeConfig(config, { ...record, mu0_pods_s: 550 }, receipt, rows()), /does not match/);
   const frozen = freezeConfig(config, record, receipt, rows());
   assert.throws(() => freezeConfig(frozen, record, receipt, rows()), /already frozen/);
+});
+
+
+test('R39 Williams: 24 and 48 blocks balance positions and ordered carryover', () => {
+  const frozen = { ...config, lambda_pods_s: [20, 50, 90] };
+  for (const blocks of [24, 48]) {
+    const positions = Array.from({ length: 6 }, () => Object.fromEntries(config.arms.map((arm) => [arm, 0])));
+    const pairs = new Map();
+    for (let b = 0; b < blocks; b += 1) {
+      const cells = planCells(frozen, { n: 100, heterogeneity: 'homogeneous', seed: 101 });
+      const units = planRunUnits(frozen, cells, b, 'confirmation');
+      assert.equal(units.length, 90); assert.equal(new Set(units.map((u) => u.id)).size, 90);
+      for (let p = 0; p < 15; p += 1) {
+        const arms = units.slice(p * 6, p * 6 + 6).map((u) => u.arm);
+        for (let i = 0; i < 6; i += 1) positions[i][arms[i]] += 1;
+        for (let i = 0; i < 5; i += 1) { const key = `${arms[i]}:${arms[i + 1]}`; pairs.set(key, (pairs.get(key) ?? 0) + 1); }
+      }
+    }
+    assert.ok(positions.every((row) => Object.values(row).every((n) => n === blocks * 2.5)));
+    assert.equal(pairs.size, 30); assert.ok([...pairs.values()].every((n) => n === blocks * 2.5));
+  }
+});
+
+test('R39 Williams: block ordinal, development ablations and invalid orders', () => {
+  assert.deepEqual(armOrder(config, 1, 0, 'confirmation'), ['A1', 'A2', 'A0', 'A3', 'A4', 'A3f']);
+  const frozen = { ...config, lambda_pods_s: [20, 50, 90] };
+  const development = planBlocks(frozen, 'development');
+  assert.equal(development.length, 24); assert.ok(development.every((b) => b.run_units.length === 120));
+  assert.ok(development.every((b) => b.run_units[7].arm === 'A4-nogate' && b.run_units[6].arm === 'A4-noctx'));
+  const confirmation = planBlocks(frozen, 'confirmation', { seeds: [1, 2, 3, 4, 5, 6] });
+  assert.equal(confirmation.length, 48); assert.ok(confirmation.every((b) => b.run_units.length === 90));
+  for (const arms of [[...config.arms, 'A5'], ['A0', 'A1', 'A2', 'A3', 'A4', 'A4']]) {
+    assert.throws(() => armOrder({ ...config, arms }, 0, 0), { code: 'plan' });
+  }
+  const run_order = { ...config.run_order, arm_order: { rule: 'williams-cell-major', first_row: [0, 1, 2, 3, 4, 5] } };
+  assert.throws(() => armOrder({ ...config, run_order }, 0, 0), { code: 'plan' });
 });

@@ -123,22 +123,43 @@ API server accepts over-capacity Bindings and KWOK does not reject them. Any A0
 admission rejection makes the cell `harness_fault`. Pending counts created pods
 without a successful placement by 60 s, including emulated rejects.
 
-Lease coverage is the union of `[renewTime, renewTime + leaseDurationSeconds]`,
-clipped to the cell window after first acquisition. Holder changes inside the
-window count as lease losses. No acquisition gives a null leaderless time and
-a harness fault; future lease-free arms have role `no-leader` and zero. CPU
-accounting sums scheduler user/system and child ticks using VM `CLK_TCK`.
-A replica supervisor retains reaped-child counters after scheduler exit; its own
-CPU time is excluded. The isolated stock leader may exit after lease loss; its
-exit is retained and it is not restarted within the cell. R identifies the
-initially launched replicas. Unexpected replica exits fail the cell. `c` divides scheduler CPU-seconds by successful placements.
-Zero placements gives null `c`.
+`leaseMetrics` in [`audit-metrics.mjs`](audit-metrics.mjs) retains A0's `leader`
+role: lease coverage is the union of renew-to-expiry intervals after first
+acquisition, and holder changes count as losses. Missing acquisition is a
+harness fault. The other arms use the `per-replica` role; no arm uses the retained
+`no-leader` enum value.
+
+`perReplicaLeaseMetrics` counts each replica lease expiry inside the measurement
+window as a loss. Its `leaderless_s` is the duration in seconds of the union of
+bucket recovery intervals, from expiry until the next lease write or the latest
+first post-expiry exclusion recorded by the other replicas live at expiry,
+whichever occurs first. Missing rehash evidence extends recovery to the window
+end; dropped rehash entries cause `rehash_log_overflow`. The writer check in
+`computeMetrics` rejects foreign Binding writers and every write by the agent
+service account, including refused writes.
+
+CPU accounting in [`vm-run.mjs`](vm-run.mjs) sums scheduler user/system and child
+ticks using VM `CLK_TCK`. A replica supervisor retains reaped-child counters
+after scheduler exit; its own CPU time is excluded. The isolated stock leader
+may exit after lease loss; its exit is retained and it is not restarted within
+the cell. R identifies the initially launched replicas. Unexpected replica exits
+fail the cell. `c` divides scheduler CPU-seconds by successful placements; zero
+placements gives null `c`.
 
 Energy is **not measured**: the VM shares its host. `c` is a labelled CPU proxy,
 never joules. No hardware energy conversion or scientific comparison follows
 from these development outputs.
 
 ## Bounds and retained evidence
+
+The `planBlocks` and `planRunUnits` functions in [`plan.mjs`](plan.mjs) schedule
+full development blocks in cell-major Williams order, with six confirmatory
+arms followed by the two development ablations. Calibration and smoke retain
+the A0 comparator path. The development profile requires frozen arrival rates;
+confirmation planning additionally requires explicitly supplied released seeds.
+Confirmation execution remains unavailable in [`vm-run.mjs`](vm-run.mjs).
+The full-profile wall-time decision in R39 remains open; these plans do not
+change `bounds.total_wall_s`.
 
 The config freezes 180 s per cell, 1800 s setup per block, 48 h total wall time,
 zero cell retries and one VM-launch retry. Subprocesses use shell-free argv,
@@ -166,8 +187,12 @@ Failed and harness-fault cells retain `failure-audit.jsonl.gz` (error
 responses, lease writes and the last 2000 audit events) and `guest-logs.json`
 (API server and etcd log tails, with any evidence step that failed) when their
 bounded evidence steps succeed. Every collected cell retains `leases.jsonl.gz`
-with each kube-system lease audit event; more than 20000 such events fault the
-cell as `lease_excerpt_cap`. Per-cell `host_context` is the recorded covariate in the
+with each kube-system lease audit event. The `leaseExcerpt` function in
+[`evidence.mjs`](evidence.mjs) faults the cell as `lease_excerpt_cap` above
+`bounds.lease_writes_count`. Records retain the compressed excerpt digest and
+line count. The `replayLeaseMetrics` function in [`lease-replay.mjs`](lease-replay.mjs)
+checks the digest, decompresses within byte and line bounds, and verifies both
+lease metrics against the record using the retained replica counters. Per-cell `host_context` is the recorded covariate in the
 [preregistration amendment](../../candidates/001-adaptive-topology.md#cluster-placement-track), present in every cell row, including not-run cells.
 It records host 1-minute load average, CPU and I/O pressure stall information avg10
 (percent of wall time in the last 10 s), and MemAvailable in GiB at cell start and end,

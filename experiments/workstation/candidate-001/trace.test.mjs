@@ -1,3 +1,4 @@
+// R39/R45 harness conformance; NO_RESULT development code.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadConfig } from './config.mjs';
@@ -24,7 +25,7 @@ test('trace: maximum lambda and node count, seeded classes, partition boundaries
   assert.throws(() => capacityCheck(config, 550, 'heterogeneous'), /capacity/);
   assert.deepEqual(nodeSet(config, cell, 101), nodeSet(config, cell, 101));
   const p = generateTrace(config, { ...cell, replicas: 2, partition: true }, 101).trace.partition;
-  assert.deepEqual(p, { start_s: 10, end_s: 30, target: 'current-lease-holder' });
+  assert.deepEqual(p, { start_s: 10, end_s: 30, target: 'current-lease-holder', partition_target_A0: 'current-lease-holder', partition_target_later: 'replica-1' });
 });
 test('trace: bad lambda, capacity violation, unknown class, arm input refuses', () => {
   for (const lambda_pods_s of [0, -1, NaN, Infinity, 550.01]) {
@@ -41,4 +42,14 @@ test('trace: bad lambda, capacity violation, unknown class, arm input refuses', 
   const crowded = structuredClone(config); crowded.pod_classes.homogeneous[0].cpu_m = 10000;
   assert.throws(() => capacityCheck(crowded, 550), /cpu_m/);
   assert.throws(() => generateTrace({ ...config, bounds: { ...config.bounds, trace_pods_count: 1 } }, cell, 101), /trace_cap/);
+});
+
+
+test('R39 trace: A0 and A4 pair identical arm-free JSON and sha256', () => {
+  const paired = { ...cell, replicas: 2, partition: true };
+  const a0 = generateTrace(config, paired, 101, 'A0'), a4 = generateTrace(config, paired, 101, 'A4');
+  assert.equal(a0.json, a4.json); assert.equal(a0.sha256, a4.sha256);
+  assert.equal(Object.hasOwn(a0.trace, 'arm'), false);
+  assert.equal(a0.trace.partition.partition_target_A0, config.grid.partition_target_A0);
+  assert.equal(a0.trace.partition.partition_target_later, config.grid.partition_target_later);
 });

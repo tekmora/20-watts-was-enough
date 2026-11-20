@@ -1,3 +1,4 @@
+// R39/R45 harness conformance; NO_RESULT development code.
 // R38 injected guest conformance; NO_RESULT development code. No guest commands execute.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -299,4 +300,35 @@ test('R44 pre-replay membership: absent PID refused even with exit record', asyn
   const { f, events, waits } = membershipCell({ preMissing: true, recordAfter: 0 });
   await assert.rejects(runGuestCell('/trace', f), { code: 'cgroup_membership' });
   assert.ok(!events.includes('replay')); assert.deepEqual(waits, []);
+});
+
+test('R45 cleanup: all grid leases deleted, 404 accepted and 500 refused', async () => {
+  const { cleanupCell } = await import('./guest.mjs');
+  for (const code of [200, 404, 500]) {
+    const names = [], api = { request: async (method, path, _body, timeout) => {
+      assert.ok(timeout > 0);
+      if (!path.includes('/leases/')) return { code: 200, body: { items: [] } };
+      names.push(path.split('/').at(-1)); return { code };
+    } };
+    if (code === 500) await assert.rejects(cleanupCell(api, guestFake().clock, config), { code: 'cleanup' });
+    else {
+      await cleanupCell(api, guestFake().clock, config);
+      assert.deepEqual(names, ['kube-scheduler', 'c001-arm-s0', 'c001-arm-s1', 'c001-arm-s2', 'c001-arm-s3']);
+    }
+  }
+});
+test('R39 partition targets: arm selection and arm-free trace run-unit directory', async () => {
+  const { partitionTarget } = await import('./guest.mjs');
+  const partition = { partition_target_A0: config.grid.partition_target_A0, partition_target_later: config.grid.partition_target_later };
+  assert.equal(partitionTarget(config, { partition }, 'A0'), 'current-lease-holder');
+  assert.equal(partitionTarget(config, { partition }, 'A4'), 'replica-1');
+  const { f, writes } = cellFake('A1'), original = f.read;
+  f.arm = 'A4'; f.unitId = 'A4-fixture';
+  f.read = async (path) => {
+    if (path !== '/trace') return original(path);
+    const trace = JSON.parse((await original(path)).toString()); delete trace.arm;
+    return Buffer.from(JSON.stringify(trace));
+  };
+  await runGuestCell('/trace', f);
+  assert.ok(writes.some(({ path }) => path === '/opt/c001/cells/A4-fixture/replay.json'));
 });

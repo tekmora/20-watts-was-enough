@@ -1,4 +1,4 @@
-// R38 frozen arm identities and bounds; NO_RESULT development code.
+// R39/R45 frozen arm identities and bounds; NO_RESULT development code.
 import { canonicalJson } from '../lib/canonical-json.mjs';
 import { exactKeys } from '../lib/exact-keys.mjs';
 import { readBounded, sha256, HarnessError } from './io.mjs';
@@ -65,6 +65,7 @@ export function validateConfig(value, { allowEtcdStorageOverride = false } = {})
   if (!exactKeys(value, CONFIG_KEYS)) throw new HarnessError('config', 'unknown or missing configuration keys');
   if (!exactKeys(value.bounds, Object.keys(committed.bounds))) throw new HarnessError('config', 'unknown or missing bounds keys');
   validateArmConfig(value);
+  validateLeasePolicy(value);
   validateReplayBounds(value.bounds);
   validateEtcdStorage(value.cluster, value.bounds);
   validateBlockStartBounds(value.bounds);
@@ -154,4 +155,29 @@ export function validateArmConfig(value) {
   const order = value.run_order.arm_order;
   requireConfig(exactKeys(order, ['rule', 'first_row']) && order.rule === 'williams-cell-major'
     && canonicalJson(order.first_row) === canonicalJson([0, 1, 5, 2, 4, 3]), 'run_order.arm_order');
+}
+
+// armLeaseNames derives all replica lease names from the scenario grid.
+export function armLeaseNames(config) {
+  const values = config.grid?.scenarios?.map((scenario) => scenario.replicas);
+  requireConfig(Array.isArray(values) && values.length > 0 && values.length <= 32
+    && values.every((v) => integer(v, 1, 4)), 'grid replicas');
+  return Array.from({ length: Math.max(...values) }, (_, i) => `c001-arm-s${i}`);
+}
+
+// validateLeasePolicy checks R45 create coverage and the exact grid-derived update names.
+export function validateLeasePolicy(config) {
+  const rules = config.audit_policy?.rules;
+  requireConfig(Array.isArray(rules) && rules.length <= 64, 'audit_policy');
+  const leaseRules = rules.flatMap((rule, index) => (rule.resources ?? []).filter((resource) =>
+    resource.group === 'coordination.k8s.io' && resource.resources?.includes('leases'))
+    .map((resource) => ({ rule, resource, index })));
+  const creates = leaseRules.find(({ rule, resource }) => rule.level === 'Request'
+    && canonicalJson(rule.verbs ?? null) === canonicalJson(['create'])
+    && canonicalJson(rule.namespaces ?? null) === canonicalJson(['kube-system']) && !Object.hasOwn(resource, 'resourceNames'));
+  const updates = leaseRules.find(({ rule }) => rule.level === 'Request' && rule.verbs?.includes('update')
+    && canonicalJson(rule.namespaces ?? null) === canonicalJson(['kube-system']));
+  requireConfig(creates && updates && creates.index < updates.index, 'audit_policy lease create rule');
+  const expected = ['kube-scheduler', ...armLeaseNames(config)];
+  requireConfig(canonicalJson(updates.resource.resourceNames ?? null) === canonicalJson(expected), 'audit_policy lease names');
 }

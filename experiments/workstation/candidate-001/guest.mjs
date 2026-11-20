@@ -1,7 +1,8 @@
-// R38 guest arm launch and accounting; NO_RESULT development code.
+// R39/R45 guest arm launch and accounting; NO_RESULT development code.
 import { chmod, chown, stat, rm, copyFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { armPorts, loadConfig } from './config.mjs';
+import { armLeaseNames, armPorts, loadConfig } from './config.mjs';
+import { traceIdentity } from './trace.mjs';
 import { readBounded, writeExclusive, deadline, HarnessError } from './io.mjs';
 import { startBounded, runBounded, stderrTail } from './process.mjs';
 import { kubeTransport, createNodes, replayTrace, realClock } from './replay.mjs';
@@ -21,7 +22,8 @@ async function guestApi(bounds) {
   return kubeTransport(JSON.parse((await readBounded(`${VM_ROOT}/kubeconfig.json`, 1048576)).toString('utf8')), { bounds });
 }
 
-async function cleanupCell(api, clock = realClock) {
+// cleanupCell gives every arm the same empty pod and lease state before replay.
+export async function cleanupCell(api, clock = realClock, config) {
   const deleted = await api.request('DELETE', '/api/v1/namespaces/default/pods', {
     apiVersion: 'v1', kind: 'DeleteOptions', gracePeriodSeconds: 0 }, 10000);
   if (deleted.code !== 200) throw new HarnessError('cleanup', 'deletecollection failed');
@@ -32,8 +34,10 @@ async function cleanupCell(api, clock = realClock) {
     if (attempt === 59 || clock.now() >= end) throw new HarnessError('cleanup_timeout', 'pods remain after 60 s');
     await clock.wait(Math.min(1000, Math.max(0, end - clock.now())));
   }
-  const lease = await api.request('DELETE', '/apis/coordination.k8s.io/v1/namespaces/kube-system/leases/kube-scheduler', undefined, 10000);
-  if (![200, 404].includes(lease.code)) throw new HarnessError('cleanup', 'lease delete failed');
+  for (const name of ['kube-scheduler', ...armLeaseNames(config)]) {
+    const lease = await api.request('DELETE', `/apis/coordination.k8s.io/v1/namespaces/kube-system/leases/${name}`, undefined, 10000);
+    if (![200, 404].includes(lease.code)) throw new HarnessError('cleanup', 'lease delete failed');
+  }
 }
 
 const guestEffects = Object.freeze({ run: command, read: readBounded, write: writeExclusive,
@@ -180,7 +184,6 @@ function validateReplicaInvocation(replica, pidFile) {
 }
 
 // runReplica retains the A0 scheduler runner and its reaped child tick sums.
-
 export async function runReplica(replica, pidFile, dependencies = {}) {
   const e = { ...guestEffects, start: startBounded, ...dependencies };
   const { run, start, write } = e, clock = { ...realClock, ...e.clock };
@@ -302,7 +305,7 @@ async function observeCell(trace, directory, config, e, state, cgroupRoot) {
   const version = (await e.run('systemd', ['--version'])).stdout.toString().split('\n')[0];
   if (!/^systemd 257(?:[ .(]|$)/u.test(version)) throw new HarnessError('cgroup_setup', 'systemd version requires source review');
   const group = await e.setupGroup(cgroupRoot);
-  state.api = await e.api(config.bounds); const api = state.api; await e.cleanup(api, e.clock);
+  state.api = await e.api(config.bounds); const api = state.api; await e.cleanup(api, e.clock, config);
   state.offset = (await e.stat(`${VM_ROOT}/audit.jsonl`)).size;
   state.schedulers = arm === 'A0' ? await e.startA0(trace.cell.replicas, directory, config, e)
     : await e.startArm(trace, directory, config, e);
@@ -326,8 +329,10 @@ async function observeCell(trace, directory, config, e, state, cgroupRoot) {
 // runGuestCell executes one run unit with injected guest, process, clock and cgroup effects.
 export async function runGuestCell(tracePath, dependencies = {}) {
   const e = { ...cellEffects, ...dependencies }, config = dependencies.config ?? await guestConfig();
-  const trace = JSON.parse((await e.read(tracePath, 67108864)).toString());
-  const directory = `${VM_ROOT}/cells/${trace.cell.id}`;
+  const trace = guestRunTrace(JSON.parse((await e.read(tracePath, 67108864)).toString()), config, dependencies.arm);
+  const unitId = dependencies.unitId ?? trace.cell.id;
+  if (!/^[A-Za-z0-9-]{1,64}$/u.test(unitId)) throw new HarnessError('arm', 'run unit id');
+  const directory = `${VM_ROOT}/cells/${unitId}`;
   await e.mkdir(directory); await e.mode(directory, 0o1777);
   const etcdStart = await e.etcdOffset();
   const state = { api: null, offset: null, schedulers: null };
@@ -350,13 +355,13 @@ async function setupGuestNodes(path) {
   try { return await createNodes(nodes, api); } finally { api.close(); }
 }
 
-function guestCell(path) {
-  if (!/^\/opt\/c001\/traces\/[a-z0-9-]{1,48}\.json$/u.test(path)) throw new HarnessError('guest_cli', 'trace path');
-  return runGuestCell(path);
+function guestCell(path, arm, unitId) {
+  if (!/^\/opt\/c001\/traces\/[A-Za-z0-9-]{1,64}\.json$/u.test(path)) throw new HarnessError('guest_cli', 'trace path');
+  return runGuestCell(path, { arm, unitId });
 }
 
 function removeRaw(path) {
-  if (!/^\/opt\/c001\/cells\/[a-z0-9-]{1,48}$/u.test(path)) throw new HarnessError('guest_cli', 'cell path');
+  if (!/^\/opt\/c001\/cells\/[A-Za-z0-9-]{1,64}$/u.test(path)) throw new HarnessError('guest_cli', 'cell path');
   return io(() => rm(`${path}/raw.jsonl`));
 }
 
@@ -366,7 +371,7 @@ async function main(argv) {
   const operations = { configure: configureGuest, 'setup-nodes': () => setupGuestNodes(arg),
     'storage-prepare': async () => prepareEtcdStorage(await guestConfig()),
     'storage-verify': async () => verifyEtcdStorage(await guestConfig()),
-    cell: () => guestCell(arg), 'arm-runner': () => runArm(arg, Number(extra), argv[3]), replica: () => runReplica(Number(arg), extra), 'remove-raw': () => removeRaw(arg) };
+    cell: () => guestCell(arg, extra, argv[3]), 'arm-runner': () => runArm(arg, Number(extra), argv[3]), replica: () => runReplica(Number(arg), extra), 'remove-raw': () => removeRaw(arg) };
   if (!Object.hasOwn(operations, mode)) throw new HarnessError('guest_cli', 'unknown command');
   return operations[mode]();
 }
@@ -374,7 +379,7 @@ async function main(argv) {
 // reportGuestFailure preserves the guest fault classification without exposing configuration.
 export async function reportGuestFailure(argv, error, { write = writeExclusive } = {}) {
   const code = error.code ?? 'guest_failure';
-  const match = argv[1]?.match(/^\/opt\/c001\/traces\/([a-z0-9-]{1,48})\.json$/u);
+  const match = argv[1]?.match(/^\/opt\/c001\/traces\/([A-Za-z0-9-]{1,64})\.json$/u);
   if (argv[0] === 'cell' && match) {
     try { await write(`${VM_ROOT}/failure-${match[1]}.json`, JSON.stringify({
       schema: 2, code, cause_code: error.cause?.code ?? null, detail: typeof error.detail === 'string' ? error.detail.slice(0, 1024) : null })); }
@@ -495,7 +500,7 @@ async function readLaunch(pidFile, e) {
 // runArm holds the same live-parent tick accounting boundary as runReplica.
 export async function runArm(role, index, pidFile, dependencies = {}) {
   const e = { ...guestEffects, start: startBounded, parentPid: process.pid, ...dependencies };
-  const safePath = /^\/opt\/c001\/cells\/[a-z0-9-]{1,48}\/(?:replica-[1-4]|agent-[0-3]|aggregator-0)\.pid$/u;
+  const safePath = /^\/opt\/c001\/cells\/[A-Za-z0-9-]{1,64}\/(?:replica-[1-4]|agent-[0-3]|aggregator-0)\.pid$/u;
   if (!safePath.test(pidFile) || !pidFile.endsWith(`/${role}-${index}.pid`)) throw new HarnessError('arm_runner', 'invalid runner invocation');
   const plan = await readLaunch(pidFile, e), position = plan.findIndex((u) => u.role === role && u.index === index), unit = plan[position];
   if (!unit || unit.pidFile !== pidFile) throw new HarnessError('arm_runner', 'runner absent from launch plan');
@@ -510,4 +515,22 @@ export async function runArm(role, index, pidFile, dependencies = {}) {
   for (let step = 0; step < 1800; step += 1) await e.clock.wait(100);
   worker.stop(); const error = await outcome;
   if (error) throw new HarnessError('arm_runner', 'exit recording failed', { cause: error });
+}
+
+// partitionTarget selects the recorded arm-specific target without changing trace bytes.
+export function partitionTarget(config, trace, arm) {
+  if (!trace.partition) return null;
+  const key = arm === 'A0' ? 'partition_target_A0' : 'partition_target_later';
+  const target = trace.partition[key];
+  if (target !== config.grid[key]) throw new HarnessError('partition', 'trace partition target mismatch');
+  return target;
+}
+
+function guestRunTrace(stored, config, requestedArm) {
+  const arm = requestedArm ?? stored.arm ?? 'A0';
+  if (![...config.arms, ...config.development_arms].includes(arm)) throw new HarnessError('arm', 'unknown run arm');
+  const trace = { ...stored, arm, phase: stored.phase ?? 'development', trace_id: stored.trace_id ?? traceIdentity(config, stored.cell),
+    scenario: stored.scenario ?? config.grid.scenarios.findIndex((s) => s.replicas === stored.cell.replicas && s.partition === stored.cell.partition) };
+  if (trace.partition) trace.partition = { ...trace.partition, target: partitionTarget(config, trace, arm) };
+  return trace;
 }

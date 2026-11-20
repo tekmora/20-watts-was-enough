@@ -1,3 +1,4 @@
+// R45 bounded single-store lease evidence; NO_RESULT development code.
 import { createReadStream, createWriteStream } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -5,6 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import { createGzip } from 'node:zlib';
 import { deadline, writeExclusive, HarnessError } from './io.mjs';
 import { hashFile } from './files.mjs';
+import committed from './harness.config.json' with { type: 'json' };
 import { ETCD_LOG } from './host-context.mjs';
 import { VM_ROOT, VM_NODE, GUEST } from './vm-config.mjs';
 
@@ -45,12 +47,14 @@ async function compressed(target, lines) {
   }
 }
 
-export async function leaseExcerpt(raw, target, cap) {
+// leaseExcerpt: Retains verbatim kube-system lease events within the configured line cap.
+export async function leaseExcerpt(raw, target, cap, lineCap = committed.bounds.lease_writes_count) {
+  if (!Number.isSafeInteger(lineCap) || lineCap < 1 || lineCap > 4096) throw new HarnessError('lease_excerpt_cap', 'invalid lease line bound');
   let count = 0;
   async function* lines() {
     for await (const { line, event } of auditLines(raw, cap)) {
       if (!isLease(event)) continue;
-      if (++count > 20000) throw new HarnessError('lease_excerpt_cap', 'lease excerpt exceeds 20000 lines');
+      if (++count > lineCap) throw new HarnessError('lease_excerpt_cap', 'lease excerpt exceeds bounds.lease_writes_count');
       yield line;
     }
   }
@@ -58,6 +62,7 @@ export async function leaseExcerpt(raw, target, cap) {
   return { lease_excerpt_sha256: (await hashFile(target, cap + 1048576)).sha256, lease_excerpt_lines: count };
 }
 
+// failureExcerpt: Retains bounded audit errors, lease writes and the final event tail.
 export async function failureExcerpt(raw, target, cap) {
   const selected = new Set(), tail = Array(2000), errors = new Set(), writes = new Set(); let total = 0;
   for await (const { event, index } of auditLines(raw, cap)) {
@@ -83,6 +88,7 @@ export async function failureExcerpt(raw, target, cap) {
   await compressed(target, lines());
 }
 
+// removeCellRaw: Removes only the collected run unit raw audit segment.
 export async function removeCellRaw(context, cell, directory) {
   try { await deadline(() => rm(resolve(directory, 'raw.jsonl'), { force: true }), 30000, 'remove raw segment'); }
   finally {
@@ -101,6 +107,7 @@ async function pullFailureRaw(context, cell, raw) {
   await hashFile(raw, context.config.bounds.audit_segment_bytes);
 }
 
+// failureEvidence: Collects bounded failure artifacts without replacing the original failure.
 export async function failureEvidence(context, cell, directory) {
   const evidence_errors = [], raw = resolve(directory, 'raw.jsonl');
   const attempt = async (label, operation) => {

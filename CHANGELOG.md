@@ -7,6 +7,16 @@ the exact diff; this file records why the project changed.
 
 ### Added
 
+- Plan and record the Candidate 001 arms per run unit. Development
+  blocks run the six confirmatory arms of each cell in Williams order,
+  followed by the two development ablations, over one arm-free trace
+  per cell. Records name the arm, the partition target used and the
+  lease excerpt digest, and the arms report per-replica lease losses
+  and leaderless time. A writer check faults any foreign Binding writer
+  and any write by the agent service account, and a replay function
+  recomputes the lease metrics from the retained excerpt. It is
+  NO_RESULT development code.
+
 - Add the Candidate 001 guest launch for the arms. The guest starts four
   agents, the replicas of each arm and, for A4, the aggregator through
   the same runner A0 uses, gives each agent its own service-account

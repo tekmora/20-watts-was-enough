@@ -1,4 +1,4 @@
-// R38 arm binary preflight, counters pull and delegated guest scope; NO_RESULT development code.
+// R39/R45 arm binary preflight, counters pull and delegated guest scope; NO_RESULT development code.
 import { mkdir } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,8 +28,8 @@ import { deadline, readBounded, writeExclusive, sha256, HarnessError } from './i
 export function parseArgs(argv) {
   if (![4, 6].includes(argv.length) || argv[0] !== '--profile' || argv[2] !== '--out'
     || (argv.length === 6 && (argv[4] !== '--etcd-storage' || !['disk', 'tmpfs'].includes(argv[5])))
-    || !['calibration', 'smoke'].includes(argv[1]) || !argv[3]) {
-    throw new HarnessError('cli', '--profile calibration|smoke --out <new-directory> [--etcd-storage disk|tmpfs]; confirmation unavailable without freeze and seed release');
+    || !['calibration', 'smoke', 'development'].includes(argv[1]) || !argv[3]) {
+    throw new HarnessError('cli', '--profile calibration|smoke|development --out <new-directory> [--etcd-storage disk|tmpfs]; confirmation unavailable without freeze and seed release');
   }
   return { profile: argv[1], out: resolve(argv[3]), ...(argv.length === 6 ? { etcdStorage: argv[5] } : {}) };
 }
@@ -110,7 +110,7 @@ async function saveCellFailure(error, context, block, planned, diagnostic, save)
 async function runCells(block, context, cell, save) {
   const { config, clock } = context;
   let healthy = true;
-  for (const planned of block.cells) {
+  for (const planned of block.run_units ?? block.cells) {
     const remaining = context.end - clock.now();
     if (!healthy || remaining < config.bounds.cell_wall_s * 1000) {
       await save(context, block, planned, { host_context: hostContext(context.blockStart, null) },
@@ -148,7 +148,7 @@ async function attemptBlock(block, context, operations) {
   } catch (error) {
     if (ready) throw error;
     reportFailure(block.id ?? `n${block.n}-${block.heterogeneity}-seed${block.seed}`, error);
-    for (const planned of block.cells) await save(context, block, planned,
+    for (const planned of block.run_units ?? block.cells) await save(context, block, planned,
       { host_context: hostContext(context.blockStart, null) }, 'not_run', errorReason(error));
     return { ready, reason: errorReason(error) };
   }
@@ -164,7 +164,7 @@ export async function runBlock(block, context, operations = {}) {
   if (refusal !== null) {
     reportFailure(block.id ?? `n${block.n}-${block.heterogeneity}-seed${block.seed}`, new HarnessError('host_contention', refusal));
     const save = operations.save ?? saveCell;
-    for (const planned of block.cells) await save(context, block, planned,
+    for (const planned of block.run_units ?? block.cells) await save(context, block, planned,
       { host_context: hostContext(start, null) }, 'not_run', 'host_contention');
     return { ready: false, reason: 'host_contention' };
   }
@@ -187,10 +187,11 @@ export async function collectCell(context, cell, directory, dependencies = {}) {
   const counters = await e.counters(context, cell, directory, replay);
   const events = await e.audit(rawPath, { byteCap: context.config.bounds.audit_segment_bytes });
   let excerpt = { lease_excerpt_sha256: null, lease_excerpt_lines: null }, leaseFault = false;
-  try { excerpt = await e.excerpt(rawPath, resolve(directory, 'leases.jsonl.gz'), context.config.bounds.audit_segment_bytes); }
+  try { excerpt = await e.excerpt(rawPath, resolve(directory, 'leases.jsonl.gz'), context.config.bounds.audit_segment_bytes,
+    context.config.bounds.lease_writes_count); }
   catch (error) { if (error.code !== 'lease_excerpt_cap') throw error; leaseFault = true; }
   await e.write(resolve(directory, 'raw-segment.json'), canonicalJson({ ...raw, ...excerpt }));
-  return { replay, events, raw, leaseFault, counters };
+  return { replay, events, raw, leaseFault, counters, excerpt };
 }
 
 async function failedReplayCount(context, diagnostic) {
@@ -224,59 +225,66 @@ export async function raiseGuestFailure(context, cell, directory, original) {
   throw error;
 }
 
-async function executeCell(context, block, cell) {
-  const directory = resolve(context.directory, 'cells', `${block.seed}-${cell.id}`);
+async function executeCell(context, block, unit) {
+  const cell = unit.cell ?? unit;
+  context = { ...context, arm: unit.arm ?? 'A0' };
+  const directory = resolve(context.directory, 'cells', `${block.seed}-${unit.id}`);
   await deadline(() => mkdir(directory), 30000, 'cell directory');
   const generated = generateTrace(context.config, cell, block.seed);
   const path = resolve(directory, 'trace.json'); await writeExclusive(path, generated.json);
-  const remote = `${VM_ROOT}/traces/${cell.id}.json`;
+  const remote = `${VM_ROOT}/traces/${unit.id}.json`;
   await context.runner('incus', ['file', 'push', '-p', path, `${context.name}${remote}`], { timeoutMs: 30000 });
   await context.runner('incus', ['exec', context.name, '--', 'sha256sum', '--check', '-'],
     { timeoutMs: 30000, input: `${generated.sha256}  ${remote}\n` });
   const diagnostic = context.diagnostic ?? {};
-  Object.assign(diagnostic, { directory, cellId: cell.id, start: await context.sample(), started: true });
+  Object.assign(diagnostic, { directory, cellId: unit.id, start: await context.sample(), started: true });
   try {
     try {
       await context.runner('incus', ['exec', context.name, '--', 'systemd-run', '--scope', '--quiet', '--collect', '--unit',
-        `c001-run-${context.runId}-${block.seed}-${cell.id}`, '-p', 'Delegate=yes', '--', VM_NODE, GUEST, 'cell', remote],
+        `c001-run-${context.runId}-${block.seed}-${unit.id}`, '-p', 'Delegate=yes', '--', VM_NODE, GUEST, 'cell', remote, context.arm, unit.id],
         { timeoutMs: context.config.bounds.cell_wall_s * 1000 });
     } finally { diagnostic.end = await context.sample(); }
   } catch (error) {
     if (error.code !== 'subprocess_exit') throw error;
-    await raiseGuestFailure(context, cell, directory, error);
+    await raiseGuestFailure(context, unit, directory, error);
   }
-  return finishCell(context, block, cell, directory, generated, diagnostic);
+  return finishCell(context, block, unit, directory, generated, diagnostic);
 }
 
-async function finishCell(context, block, cell, directory, generated, diagnostic) {
-  const { replay, events, raw, leaseFault } = await collectCell(context, cell, directory);
+async function finishCell(context, block, unit, directory, generated, diagnostic) {
+  const cell = unit.cell ?? unit, arm = unit.arm ?? 'A0';
+  const { replay, events, raw, leaseFault, counters, excerpt } = await collectCell(context, { ...cell, id: unit.id }, directory);
   diagnostic.etcdCount = validSlowCount(replay.etcd_slow_apply_count);
   diagnostic.replay = replay;
   const result = computeMetrics(events, { trace: generated.trace, placements: replay.placements, expectedCreates: replay.created_names,
-    start_ns: timestampNs(replay.start_timestamp), end_ns: timestampNs(replay.end_timestamp) });
+    start_ns: timestampNs(replay.start_timestamp), end_ns: timestampNs(replay.end_timestamp), arm,
+    rehashLogs: counters.filter(({ record }) => record.command === 'c001-replica') });
   Object.assign(result.metrics, armCpuCost(replay.before, replay.after, result.metrics.successful_placements));
   if (leaseFault) { result.metrics.status = 'harness_fault'; result.metrics.faults.push('lease_excerpt_cap'); }
   await writeExclusive(resolve(directory, 'pods.jsonl.gz'), gzipSync(result.records.map((r) => canonicalJson(r)).join('\n') + '\n'));
-  const payload = { metrics: result.metrics, replay: { send_lag_p99_ms: replay.send_lag_p99_ms,
+  const payload = { ...excerpt, ...aggregateCounters(counters), metrics: result.metrics, replay: { send_lag_p99_ms: replay.send_lag_p99_ms,
     replay_lag: replay.replay_lag }, host_context: hostContext(diagnostic.start, diagnostic.end, diagnostic.etcdCount, replay),
     raw_segment_sha256: raw.sha256, audit_offset_bytes: replay.audit_offset,
     raw_segment_bytes: raw.bytes, trace_sha256: generated.sha256 };
   const reason = leaseFault ? 'lease_excerpt_cap' : 'audit_consistency_or_admission_fault';
   if (result.metrics.status === 'harness_fault') return { payload, status: 'harness_fault', reason };
-  await removeCellRaw(context, cell, directory);
-  return saveCell(context, block, cell, payload, 'completed', null);
+  await removeCellRaw(context, unit, directory);
+  return saveCell(context, block, unit, payload, 'completed', null);
 }
 
 // saveCell enforces the bounded NO_RESULT VM execution boundary.
-export async function saveCell(context, block, cell, payload, status, reason) {
+export async function saveCell(context, block, unit, payload, status, reason) {
+  const cell = unit.cell ?? unit, arm = unit.arm ?? 'A0';
   if (context.signal?.aborted) throw new HarnessError('cancelled', 'late cell write refused');
   const record = { schema: 1, artifact: 'candidate-001', authority: 'NO_RESULT', run_id: context.runId,
-    cell_id: cell.id, arm: 'A0', phase: 'development', seed: block.seed, cell, status, reason,
+    cell_id: unit.id, arm, phase: 'development', seed: block.seed, cell, status, reason,
     config_sha256: context.configHash, receipt_sha256: context.receiptHash,
     trace_sha256: null, raw_segment_sha256: null, raw_segment_bytes: null, audit_offset_bytes: null,
-    metrics: null, replay: null, host_context: hostContext(context.blockStart, null), ...payload };
-  const path = resolve(context.directory, `${block.seed}-${cell.id}.metrics.json`);
-  assertCandidate001Cell(record);
+    lease_excerpt_sha256: null, lease_excerpt_lines: null, message_counts: null, message_bytes: null, rehash_passes: null,
+    partition_target: cell.partition ? context.config.grid[arm === 'A0' ? 'partition_target_A0' : 'partition_target_later'] : null,
+    metrics: null, replay: null, host_context: hostContext(context.blockStart, null), ...payload, arm };
+  const path = resolve(context.directory, `${block.seed}-${unit.id}.metrics.json`);
+  assertCandidate001Cell(record, context.config);
   await writeExclusive(path, canonicalJson(record));
   context.outputs.push(record);
   return record;
@@ -313,7 +321,7 @@ export async function runProfile({ profile, out, etcdStorage }, operations) {
     }
     catch (error) {
       const payload = { host_context: hostContext(await sample(), null) };
-      for (const block of blocks) for (const cell of block.cells) await saveCell(context, block, cell, payload, 'not_run', errorReason(error));
+      for (const block of blocks) for (const cell of block.run_units ?? block.cells) await saveCell(context, block, cell, payload, 'not_run', errorReason(error));
       return { receipt, outputs };
     }
     const sourceEntries = await sourceEntriesFromManifest(out);
@@ -479,4 +487,26 @@ export function armCpuCost(before, after, successes) {
     total += cpuCost(before.slice(index, index + 8), after.slice(index, index + 8), successes).scheduler_cpu_s;
   }
   return { scheduler_cpu_s: total, c: successes === 0 ? null : total / successes };
+}
+
+// aggregateCounters sums each wire channel once per process and replica rehash passes.
+export function aggregateCounters(counters) {
+  if (!Array.isArray(counters) || counters.length > 9) throw new HarnessError('counters_missing', 'counter aggregate cap');
+  const channels = ['ReplicaAgent', 'AgentReplica', 'ReplicaAggregator', 'AgentAggregator', 'AggregatorAgent'];
+  const message_counts = Object.fromEntries(channels.map((channel) => [channel, { sent: 0, received: 0, refused: 0 }]));
+  const message_bytes = Object.fromEntries(channels.map((channel) => [channel, { sent: 0, received: 0 }]));
+  let rehash_passes = 0;
+  for (const { record } of counters) {
+    if (record.command === 'c001-replica') rehash_passes += record.role.rehash_passes;
+    for (const snapshot of Object.values(record.wire)) {
+      for (const channel of channels) {
+        const value = snapshot[channel], counts = message_counts[channel], bytes = message_bytes[channel];
+        counts.sent += value.Sent; counts.received += value.Received; counts.refused += value.Refused;
+        bytes.sent += value.SentBytes; bytes.received += value.ReceivedBytes;
+      }
+    }
+  }
+  const values = [rehash_passes, ...Object.values(message_counts).flatMap(Object.values), ...Object.values(message_bytes).flatMap(Object.values)];
+  if (!values.every((v) => Number.isSafeInteger(v) && v >= 0)) throw new HarnessError('counters_missing', 'counter aggregate overflow');
+  return { message_counts, message_bytes, rehash_passes };
 }

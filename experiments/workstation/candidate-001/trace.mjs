@@ -1,9 +1,11 @@
+// R39 arm-free paired traces; NO_RESULT development code.
 import { LabelSeededPcg64Dxsm } from '../lib/pcg64-dxsm.mjs';
 import { formatStreamPreimage, formatSeedHex, uint32SeedBytes } from '../lib/stream-seed.mjs';
 import { canonicalJson } from '../lib/canonical-json.mjs';
 import { exactKeys } from '../lib/exact-keys.mjs';
 import { sha256, HarnessError } from './io.mjs';
 
+// stream: Creates a phase- and scope-labelled deterministic random stream.
 export function stream(seed, scope, canonicalId = '0', phase = 'development') {
   if (!['nodes', 'arrivals', 'classes', 'lifetimes', 'order', 'analysis', 'probe', 'shard'].includes(scope)) {
     throw new HarnessError('trace', 'unknown stream scope');
@@ -27,6 +29,7 @@ function drawClass(classes, rng) {
   return classes.at(-1);
 }
 
+// validateCell: Validates the frozen cell identity, scenario and workload capacity.
 export function validateCell(config, cell) {
   const keys = ['id', 'n', 'heterogeneity', 'lambda_pods_s', 'replicas', 'partition'];
   if (!exactKeys(cell, keys) || !/^[a-z0-9-]{1,48}$/u.test(cell.id)) throw new HarnessError('trace', 'cell identity');
@@ -41,6 +44,7 @@ export function validateCell(config, cell) {
   return cell;
 }
 
+// capacityCheck: Checks the reference-node workload capacity boundary.
 export function capacityCheck(config, lambda, heterogeneity = 'homogeneous') {
   if (!Number.isFinite(lambda) || lambda <= 0) throw new HarnessError('capacity', 'bad lambda');
   const node = config.node_classes.homogeneous[0];
@@ -58,6 +62,7 @@ export function capacityCheck(config, lambda, heterogeneity = 'homogeneous') {
   return true;
 }
 
+// nodeSet: Generates the seeded allocatable node resources.
 export function nodeSet(config, { n, heterogeneity }, seed) {
   if (!config.grid.node_counts.includes(n)) throw new HarnessError('trace', 'node count');
   const classes = config.node_classes[heterogeneity];
@@ -70,10 +75,10 @@ export function nodeSet(config, { n, heterogeneity }, seed) {
   });
 }
 
+// generateTrace: Generates canonical arm-free workload bytes and their digest.
 export function generateTrace(config, cell, seed) {
   validateCell(config, cell);
-  const id = String(config.grid.node_counts.indexOf(cell.n) * 100000
-    + (cell.heterogeneity === 'heterogeneous' ? 50000 : 0) + Math.round(cell.lambda_pods_s * 10));
+  const id = String(traceIdentity(config, cell));
   const arrivals = stream(seed, 'arrivals', id);
   const classes = stream(seed, 'classes', id);
   const lifetimes = stream(seed, 'lifetimes', id);
@@ -91,8 +96,15 @@ export function generateTrace(config, cell, seed) {
   if (pods.length === config.bounds.trace_pods_count) throw new HarnessError('trace_cap', 'pod trace exhausted');
   const partition = cell.partition ? { start_s: config.grid.partition_start_s,
     end_s: config.grid.partition_start_s + config.grid.partition_duration_s,
-    target: config.grid.partition_target_A0 } : null;
+    target: config.grid.partition_target_A0, partition_target_A0: config.grid.partition_target_A0,
+    partition_target_later: config.grid.partition_target_later } : null;
   const trace = { schema: 1, seed, cell, nodes: nodeSet(config, cell, seed), pods, partition };
   const json = canonicalJson(trace);
   return { trace, json, sha256: sha256(json) };
+}
+
+// traceIdentity supplies the same numerical stream identity to generation and arm launch.
+export function traceIdentity(config, cell) {
+  return config.grid.node_counts.indexOf(cell.n) * 100000
+    + (cell.heterogeneity === 'heterogeneous' ? 50000 : 0) + Math.round(cell.lambda_pods_s * 10);
 }

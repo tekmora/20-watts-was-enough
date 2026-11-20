@@ -1,3 +1,4 @@
+// R39 per-replica lease and Binding writer metrics; NO_RESULT development code.
 import { createReadStream } from 'node:fs';
 import { percentile } from '../lib/percentile.mjs';
 import { HarnessError } from './io.mjs';
@@ -5,6 +6,7 @@ import { HarnessError } from './io.mjs';
 const DEFAULT_LIMITS = { byteCap: 4294967296, lineCap: 1048576, eventCap: 2000000, timeoutMs: 30000 };
 const STAGES = new Set(['RequestReceived', 'ResponseStarted', 'ResponseComplete', 'Panic']);
 
+// timestampNs: Parses canonical audit wall time with nanosecond precision.
 export function timestampNs(text) {
   const match = typeof text === 'string' && text.match(/^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?Z$/u);
   if (!match || !Number.isFinite(Date.parse(`${match[1]}Z`))
@@ -25,7 +27,8 @@ function normalizeEvent(event) {
   validateAuditEnvelope(event);
   const ref = event.objectRef ?? {};
   return { id: event.auditID, time: timestampNs(event.stageTimestamp), verb: event.verb,
-    resource: ref.resource, namespace: ref.namespace, name: ref.name, subresource: ref.subresource ?? '',
+    resource: ref.resource, namespace: ref.namespace, name: ref.name || event.requestObject?.metadata?.name, subresource: ref.subresource ?? '',
+    username: event.user?.username ?? null, userAgent: event.userAgent ?? null,
     code: event.responseStatus.code, lease: event.requestObject?.spec ?? null };
 }
 
@@ -63,10 +66,12 @@ class JsonlReader {
   finish() { if (this.pending.length) this.line(this.pending); return this.events; }
 }
 
+// parseAuditText: Parses bounded audit JSONL with stage and identity checks.
 export function parseAuditText(text, limits = {}) {
   const reader = new JsonlReader(limits); reader.feed(Buffer.from(text)); return reader.finish();
 }
 
+// readAudit: Streams an audit file within byte, line, event and time bounds.
 export async function readAudit(path, limits = {}) {
   const reader = new JsonlReader(limits);
   const input = createReadStream(path, { highWaterMark: 65536,
@@ -124,6 +129,7 @@ function holderChanges(writes, start) {
   return losses;
 }
 
+// leaseMetrics: Retains the A0 coverage and holder-change metric law.
 export function leaseMetrics(events, start, end, role = 'leader') {
   if (end < start || !['leader', 'no-leader'].includes(role)) throw new HarnessError('lease', 'window or role');
   if (role === 'no-leader') return { leaderless_s: 0, lease_losses: 0, lease_role: role };
@@ -195,12 +201,14 @@ function validateMetricBounds(trace, start, end) {
   if (end <= start || trace.pods.length > 100000 || trace.nodes.length > 20000) throw new HarnessError('metrics', 'window or trace bounds');
 }
 
-export function computeMetrics(events, { trace, placements, start_ns, end_ns, arm = 'A0', leaseRole = 'leader', expectedCreates = null }) {
+// computeMetrics: Replays pod events with arm-specific lease and writer checks.
+export function computeMetrics(events, { trace, placements, start_ns, end_ns, arm = 'A0', leaseRole = arm === 'A0' ? 'leader' : 'per-replica', expectedCreates = null, rehashLogs = [], writerUser = 'kwok-admin' }) {
   validateMetricBounds(trace, start_ns, end_ns);
   const state = { pods: new Map(trace.pods.map((p) => [p.name, { ...p }])),
     remaining: new Map(trace.nodes.map((n) => [n.name, { ...n }])), placements,
     accepted: 0, rejected: 0, admission: 0, faults: [] };
   if (state.pods.size !== trace.pods.length || state.remaining.size !== trace.nodes.length) throw new HarnessError('metrics', 'duplicate trace identity');
+  if (bindingWriterFault(events, arm, trace.cell?.replicas ?? 4, writerUser)) state.faults.push('binding_writer');
   verifyExpectedCreates(state, events, expectedCreates);
   replayPodEvents(state, events, start_ns, end_ns);
   const records = [...state.pods.values()].filter((p) => p.create !== undefined).map((p) => ({
@@ -208,8 +216,8 @@ export function computeMetrics(events, { trace, placements, start_ns, end_ns, ar
     node: p.node ?? null, successful: p.successful === true,
     admission_reject: p.admission_reject === true, latency_ms: p.latency_ms ?? null }));
   const latencies = records.filter((p) => p.successful).map((p) => p.latency_ms);
-  const lease = leaseMetrics(events, start_ns, end_ns, leaseRole);
-  if (lease.leaderless_s === null) state.faults.push('no-lease-acquired');
+  const lease = selectedLeaseMetrics(events, rehashLogs, start_ns, end_ns, arm, leaseRole, state.faults);
+  if (arm === 'A0' && lease.leaderless_s === null) state.faults.push('no-lease-acquired');
   if (arm === 'A0' && state.admission > 0) state.faults.push('A0-admission-reject');
   return { metrics: { L50_ms: percentile(latencies, .5), L99_ms: percentile(latencies, .99),
     kappa: state.accepted ? state.rejected / state.accepted * 1000 : null,
@@ -217,4 +225,121 @@ export function computeMetrics(events, { trace, placements, start_ns, end_ns, ar
     accepted_bindings: state.accepted, rejected_bindings: state.rejected, admission_rejects: state.admission,
     successful_placements: latencies.length, pending: records.length - latencies.length,
     ...lease, status: state.faults.length ? 'harness_fault' : 'completed', faults: state.faults }, records };
+}
+
+// bindingWriterFault checks every Binding create and every c001-agent write, including denials.
+export function bindingWriterFault(events, arm, replicas, writerUser) {
+  if (events.length > 2000000 || !Number.isSafeInteger(replicas) || replicas < 1 || replicas > 4
+    || typeof writerUser !== 'string' || !writerUser.length) throw new HarnessError('binding_writer', 'writer bounds');
+  return events.some((event) => {
+    if (event.username === 'system:serviceaccount:kube-system:c001-agent'
+      && ['create', 'update', 'patch', 'delete'].includes(event.verb)) return true;
+    if (event.resource !== 'pods' || event.subresource !== 'binding' || event.verb !== 'create') return false;
+    const agent = arm === 'A0' ? /^kube-scheduler\//u.test(event.userAgent ?? '')
+      : Array.from({ length: replicas }, (_, i) => `c001-replica-${i}`).includes(event.userAgent);
+    return event.username !== writerUser || !agent;
+  });
+}
+
+function replicaLogs(records) {
+  if (!Array.isArray(records) || records.length < 1 || records.length > 4) throw new HarnessError('lease', 'replica counter bounds');
+  const logs = records.map((entry) => entry.record ?? entry);
+  const indices = logs.map((entry) => entry.index).sort((a, b) => a - b);
+  if (!indices.every((index, i) => index === i)) throw new HarnessError('lease', 'replica indices');
+  return logs.map(normalizedReplicaLog);
+}
+
+function normalizedReplicaLog(entry) {
+  if (!['A1', 'A2', 'A3', 'A3f', 'A4', 'A4-noctx', 'A4-nogate'].includes(entry.arm)) throw new HarnessError('lease', 'per-replica counters');
+  const role = entry.role;
+  if (!Array.isArray(role?.rehash_log) || role.rehash_log.length > 4096
+    || !Number.isSafeInteger(role.rehash_log_dropped) || role.rehash_log_dropped < 0) throw new HarnessError('lease', 'rehash bounds');
+  if (role.rehash_log_dropped > 0) throw new HarnessError('rehash_log_overflow', 'replica rehash entries dropped');
+  return { index: entry.index, log: role.rehash_log.map((r) => {
+    if (!Array.isArray(r.live) || r.live.length > 4 || !r.live.every((v, i) => Number.isInteger(v)
+      && v >= 0 && v < 4 && (i === 0 || v > r.live[i - 1]))) throw new HarnessError('lease', 'rehash live set');
+    return { at: timestampNs(r.at), live: r.live };
+  }).sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0) };
+
+}
+
+function replicaWrites(events, replicas, end) {
+  const buckets = Array.from({ length: replicas }, () => []);
+  for (const event of events) {
+    if (!isReplicaLease(event) || event.time > end) continue;
+    const index = Number(event.name.at(-1)), spec = event.lease;
+    validateReplicaLease(spec, index, replicas);
+    const renew = timestampNs(spec.renewTime);
+    if (renew <= end) buckets[index].push({ ...event, renew, expiry: renew + BigInt(spec.leaseDurationSeconds) * 1000000000n });
+  }
+  return buckets.map((bucket) => bucket.sort(eventOrder));
+}
+
+function rehashedAt(logs, buckets, slot, expiry, end) {
+  const peers = logs.filter(({ index }) => index !== slot && buckets[index].some((write) =>
+    write.time <= expiry && write.renew <= expiry && write.expiry > expiry));
+  if (!peers.length) return end;
+  return peers.reduce((latest, peer) => {
+    const first = peer.log.find((entry) => entry.at >= expiry && !entry.live.includes(slot));
+    const at = first?.at ?? end;
+    return at > latest ? at : latest;
+  }, expiry);
+}
+
+function replicaIntervals(buckets, logs, start, end) {
+  const intervals = []; let losses = 0;
+  for (let slot = 0; slot < buckets.length; slot += 1) {
+    const writes = buckets[slot];
+    for (let i = 0; i < writes.length; i += 1) {
+      const expiry = writes[i].expiry, next = writes[i + 1];
+      if (expiry >= end || (next && next.time <= expiry)) continue;
+      if (expiry >= start) losses += 1;
+      const rehash = rehashedAt(logs, buckets, slot, expiry, end);
+      const interval = clippedRecovery(expiry, next, rehash, start, end);
+      if (interval) intervals.push(interval);
+    }
+  }
+  return { intervals, losses };
+}
+
+function intervalSeconds(intervals) {
+  let covered = 0n, right = -1n;
+  for (const [left, end] of intervals.sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)) {
+    if (end <= right) continue;
+    covered += end - (left > right ? left : right); right = end;
+  }
+  return Number(covered) / 1e9;
+}
+
+// perReplicaLeaseMetrics measures R39 expiry losses and the union of bucket recovery gaps.
+export function perReplicaLeaseMetrics(events, rehashLogs, start, end) {
+  if (!Array.isArray(events) || events.length > 2000000 || typeof start !== 'bigint' || typeof end !== 'bigint'
+    || end < start) throw new HarnessError('lease', 'per-replica window bounds');
+  const logs = replicaLogs(rehashLogs), buckets = replicaWrites(events, logs.length, end);
+  const { intervals, losses } = replicaIntervals(buckets, logs, start, end);
+  return { lease_losses: losses, leaderless_s: intervalSeconds(intervals), lease_role: 'per-replica' };
+}
+
+function selectedLeaseMetrics(events, logs, start, end, arm, role, faults) {
+  try { return arm === 'A0' ? leaseMetrics(events, start, end, role) : perReplicaLeaseMetrics(events, logs, start, end); }
+  catch (cause) {
+    if (cause.code !== 'rehash_log_overflow') throw cause;
+    faults.push(cause.code);
+    return { lease_role: 'per-replica', lease_losses: 0, leaderless_s: null };
+  }
+}
+
+function isReplicaLease(event) {
+  return event.resource === 'leases' && event.namespace === 'kube-system' && /^c001-arm-s[0-3]$/u.test(event.name)
+    && ['create', 'update'].includes(event.verb) && event.code >= 200 && event.code < 300;
+}
+function validateReplicaLease(spec, index, replicas) {
+  if (index >= replicas || !spec?.holderIdentity?.startsWith(`c001-arm-s${index}_`)
+    || !Number.isSafeInteger(spec.leaseDurationSeconds) || spec.leaseDurationSeconds < 1) throw new HarnessError('lease', 'replica lease spec');
+}
+
+function clippedRecovery(expiry, next, rehash, start, end) {
+  const right = next && next.time < rehash ? next.time : rehash;
+  const left = expiry > start ? expiry : start;
+  return right > left ? [left, right < end ? right : end] : null;
 }

@@ -1,3 +1,4 @@
+// R39/R45 harness conformance; NO_RESULT development code.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { lstat } from 'node:fs/promises';
@@ -33,7 +34,7 @@ fixture('extra cell key', row, (v) => { v.cell.extra = 1; });
 fixture('authority RESULT', row, (v) => { v.authority = 'RESULT'; });
 fixture('wrong artifact', row, (v) => { v.artifact = 'candidate-002'; });
 fixture('wrong schema', row, (v) => { v.schema = 2; });
-fixture('wrong arm', row, (v) => { v.arm = 'A1'; });
+fixture('wrong arm', row, (v) => { v.arm = 'A5'; });
 fixture('wrong phase', row, (v) => { v.phase = 'confirmation'; });
 fixture('wrong seed', row, (v) => { v.seed = 404; });
 fixture('wrong status', row, (v) => { v.status = 'ready'; });
@@ -157,5 +158,26 @@ test('contract: strict Ajv and runtime agree on every fixture', async (t) => {
     try { assertCandidate001Cell(value); } catch { accepted = false; }
     assert.equal(validate(value), valid, `${name}: ${JSON.stringify(validate.errors)}`);
     assert.equal(accepted, valid, name);
+  }
+});
+
+
+test('R39 contract: configured arms, legacy enums and per-replica role', async () => {
+  const { loadConfig } = await import('./config.mjs'), config = await loadConfig();
+  for (const arm of [...config.arms, ...config.development_arms]) {
+    const record = structuredClone(success); record.arm = arm;
+    record.metrics.lease_role = arm === 'A0' ? 'leader' : 'per-replica';
+    assert.doesNotThrow(() => assertCandidate001Cell(record));
+  }
+  assert.throws(() => assertCandidate001Cell({ ...row, arm: 'outside' }), { code: 'cell_contract' });
+  const bad = structuredClone(success); bad.metrics.lease_role = 'per-replica';
+  assert.throws(() => assertCandidate001Cell(bad), { code: 'cell_contract' });
+  const legacy = structuredClone(success); legacy.metrics.lease_role = 'no-leader';
+  assert.doesNotThrow(() => assertCandidate001Cell(legacy));
+  for (const lines of [0, config.bounds.lease_writes_count]) {
+    assert.doesNotThrow(() => assertCandidate001Cell({ ...success, lease_excerpt_sha256: 'a'.repeat(64), lease_excerpt_lines: lines }));
+  }
+  for (const lines of [-1, .5, config.bounds.lease_writes_count + 1]) {
+    assert.throws(() => assertCandidate001Cell({ ...success, lease_excerpt_lines: lines }), { code: 'cell_contract' });
   }
 });

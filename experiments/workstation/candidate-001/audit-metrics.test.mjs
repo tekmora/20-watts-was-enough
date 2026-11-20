@@ -1,7 +1,8 @@
+// R39/R45 harness conformance; NO_RESULT development code.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { parseAuditText, readAudit, timestampNs, leaseMetrics, computeMetrics } from './audit-metrics.mjs';
+import { parseAuditText, readAudit, timestampNs, perReplicaLeaseMetrics, bindingWriterFault, leaseMetrics, computeMetrics } from './audit-metrics.mjs';
 const fixture = new URL('./fixtures/audit-probe-sample.jsonl', import.meta.url);
 const sample = (await readFile(fixture, { encoding: 'utf8', signal: AbortSignal.timeout(1000) })).trim().split('\n').map(JSON.parse);
 const t = (seconds) => `2026-11-19T11:31:${String(20 + seconds).padStart(2, '0')}.000000Z`;
@@ -46,7 +47,8 @@ test('audit: input order independent, timestamp ties use auditID, admission reje
   assert.equal(result.metrics.successful_placements, 2); assert.equal(result.metrics.pending, 1);
   assert.equal(result.metrics.g_adm, 1000 / 3); assert.equal(result.metrics.status, 'harness_fault');
   assert.equal(result.records[1].admission_reject, true);
-  assert.equal(run(events, { arm: 'A1' }).metrics.status, 'completed');
+  const armEvents = events.map((e) => e.objectRef.subresource === 'binding' ? { ...e, userAgent: 'c001-replica-0' } : e);
+  assert.equal(run(armEvents, { arm: 'A1', rehashLogs: replicaCounters(1) }).metrics.status, 'completed');
 });
 test('audit: lease interval union, gap, holder changes and no-leader role', () => {
   const lease = (seconds, id, holder, duration = 5) => event(2, seconds, id, 'kube-scheduler', {
@@ -87,13 +89,13 @@ test('audit: accepted replay creates missing from audit cannot appear as zero pe
 });
 
 test('audit: lease excerpt preserves verbatim lines, all verbs/codes and replayed lease metrics', { timeout: 10000 }, async () => {
-  const { mkdir, mkdtemp, rm } = await import('node:fs/promises');
+  const { mkdtemp, rm } = await import('node:fs/promises');
   const { resolve } = await import('node:path');
+  const { tmpdir } = await import('node:os');
   const { gunzipSync } = await import('node:zlib');
   const { deadline, writeExclusive, sha256 } = await import('./io.mjs');
   const { leaseExcerpt } = await import('./evidence.mjs');
-  await deadline(() => mkdir('.workingdir', { recursive: true }), 1000);
-  const directory = await deadline(() => mkdtemp(resolve('.workingdir/c001-leases-')), 1000);
+  const directory = await deadline(() => mkdtemp(resolve(tmpdir(), 'c001-leases-')), 1000);
   try {
     const lease = (seconds, id, holder) => event(2, seconds, id, 'kube-scheduler', {
       requestObject: { spec: { holderIdentity: holder, renewTime: t(seconds), acquireTime: t(seconds), leaseDurationSeconds: 5 } } });
@@ -116,11 +118,86 @@ test('audit: lease excerpt preserves verbatim lines, all verbs/codes and replaye
     }
     const raw = resolve(directory, 'cap'), target = resolve(directory, 'cap.gz');
     const line = JSON.stringify(lease(1, 'boundary', 's1')) + '\n';
-    await writeExclusive(raw, line.repeat(20000));
-    assert.equal((await leaseExcerpt(raw, target, 67108864)).lease_excerpt_lines, 20000);
+    await writeExclusive(raw, line.repeat(4096));
+    assert.equal((await leaseExcerpt(raw, target, 67108864)).lease_excerpt_lines, 4096);
     await deadline(() => rm(target), 1000); await deadline(() => rm(raw), 1000);
-    await writeExclusive(raw, line.repeat(20001));
+    await writeExclusive(raw, line.repeat(4097));
     await assert.rejects(leaseExcerpt(raw, target, 67108864), (error) => error.code === 'lease_excerpt_cap');
     await assert.rejects(readFile(target, { signal: AbortSignal.timeout(1000) }), { code: 'ENOENT' });
   } finally { await deadline(() => rm(directory, { recursive: true }), 1000); }
+});
+
+
+const ns = (seconds) => BigInt(Math.round(seconds * 1e9));
+const wall = (seconds) => new Date(seconds * 1000).toISOString();
+function replicaCounters(count, entries = {}) {
+  return Array.from({ length: count }, (_, index) => ({ arm: 'A1', index,
+    role: { rehash_log_dropped: 0, rehash_log: entries[index] ?? [] } }));
+}
+function replicaLease(index, renew, duration = 5, id = `${index}-${renew}`) {
+  return { id, time: ns(renew), resource: 'leases', namespace: 'kube-system', name: `c001-arm-s${index}`,
+    verb: 'update', code: 200, lease: { holderIdentity: `c001-arm-s${index}_42`, renewTime: wall(renew), leaseDurationSeconds: duration } };
+}
+const rehash = (at, live) => ({ at: wall(at), live });
+const leaseCases = [
+  ['no expiry', [replicaLease(0, 0, 20)], replicaCounters(1), 10, 0, 0],
+  ['rehash one ms later', [replicaLease(0, 0), replicaLease(1, 0, 20)], replicaCounters(2, { 1: [rehash(5.001, [1])] }), 10, 1, .001],
+  ['before expiry ignored', [replicaLease(0, 0), replicaLease(1, 0, 20)], replicaCounters(2, { 1: [rehash(4.999, [1])] }), 10, 1, 5],
+  ['no rehash to window end', [replicaLease(0, 0)], replicaCounters(1), 10, 1, 5],
+  ['overlapping intervals once', [replicaLease(0, 0), replicaLease(0, 8, 20), replicaLease(1, 1)], replicaCounters(2), 10, 2, 5],
+  ['nested intervals once', [replicaLease(0, 0), replicaLease(1, 1)], replicaCounters(2), 10, 2, 5],
+  ['expiry at window end', [replicaLease(0, 0)], replicaCounters(1), 5, 0, 0],
+  ['latest live peer', [replicaLease(0, 0), replicaLease(1, 0, 20), replicaLease(2, 0, 20)],
+    replicaCounters(3, { 1: [rehash(5.001, [1, 2])], 2: [rehash(7, [1, 2])] }), 10, 1, 2],
+  ['next write before rehash', [replicaLease(0, 0), replicaLease(0, 6, 20)], replicaCounters(1), 10, 1, 1],
+];
+for (const [name, events, logs, end, losses, seconds] of leaseCases) {
+  test(`R39 per-replica: ${name}`, () => {
+    const result = perReplicaLeaseMetrics(events, logs, 0n, ns(end));
+    assert.equal(result.lease_losses, losses); assert.equal(result.leaderless_s, seconds);
+    assert.equal(result.lease_role, 'per-replica');
+  });
+}
+test('R39 per-replica: A0 counters refused and dropped rehash faults the cell', () => {
+  const a0 = replicaCounters(1); a0[0].arm = 'A0';
+  assert.throws(() => perReplicaLeaseMetrics([], a0, 0n, ns(10)), { code: 'lease' });
+  const logs = replicaCounters(1); logs[0].role.rehash_log_dropped = 1;
+  assert.throws(() => perReplicaLeaseMetrics([], logs, 0n, ns(10)), { code: 'rehash_log_overflow' });
+  assert.ok(run([], { arm: 'A1', rehashLogs: logs }).metrics.faults.includes('rehash_log_overflow'));
+});
+test('R39 writer: identities, denied agent Bindings and all agent write verbs', () => {
+  const bind = { resource: 'pods', subresource: 'binding', verb: 'create', code: 403,
+    username: 'system:serviceaccount:kube-system:c001-agent', userAgent: 'c001-replica-0' };
+  assert.equal(bindingWriterFault([bind], 'A1', 2, 'kwok-admin'), true);
+  for (const verb of ['create', 'update', 'patch', 'delete']) {
+    assert.equal(bindingWriterFault([{ ...bind, resource: 'leases', subresource: '', verb }], 'A1', 2, 'kwok-admin'), true);
+  }
+  for (const [arm, userAgent] of [['A0', 'kube-scheduler/v1.36.6'], ['A4', 'c001-replica-1']]) {
+    assert.equal(bindingWriterFault([{ ...bind, username: 'kwok-admin', userAgent }], arm, 2, 'kwok-admin'), false);
+    assert.equal(bindingWriterFault([{ ...bind, username: 'foreign', userAgent }], arm, 2, 'kwok-admin'), true);
+  }
+  const raw = event(1, 2, 'agent-denied', 'p001', { responseStatus: { code: 403 }, user: { username: bind.username } });
+  const result = run([raw]); assert.equal(result.metrics.status, 'harness_fault');
+  assert.ok(result.metrics.faults.includes('binding_writer'));
+});
+
+
+test('R45 create audit: collection name comes from the request object', () => {
+  const make = (seconds, id) => event(2, seconds, id, 'kube-scheduler', {
+    requestObject: { metadata: { name: 'kube-scheduler' }, spec: { holderIdentity: 's1',
+      renewTime: t(seconds), acquireTime: t(0), leaseDurationSeconds: 15 } } });
+  const create = { ...make(0, 'create'), verb: 'create', responseStatus: { code: 201 },
+    objectRef: { resource: 'leases', namespace: 'kube-system', name: '' } };
+  const renewal = make(2, 'renew');
+  assert.equal(leaseMetrics(parse([create, renewal]), timestampNs(t(0)), timestampNs(t(10))).leaderless_s, 0);
+  assert.equal(leaseMetrics(parse([renewal]), timestampNs(t(0)), timestampNs(t(10))).leaderless_s, 2);
+});
+
+
+test('R39 per-replica: prior expiry gap clips to window without an in-window loss', () => {
+  const events = [replicaLease(0, 0), replicaLease(1, 0, 20)];
+  const result = perReplicaLeaseMetrics(events, replicaCounters(2), ns(6), ns(8));
+  assert.equal(result.lease_losses, 0); assert.equal(result.leaderless_s, 2);
+  const recovered = replicaCounters(2, { 1: [rehash(5.001, [1])] });
+  assert.equal(perReplicaLeaseMetrics(events, recovered, ns(6), ns(8)).leaderless_s, 0);
 });

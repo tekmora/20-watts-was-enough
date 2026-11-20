@@ -133,6 +133,26 @@
     "rules": [
       {
         "level": "Metadata",
+        "users": [
+          "system:serviceaccount:kube-system:c001-agent"
+        ],
+        "verbs": [
+          "create",
+          "update",
+          "patch",
+          "delete"
+        ],
+        "resources": [
+          {
+            "group": "*",
+            "resources": [
+              "*"
+            ]
+          }
+        ]
+      },
+      {
+        "level": "Metadata",
         "verbs": [
           "create"
         ],
@@ -163,7 +183,23 @@
       {
         "level": "Request",
         "verbs": [
-          "create",
+          "create"
+        ],
+        "namespaces": [
+          "kube-system"
+        ],
+        "resources": [
+          {
+            "group": "coordination.k8s.io",
+            "resources": [
+              "leases"
+            ]
+          }
+        ]
+      },
+      {
+        "level": "Request",
+        "verbs": [
           "update"
         ],
         "namespaces": [
@@ -176,7 +212,11 @@
               "leases"
             ],
             "resourceNames": [
-              "kube-scheduler"
+              "kube-scheduler",
+              "c001-arm-s0",
+              "c001-arm-s1",
+              "c001-arm-s2",
+              "c001-arm-s3"
             ]
           }
         ]

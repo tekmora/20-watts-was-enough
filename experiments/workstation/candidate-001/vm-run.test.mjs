@@ -1,9 +1,11 @@
+// R39/R45 harness conformance; NO_RESULT development code.
 // R38 NO_RESULT development conformance tests.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { mkdir, mkdtemp, rm, readFile, readdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { resolve, posix } from 'node:path';
 import { loadConfig, withEtcdStorage } from './config.mjs';
 import { parseArgs, runBlock, deleteVm, saveCell, runProfile } from './vm-run.mjs';
@@ -32,8 +34,7 @@ for (const action of ['analyze', 'validate']) {
   });
 }
 async function temporary() {
-  await io(() => mkdir('.workingdir', { recursive: true }));
-  return io(() => mkdtemp(resolve('.workingdir/candidate-001-test-')));
+  return io(() => mkdtemp(resolve(tmpdir(), 'candidate-001-test-')));
 }
 function context() {
   const calls = [], saved = [];
@@ -67,6 +68,7 @@ test('VM config: pinned launch argv, binary-only cluster, scheduler profile and 
 });
 test('VM CLI: closed flags; confirmation, missing output and extra arguments refuse', () => {
   assert.equal(parseArgs(['--profile', 'smoke', '--out', 'x']).profile, 'smoke');
+  assert.equal(parseArgs(['--profile', 'development', '--out', 'x']).profile, 'development');
   assert.equal(parseArgs(['--profile', 'calibration', '--out', 'x']).out, resolve('x'));
   for (const args of [[], ['--profile', 'confirmation', '--out', 'x'], ['--profile', 'smoke', '--out', ''],
     ['--profile', 'smoke', '--out', 'x', '--more']]) assert.throws(() => parseArgs(args), /cli/);
@@ -565,12 +567,12 @@ test('VM failure excerpts: category caps, auditID deduplication and last-2000 bo
   } finally { await io(() => rm(directory, { recursive: true })); }
 });
 
-test('VM lease cap: 20001 lease events save harness_fault and failure evidence without masking reason', { timeout: 20000 }, async () => {
+test('VM lease cap: bounds.lease_writes_count plus one lease events save harness_fault and failure evidence without masking reason', { timeout: 20000 }, async () => {
   const { writeFile } = await import('node:fs/promises');
   const directory = await temporary(), c = { ...context(), directory };
   const sample = (await readFile(new URL('./fixtures/audit-probe-sample.jsonl', import.meta.url),
     { encoding: 'utf8', signal: AbortSignal.timeout(1000) })).trimEnd().split('\n').map(JSON.parse)[2];
-  const raw = Array.from({ length: 20001 }, (_, i) => JSON.stringify({ ...sample, auditID: `lease-${i}` })).join('\n') + '\n';
+  const raw = Array.from({ length: config.bounds.lease_writes_count + 1 }, (_, i) => JSON.stringify({ ...sample, auditID: `lease-${i}` })).join('\n') + '\n';
   const cpu = [{ pid: 1, start_ticks: '1', cpu_s: 0 }];
   const replay = { placements: {}, created_names: [], start_timestamp: '2026-11-19T11:40:23Z',
     end_timestamp: '2026-11-19T11:41:23Z', before: cpu, after: cpu,
@@ -904,3 +906,32 @@ test('R38 counters schema: unknown nested fields refused', async () => {
   const record = armCounterRecord('agent', 0); record.role.unknown = 0;
   assert.throws(() => validateArmCounters(record, { role: 'agent', index: 0 }, 'A1', config, '2100-01-01T00:00:00Z', 2), { code: 'counters_missing' });
 });
+
+test('R39 VM: cell-major run units execute in plan order and records keep the arm', async () => {
+  const { planRunUnits } = await import('./plan.mjs');
+  const run_units = planRunUnits(config, block.cells.slice(0, 1), 1), executed = [];
+  const { tmpdir } = await import('node:os');
+  const c = context(), directory = await io(() => mkdtemp(resolve(tmpdir(), 'c001-r39-')));
+  try {
+    await runBlock({ ...block, run_units }, { ...c, directory }, { prepare: async () => {}, cell: async (ctx, b, unit) => {
+      executed.push(unit.id); await saveCell(ctx, b, unit, null, 'not_run', 'fixture');
+    } });
+    assert.deepEqual(executed, run_units.map((unit) => unit.id));
+    assert.deepEqual(c.outputs.map((row) => row.arm), run_units.map((unit) => unit.arm));
+    assert.ok(c.outputs.every((row) => row.cell === run_units[0].cell));
+  } finally { await io(() => rm(directory, { recursive: true })); }
+});
+test('R39 counters: wire snapshots sum per channel with rehash passes', async () => {
+  const { aggregateCounters } = await import('./vm-run.mjs');
+  const channels = ['ReplicaAgent', 'AgentReplica', 'ReplicaAggregator', 'AgentAggregator', 'AggregatorAgent'];
+  const snapshot = Object.fromEntries(channels.map((key) => [key, { Sent: 1, Received: 2, SentBytes: 3, ReceivedBytes: 4, Refused: 5 }]));
+  const result = aggregateCounters([{ record: { command: 'c001-replica', role: { rehash_passes: 7 }, wire: { a: snapshot, b: snapshot } } }]);
+  assert.equal(result.rehash_passes, 7);
+  for (const channel of channels) {
+    assert.deepEqual(result.message_counts[channel], { sent: 2, received: 4, refused: 10 });
+    assert.deepEqual(result.message_bytes[channel], { sent: 6, received: 8 });
+  }
+});
+
+// armCounterRecord shares the synthetic R38 counter fixture with retained lease replay tests.
+export { armCounterRecord };
