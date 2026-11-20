@@ -1,3 +1,4 @@
+// R38 verified sources and arm binaries; NO_RESULT development code.
 import { mkdir, chmod } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,11 +11,12 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const NFT_DEBS = ['libjansson4', 'libnftnl11', 'libnftables1', 'nftables'];
 const OWN_FILES = ['config.mjs', 'config.identity.json', 'harness.config.json', 'io.mjs', 'process.mjs',
   'evidence.mjs', 'host-context.mjs', 'etcd-storage.mjs', 'files.mjs', 'guest.mjs', 'replay.mjs', 'cpu.mjs', 'vm-config.mjs', 'audit-metrics.mjs',
-  'trace.mjs', 'plan.mjs', 'vm-run.mjs', 'vm-stage.mjs', 'calibrate.mjs', 'freeze.mjs', 'contract.mjs',
+  'cgroup.mjs', 'arm-build.mjs', 'trace.mjs', 'plan.mjs', 'vm-run.mjs', 'vm-stage.mjs', 'calibrate.mjs', 'freeze.mjs', 'contract.mjs',
   'output.schema.json', 'seeds/confirmation.unavailable.json'];
 const SHARED_FILES = ['canonical-json.mjs', 'exact-keys.mjs', 'percentile.mjs',
   'pcg64-dxsm.mjs', 'stream-seed.mjs', 'execution-receipt.mjs', 'output-lock.mjs', 'checkpoint-ledger.mjs'];
 
+// stageSources stages bounded artifacts with guest read-back verification.
 export async function stageSources(directory) {
   const entries = [];
   for (const [base, files] of [[HERE, OWN_FILES], [resolve(HERE, '../lib'), SHARED_FILES]]) {
@@ -27,6 +29,7 @@ export async function stageSources(directory) {
   return entries;
 }
 
+// stagePins stages bounded artifacts with guest read-back verification.
 export async function stagePins(config, directory, download = downloadPin) {
   const pins = [];
   await deadline(() => mkdir(directory), 30000, 'pin directory');
@@ -39,20 +42,24 @@ export async function stagePins(config, directory, download = downloadPin) {
   return pins;
 }
 
+// prepareVm stages bounded artifacts with guest read-back verification.
 export async function prepareVm(context, block) {
-  const { runner, name, config, pins, sources, directory } = context;
+  const { runner, name, config, sources, directory, armBinaries } = context;
+  if (!Array.isArray(armBinaries) || armBinaries.length !== 3) throw new HarnessError('arm_binary_mismatch', 'three preflight binaries required');
+  const write = context.write ?? writeExclusive;
   const run = (args, timeoutMs = 30000) => runner('incus', args, { timeoutMs });
   const guest = (args, timeoutMs = 30000) => run(['exec', name, '--cwd', VM_ROOT, '--', ...args], timeoutMs);
   const push = (source, target, mode = '0644') => run(['file', 'push', '-p', '--mode', mode, source, `${name}${target}`]);
   await run(['exec', name, '--', 'mkdir', '-p', `${VM_ROOT}/bin`, `${VM_ROOT}/node`, `${VM_ROOT}/traces`, `${VM_ROOT}/cells`]);
   const image = await run(['config', 'get', name, 'volatile.base_image']);
   if (image.stdout.toString().trim() !== config.vm.image_fingerprint) throw new HarnessError('image_mismatch', 'VM base fingerprint');
-  for (const pin of pins) {
-    const suffix = NFT_DEBS.includes(pin.name) ? '.deb' : { etcd: '.tar.gz', node: '.tar.gz' }[pin.name] ?? '';
-    const target = `${VM_ROOT}/bin/${pin.name}${suffix}`;
-    await push(pin.path, target, '0755');
+  await pushPins(context, push);
+  for (const binary of armBinaries) {
+    const target = `${VM_ROOT}/bin/${binary.name}`;
+    await push(binary.path, target, '0755');
     await runner('incus', ['exec', name, '--', 'sha256sum', '--check', '-'],
-      { timeoutMs: 30000, input: `${pin.sha256}  ${target}\n` });
+      { timeoutMs: 30000, input: `${binary.sha256}  ${target}\n` });
+    await guest(['chown', '0:0', target]);
   }
   await unpackPins(context, guest);
   for (const source of sources) {
@@ -65,7 +72,7 @@ export async function prepareVm(context, block) {
   for (const [file, value] of documents) {
     const path = resolve(directory, `${name}-${file}`);
     const bytes = canonicalJson(value);
-    await writeExclusive(path, bytes); await push(path, `${VM_ROOT}/${file}`);
+    await write(path, bytes); await push(path, `${VM_ROOT}/${file}`);
     await runner('incus', ['exec', name, '--', 'sha256sum', '--check', '-'],
       { timeoutMs: 30000, input: `${sha256(bytes)}  ${VM_ROOT}/${file}\n` });
   }
@@ -74,6 +81,16 @@ export async function prepareVm(context, block) {
   await storageStep(guest, 'storage-verify');
   await guest([VM_NODE, GUEST, 'configure']);
   await guest([VM_NODE, GUEST, 'setup-nodes', `${VM_ROOT}/nodes.json`], config.bounds.block_setup_s * 1000);
+}
+
+async function pushPins({ pins, runner, name }, push) {
+  for (const pin of pins) {
+    const suffix = NFT_DEBS.includes(pin.name) ? '.deb' : { etcd: '.tar.gz', node: '.tar.gz' }[pin.name] ?? '';
+    const target = `${VM_ROOT}/bin/${pin.name}${suffix}`;
+    await push(pin.path, target, '0755');
+    await runner('incus', ['exec', name, '--', 'sha256sum', '--check', '-'],
+      { timeoutMs: 30000, input: `${pin.sha256}  ${target}\n` });
+  }
 }
 
 async function storageStep(guest, mode) {

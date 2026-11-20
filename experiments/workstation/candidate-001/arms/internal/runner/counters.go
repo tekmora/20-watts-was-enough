@@ -43,8 +43,16 @@ type Stop struct {
 	At     time.Time `json:"at"`     // Receiver clock at shutdown.
 }
 
+// Start records R38 readiness at the process start boundary.
+type Start struct {
+	InformersSyncedAt  *time.Time `json:"informers_synced_at"`   // InformersSyncedAt is nil without API informers.
+	PeersClosedAtStart uint64     `json:"peers_closed_at_start"` // PeersClosedAtStart counts missing or closed peers.
+}
+
 // Record is the common R37(i) counters object; API types remain owned by cmd.
 type Record struct {
+	MaxBytes  int      `json:"-"`         // MaxBytes is the validated file cap, excluded from wire JSON.
+	Start     Start    `json:"start"`     // Start supplies R38 readiness evidence.
 	Schema    string   `json:"schema"`    // Always c001.arm-counters.v1 on disk.
 	Command   string   `json:"command"`   // Executable name.
 	Arm       string   `json:"arm"`       // Validated arm label.
@@ -62,15 +70,30 @@ func WriteCounters(path string, record Record) error {
 	if !filepath.IsAbs(path) {
 		return fmt.Errorf("runner counters: absolute path required")
 	}
-	record.Schema = "c001.arm-counters.v1"
+	payload, err := encodeCounters(record)
+	if err != nil {
+		return fmt.Errorf("runner counters encode: %w", err)
+	}
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return fmt.Errorf("runner counters create: %w", err)
 	}
-	writeErr := json.NewEncoder(file).Encode(record)
+	_, writeErr := file.Write(payload)
 	syncErr := file.Sync()
 	if err := errors.Join(writeErr, syncErr, file.Close()); err != nil {
 		return fmt.Errorf("runner counters write: %w", err)
 	}
 	return nil
+}
+
+func encodeCounters(record Record) ([]byte, error) {
+	record.Schema = "c001.arm-counters.v1"
+	payload, err := json.Marshal(record)
+	if err != nil {
+		return nil, fmt.Errorf("marshal counters: %w", err)
+	}
+	if record.MaxBytes < 1 || len(payload)+1 > record.MaxBytes {
+		return nil, fmt.Errorf("counters byte cap exceeded")
+	}
+	return append(payload, '\n'), nil
 }

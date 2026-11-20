@@ -57,7 +57,7 @@ func (c Config) ReplicaConfig(nodes []agent.Node) (driver.ReplicaConfig, error) 
 	for i := range names {
 		names[i] = fmt.Sprintf("c001-node-%d", i)
 	}
-	cfg := driver.ReplicaConfig{Arm: c.Kind, Index: c.Index, Replicas: c.Replicas, Nodes: nodes, NodeNames: names, AgentPeers: c.AgentPeers(), Random: stream.New(label), Weights: c.Weights, Cp: c.Cp, Np: c.Np, Classes: c.Classes, Epoch: c.Epoch, MaxPods: c.MaxPods, MaxCalls: c.Workers, CellStart: c.CellStart, CellDeadline: c.CellDeadline}
+	cfg := driver.ReplicaConfig{Arm: c.Kind, Index: c.Index, Replicas: c.Replicas, Nodes: nodes, NodeNames: names, AgentPeers: c.AgentPeers(), Random: stream.New(label), Weights: c.Weights, Cp: c.Cp, Np: c.Np, Classes: c.Classes, Epoch: c.Epoch, MaxPods: c.MaxPods, MaxCalls: c.Workers, RehashLogMax: c.RehashLogMax, CellStart: c.CellStart, CellDeadline: c.CellDeadline}
 	if c.Contextual() {
 		cfg.Aggregator = c.AggregatorPeer()
 	}

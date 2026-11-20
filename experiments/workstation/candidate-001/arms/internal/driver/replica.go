@@ -74,6 +74,8 @@ type ReplicaConfig struct {
 	Aggregator Peer
 	// Epoch identifies the A4 reporter lifetime; other arms require zero.
 	Epoch uint64
+	// RehashLogMax caps R38 live-set evidence entries (1..4096).
+	RehashLogMax int
 	// MaxPods bounds all tracked UIDs, including unowned records and tombstones.
 	MaxPods int
 	// MaxCalls caps outstanding Binding, reconcile and commit calls jointly.
@@ -140,11 +142,15 @@ type Replica struct {
 
 // NewReplica validates and copies configuration without drawing random values.
 func NewReplica(cfg ReplicaConfig) (*Replica, error) {
+	if err := validateRehashLog(cfg); err != nil {
+		return nil, fmt.Errorf("driver replica: %w", err)
+	}
 	if err := validateReplica(cfg); err != nil {
 		return nil, fmt.Errorf("driver replica: %w", err)
 	}
 	r := &Replica{cfg: cfg, now: cfg.CellStart, pods: make(map[string]*replicaPod),
 		enqueues: make(map[string]*replicaPod), calls: make(map[uint64]*replicaCall), retries: newRetryBook()}
+	r.counts.RehashLog = make([]RehashEntry, 0, cfg.RehashLogMax)
 	r.cfg.Nodes = slices.Clone(cfg.Nodes)
 	r.cfg.NodeNames = slices.Clone(cfg.NodeNames)
 	if cfg.Arm == ArmA3 || cfg.Arm == ArmA3f {
@@ -177,6 +183,12 @@ func validateReplica(c ReplicaConfig) error {
 		return fmt.Errorf("replica nodes: %w", err)
 	}
 	return validateRanked(c)
+}
+func validateRehashLog(c ReplicaConfig) error {
+	if c.RehashLogMax < 1 || c.RehashLogMax > 4096 {
+		return fmt.Errorf("invalid rehash log bound")
+	}
+	return nil
 }
 func validateReplicaIdentity(c ReplicaConfig) error {
 	if c.Replicas < 1 || c.Replicas > sample.MaxNodes || c.Index < 0 || c.Index >= c.Replicas {
@@ -253,7 +265,12 @@ func (r *Replica) event(ev Event) ([]Effect, error) {
 
 // Counters returns independent driver and accumulated Binding counters.
 func (r *Replica) Counters() ReplicaCounters {
-	return snapshot[ReplicaCounters, bind.Counters](r.counts, r.counts.Bind)
+	counts := snapshot[ReplicaCounters, bind.Counters](r.counts, r.counts.Bind)
+	counts.RehashLog = make([]RehashEntry, len(r.counts.RehashLog))
+	for i, entry := range r.counts.RehashLog {
+		counts.RehashLog[i] = RehashEntry{At: entry.At, Live: slices.Clone(entry.Live)}
+	}
+	return counts
 }
 
 // Weights copies every current node weight; only A3/A3f have a table.

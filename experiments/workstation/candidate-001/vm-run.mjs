@@ -1,3 +1,4 @@
+// R38 arm binary preflight, counters pull and delegated guest scope; NO_RESULT development code.
 import { mkdir } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,14 +15,16 @@ import { readAudit, computeMetrics, timestampNs } from './audit-metrics.mjs';
 import { cpuCost } from './cpu.mjs';
 import { generateTrace, nodeSet } from './trace.mjs';
 import { planBlocks } from './plan.mjs';
-import { launchArgs, VM_ROOT, VM_NODE, GUEST } from './vm-config.mjs';
+import { armUnits, launchArgs, VM_ROOT, VM_NODE, GUEST } from './vm-config.mjs';
 import { prepareVm, stagePins, stageSources } from './vm-stage.mjs';
+import { verifyArmBinaries } from './arm-build.mjs';
 import { runBounded } from './process.mjs';
 import { hashFile } from './files.mjs';
 import { sampleHost, hostContext, blockStartRefusal } from './host-context.mjs';
 import { leaseExcerpt, failureEvidence, removeCellRaw } from './evidence.mjs';
 import { deadline, readBounded, writeExclusive, sha256, HarnessError } from './io.mjs';
 
+// parseArgs enforces the bounded NO_RESULT VM execution boundary.
 export function parseArgs(argv) {
   if (![4, 6].includes(argv.length) || argv[0] !== '--profile' || argv[2] !== '--out'
     || (argv.length === 6 && (argv[4] !== '--etcd-storage' || !['disk', 'tmpfs'].includes(argv[5])))
@@ -48,6 +51,7 @@ function reportFailure(id, error) {
   console.error(line);
 }
 
+// deleteVm enforces the bounded NO_RESULT VM execution boundary.
 export async function deleteVm(runner, name) {
   if (!/^tw-c001-[a-f0-9]{16}$/u.test(name)) throw new HarnessError('vm_name', 'delete refused');
   const listed = await runner('incus', ['list', name, '--format', 'json'], { timeoutMs: 10000 });
@@ -171,19 +175,22 @@ export async function runBlock(block, context, operations = {}) {
   return attempt.value;
 }
 
-export async function collectCell(context, cell, directory) {
+// collectCell enforces the bounded NO_RESULT VM execution boundary.
+export async function collectCell(context, cell, directory, dependencies = {}) {
+  const e = { read: readBounded, hash: hashFile, audit: readAudit, excerpt: leaseExcerpt, write: writeExclusive, counters: collectCounters, ...dependencies };
   const guestDirectory = `${VM_ROOT}/cells/${cell.id}`;
   for (const file of ['replay.json', 'raw.jsonl']) await context.runner('incus',
     ['file', 'pull', `${context.name}${guestDirectory}/${file}`, resolve(directory, file)], { timeoutMs: 60000 });
   const rawPath = resolve(directory, 'raw.jsonl');
-  const raw = await hashFile(rawPath, context.config.bounds.audit_segment_bytes);
-  const replay = JSON.parse((await readBounded(resolve(directory, 'replay.json'), 67108864)).toString());
-  const events = await readAudit(rawPath, { byteCap: context.config.bounds.audit_segment_bytes });
+  const raw = await e.hash(rawPath, context.config.bounds.audit_segment_bytes);
+  const replay = JSON.parse((await e.read(resolve(directory, 'replay.json'), 67108864)).toString());
+  const counters = await e.counters(context, cell, directory, replay);
+  const events = await e.audit(rawPath, { byteCap: context.config.bounds.audit_segment_bytes });
   let excerpt = { lease_excerpt_sha256: null, lease_excerpt_lines: null }, leaseFault = false;
-  try { excerpt = await leaseExcerpt(rawPath, resolve(directory, 'leases.jsonl.gz'), context.config.bounds.audit_segment_bytes); }
+  try { excerpt = await e.excerpt(rawPath, resolve(directory, 'leases.jsonl.gz'), context.config.bounds.audit_segment_bytes); }
   catch (error) { if (error.code !== 'lease_excerpt_cap') throw error; leaseFault = true; }
-  await writeExclusive(resolve(directory, 'raw-segment.json'), canonicalJson({ ...raw, ...excerpt }));
-  return { replay, events, raw, leaseFault };
+  await e.write(resolve(directory, 'raw-segment.json'), canonicalJson({ ...raw, ...excerpt }));
+  return { replay, events, raw, leaseFault, counters };
 }
 
 async function failedReplayCount(context, diagnostic) {
@@ -198,6 +205,7 @@ async function failedReplayCount(context, diagnostic) {
 
 function validSlowCount(value) { return Number.isSafeInteger(value) && value >= 0 ? value : null; }
 
+// raiseGuestFailure enforces the bounded NO_RESULT VM execution boundary.
 export async function raiseGuestFailure(context, cell, directory, original) {
   const path = resolve(directory, 'guest-failure.json');
   try {
@@ -229,7 +237,8 @@ async function executeCell(context, block, cell) {
   Object.assign(diagnostic, { directory, cellId: cell.id, start: await context.sample(), started: true });
   try {
     try {
-      await context.runner('incus', ['exec', context.name, '--', VM_NODE, GUEST, 'cell', remote],
+      await context.runner('incus', ['exec', context.name, '--', 'systemd-run', '--scope', '--quiet', '--collect', '--unit',
+        `c001-run-${context.runId}-${block.seed}-${cell.id}`, '-p', 'Delegate=yes', '--', VM_NODE, GUEST, 'cell', remote],
         { timeoutMs: context.config.bounds.cell_wall_s * 1000 });
     } finally { diagnostic.end = await context.sample(); }
   } catch (error) {
@@ -245,7 +254,7 @@ async function finishCell(context, block, cell, directory, generated, diagnostic
   diagnostic.replay = replay;
   const result = computeMetrics(events, { trace: generated.trace, placements: replay.placements, expectedCreates: replay.created_names,
     start_ns: timestampNs(replay.start_timestamp), end_ns: timestampNs(replay.end_timestamp) });
-  Object.assign(result.metrics, cpuCost(replay.before, replay.after, result.metrics.successful_placements));
+  Object.assign(result.metrics, armCpuCost(replay.before, replay.after, result.metrics.successful_placements));
   if (leaseFault) { result.metrics.status = 'harness_fault'; result.metrics.faults.push('lease_excerpt_cap'); }
   await writeExclusive(resolve(directory, 'pods.jsonl.gz'), gzipSync(result.records.map((r) => canonicalJson(r)).join('\n') + '\n'));
   const payload = { metrics: result.metrics, replay: { send_lag_p99_ms: replay.send_lag_p99_ms,
@@ -258,6 +267,7 @@ async function finishCell(context, block, cell, directory, generated, diagnostic
   return saveCell(context, block, cell, payload, 'completed', null);
 }
 
+// saveCell enforces the bounded NO_RESULT VM execution boundary.
 export async function saveCell(context, block, cell, payload, status, reason) {
   if (context.signal?.aborted) throw new HarnessError('cancelled', 'late cell write refused');
   const record = { schema: 1, artifact: 'candidate-001', authority: 'NO_RESULT', run_id: context.runId,
@@ -273,10 +283,11 @@ export async function saveCell(context, block, cell, payload, status, reason) {
 }
 
 const DEFAULT_PROFILE_OPERATIONS = Object.freeze({ runner: runBounded, pins: stagePins,
-  sources: stageSources, blockRunner: runBlock, clock: realClock, sample: sampleHost });
+  sources: stageSources, binaries: verifyArmBinaries, blockRunner: runBlock, clock: realClock, sample: sampleHost });
 
+// runProfile enforces the bounded NO_RESULT VM execution boundary.
 export async function runProfile({ profile, out, etcdStorage }, operations) {
-  const { runner, pins, sources, blockRunner, clock, sample } = { ...DEFAULT_PROFILE_OPERATIONS, ...operations };
+  const { runner, pins, sources, binaries, blockRunner, clock, sample } = { ...DEFAULT_PROFILE_OPERATIONS, ...operations };
   const config = withEtcdStorage(await loadConfig(), etcdStorage), blocks = planBlocks(config, profile);
   await deadline(() => mkdir(dirname(out), { recursive: true }), 30000, 'output parent');
   const lock = await acquireLock(out, 'candidate-001');
@@ -294,9 +305,10 @@ export async function runProfile({ profile, out, etcdStorage }, operations) {
       end: clock.now() + config.bounds.total_wall_s * 1000 };
     await writeExclusive(resolve(out, 'execution-receipt.json'), canonicalJson(receipt));
     await deadline(() => mkdir(resolve(out, 'cells')), 30000, 'cells directory');
-    let pinned;
+    let pinned, armBinaries;
     try {
       if (process.platform !== 'linux' || process.arch !== 'x64') throw new HarnessError('host_platform', 'Linux amd64 Incus host required');
+      armBinaries = await binaries(config);
       pinned = await pins(config, resolve(out, 'pins'));
     }
     catch (error) {
@@ -305,7 +317,7 @@ export async function runProfile({ profile, out, etcdStorage }, operations) {
       return { receipt, outputs };
     }
     const sourceEntries = await sourceEntriesFromManifest(out);
-    for (const block of blocks) await blockRunner(block, { ...context, name: `tw-c001-${randomBytes(8).toString('hex')}`, pins: pinned, sources: sourceEntries });
+    for (const block of blocks) await blockRunner(block, { ...context, name: `tw-c001-${randomBytes(8).toString('hex')}`, pins: pinned, sources: sourceEntries, armBinaries });
     return { receipt, outputs };
   } finally { await lock.release(); }
 }
@@ -326,4 +338,145 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       if (outputs.some((r) => r.status !== 'completed')) process.exitCode = 1;
     }).catch((error) => { console.error(`${errorReason(error)}: ${error.message}`); process.exitCode = 1; });
   }
+}
+
+function count(value) { return Number.isSafeInteger(value) && value >= 0; }
+// R37 role JSON allow-lists; source: arms/internal/driver/*Counters, extended by R38.
+const ROLE_KEYS = Object.freeze({
+  replica: Object.freeze([
+    'core', 'protocol_faults', 'peer_rebinds', 'rehash_log', 'rehash_log_dropped', 'placed_a2',
+    'commit_calls', 'reports_sent', 'reports_deferred', 'reports_undeliverable', 'pods_unclassed', 'view_refused',
+    'bind', 'placed_created', 'placed_reconciled', 'stopped_409', 'dropped', 'elsewhere',
+    'pending_retries', 'pending_deadline', 'pending_binder_error', 'deleted', 'bound_by_other', 'ownership_lost',
+    'ownership_gained', 'parked_entries', 'probes', 'enqueues_sent', 'enqueues_undeliverable', 'enqueues_refused',
+    'admit_results_stale', 'offers_received', 'offers_orphaned', 'accepts_sent', 'accept_results_stale', 'cancels_sent',
+    'releases_sent', 'messages_undeliverable', 'requeues', 'bind_calls', 'reconcile_calls', 'reconcile_errors',
+    'calls_waited', 'call_queue_max', 'call_wait_total', 'calls_dropped_at_deadline', 'call_results_stale', 'pods_tracked',
+    'pods_tracked_max', 'pods_refused', 'pods_invalid', 'events_held', 'internal_errors', 'node_changes_ignored',
+    'rehash_passes'
+  ]),
+  agent: Object.freeze([
+    'core', 'protocol_faults', 'peer_rebinds', 'offers_sent', 'offers_undeliverable', 'accepts_stale',
+    'pod_bound_foreign', 'node_changes_ignored', 'owner_releases', 'context_accepted', 'context_refused', 'reports_sent',
+    'reports_deferred'
+  ]),
+  aggregator: Object.freeze([
+    'core', 'protocol_faults', 'peer_rebinds', 'observed', 'ignored', 'codes_sent',
+    'codes_denied', 'codes_undeliverable'
+  ]),
+});
+const BIND_KEYS = Object.freeze(['Accepted', 'APIRejected', 'AmbiguousElsewhere', 'AmbiguousUnbound', 'AmbiguousParked']);
+function countersTime(value) {
+  try { return timestampNs(value); } catch (cause) {
+    if (cause.code === 'audit_timestamp') return null;
+    throw cause;
+  }
+}
+function numbers(value, keys) {
+  return exactKeys(value, keys) && Object.values(value).every(count);
+}
+function counterMap(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    && Object.keys(value).length <= 128 && Object.values(value).every(count);
+}
+function coreCounters(core, role) {
+  if (role === 'replica') return numbers(core, BIND_KEYS);
+  if (role === 'agent') return exactKeys(core, ['AgentRejects', 'OfferCancels', 'OfferExpiries', 'Offers', 'Accepts'])
+    && counterMap(core.AgentRejects) && ['OfferCancels', 'OfferExpiries', 'Offers', 'Accepts'].every((key) => count(core[key]));
+  return exactKeys(core, ['ReplicaToAggregator', 'AgentToAggregator', 'AggregatorToAgent'])
+    && Object.values(core).every((value) => numbers(value, ['Count', 'Bytes']));
+}
+function apiCounters(record, role) {
+  if (role === 'aggregator') return record.api === null && exactKeys(record.informers, []);
+  return exactKeys(record.api, ['Get', 'List', 'Watch', 'Create', 'Update', 'Other'])
+    && Object.values(record.api).every((value) => numbers(value, ['Requests', 'RequestBytes', 'ResponseBytes']))
+    && exactKeys(record.informers, ['nodes', 'leases', 'pods'])
+    && Object.values(record.informers).every((value) => numbers(value, ['IgnoredNodes', 'RefusedNodes', 'UnsupportedPods', 'SkippedLeases']));
+}
+function wireCounters(wire) {
+  const channels = ['ReplicaAgent', 'AgentReplica', 'ReplicaAggregator', 'AgentAggregator', 'AggregatorAgent'];
+  if (wire === null || typeof wire !== 'object' || Array.isArray(wire) || Object.keys(wire).length > 7) return false;
+  return Object.entries(wire).every(([key, value]) => /^(?:replica_agent|agent_replica|replica_aggregator|agent_aggregator|aggregator_agent)(?:\/[0-3])?$/u.test(key)
+    && exactKeys(value, [...channels, 'RefusedConnections']) && count(value.RefusedConnections)
+    && channels.every((channel) => numbers(value[channel], ['Sent', 'Received', 'SentBytes', 'ReceivedBytes', 'Refused'])));
+}
+function liveSet(live, replicas) {
+  return Array.isArray(live) && live.length <= replicas
+    && live.every((value, j) => count(value) && value < replicas && (j === 0 || value > live[j - 1]));
+}
+function validRehash(role, config, replicas) {
+  const log = role.rehash_log;
+  if (!Array.isArray(log) || log.length > config.arm.rehash_log_max || !count(role.rehash_log_dropped)) return false;
+  return log.every((entry, i) => exactKeys(entry, ['at', 'live']) && countersTime(entry.at) !== null
+    && (i === 0 || countersTime(entry.at) >= countersTime(log[i - 1].at)) && liveSet(entry.live, replicas));
+}
+function requireCounters(valid) {
+  if (!valid) throw new HarnessError('counters_missing', 'invalid arm counters schema');
+}
+function countersIdentity(record, unit, arm) {
+  requireCounters(exactKeys(record, ['schema', 'command', 'arm', 'index', 'stop', 'start', 'role', 'api', 'informers', 'wire', 'executor']));
+  requireCounters(record.schema === 'c001.arm-counters.v1' && record.command === `c001-${unit.role}` && record.arm === arm
+    && record.index === (unit.role === 'replica' ? unit.index - 1 : unit.index));
+  requireCounters(exactKeys(record.stop, ['reason', 'at']) && typeof record.stop.reason === 'string' && record.stop.reason.length <= 4096
+    && countersTime(record.stop.at) !== null);
+}
+function countersPayload(record, unit, config, replicas) {
+  requireCounters(numbers(record.executor, ['events', 'queue_max', 'producer_waits', 'jobs', 'not_leading_drops', 'rpc_stale', 'admit_transport', 'release_undeliverable']));
+  requireCounters(exactKeys(record.role, ROLE_KEYS[unit.role]));
+  const scalarKeys = ROLE_KEYS[unit.role].filter((key) => !['core', 'protocol_faults', 'rehash_log', 'bind'].includes(key));
+  requireCounters(scalarKeys.every((key) => count(record.role[key])) && counterMap(record.role.protocol_faults));
+  requireCounters(coreCounters(record.role.core, unit.role) && apiCounters(record, unit.role) && wireCounters(record.wire));
+  if (unit.role === 'replica') requireCounters(numbers(record.role.bind, BIND_KEYS) && validRehash(record.role, config, replicas));
+}
+
+function countersReady(record, unit, cellStart) {
+  requireCounters(exactKeys(record.start, ['informers_synced_at', 'peers_closed_at_start']) && count(record.start.peers_closed_at_start));
+  if (unit.role === 'aggregator') requireCounters(record.api === null && record.start.informers_synced_at === null);
+  else requireCounters(exactKeys(record.informers, ['nodes', 'leases', 'pods']) && record.api !== null
+    && countersTime(record.start.informers_synced_at) !== null);
+  requireCounters(countersTime(cellStart) !== null);
+  const lateSync = unit.role !== 'aggregator' && countersTime(record.start.informers_synced_at) > countersTime(cellStart);
+  if (record.start.peers_closed_at_start > 0 || lateSync) throw new HarnessError('arm_start_late', 'arm not ready at cell start');
+}
+
+// validateArmCounters checks R37(i)/R38 identities, bounded counters and start readiness.
+export function validateArmCounters(record, unit, arm, config, cellStart, replicas) {
+  requireCounters(exactKeys(unit, ['role', 'index']) && Object.hasOwn(ROLE_KEYS, unit.role));
+  countersIdentity(record, unit, arm); countersPayload(record, unit, config, replicas); countersReady(record, unit, cellStart);
+  return record;
+}
+
+// collectCounters pulls every expected arm file and verifies the guest bytes after pull.
+export async function collectCounters(context, cell, directory, replay, dependencies = {}) {
+  const arm = context.arm ?? 'A0';
+  if (arm === 'A0') return [];
+  const read = dependencies.read ?? readBounded, records = [];
+  for (const unit of armUnits(arm, cell.replicas)) {
+    const file = `counters-${unit.role}-${unit.index}.json`, remote = `${VM_ROOT}/cells/${cell.id}/${file}`;
+    try {
+      await context.runner('incus', ['file', 'pull', `${context.name}${remote}`, resolve(directory, file)], { timeoutMs: 30000 });
+      const bytes = await read(resolve(directory, file), context.config.arm.counters_max_bytes);
+      await context.runner('incus', ['exec', context.name, '--', 'sha256sum', '--check', '-'],
+        { timeoutMs: 30000, input: `${sha256(bytes)}  ${remote}\n` });
+      const record = validateArmCounters(JSON.parse(bytes.toString()), unit, arm, context.config, replay.cell_start, cell.replicas);
+      records.push({ file, sha256: sha256(bytes), record });
+    } catch (cause) {
+      if (cause.code === 'arm_start_late') throw cause;
+      throw new HarnessError('counters_missing', 'missing or invalid arm counters', { cause });
+    }
+  }
+  return records;
+}
+
+// armCpuCost reuses tick validation in bounded batches, including all nine A4 processes.
+export function armCpuCost(before, after, successes) {
+  if (!Array.isArray(before) || !Array.isArray(after) || before.length < 1 || before.length > 9
+    || before.length !== after.length || new Set(before.map((sample) => sample.pid)).size !== before.length) {
+    throw new HarnessError('cpu', 'invalid arm sample set');
+  }
+  let total = 0;
+  for (let index = 0; index < before.length; index += 8) {
+    total += cpuCost(before.slice(index, index + 8), after.slice(index, index + 8), successes).scheduler_cpu_s;
+  }
+  return { scheduler_cpu_s: total, c: successes === 0 ? null : total / successes };
 }

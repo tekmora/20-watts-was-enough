@@ -1,4 +1,4 @@
-// Package driver implements candidate-001 process roles under host records R31, R32 and R36.
+// Package driver implements candidate-001 process roles under host records R31, R32, R36 and R38.
 // NO_RESULT development code, no scientific evidence.
 package driver
 

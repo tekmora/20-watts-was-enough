@@ -36,7 +36,7 @@ func TestValidationBeforeIO(t *testing.T) {
 }
 
 func validFlags() []string {
-	return strings.Fields("--arm A1 --cell-start 2100-01-01T00:00:00Z --cell-deadline 2100-01-01T00:00:10Z --idle-timeout 10s --max-events 1000 --event-queue 8 --counters-out /counters.json --kubeconfig /fixture/config --nodes 200 --replicas 2 --api-request-timeout 1s --index 0 --listen 127.0.0.1:0")
+	return strings.Fields("--arm A1 --cell-start 2100-01-01T00:00:00Z --cell-deadline 2100-01-01T00:00:10Z --idle-timeout 10s --max-events 1000 --event-queue 8 --counters-max-bytes 1048576 --counters-out /counters.json --kubeconfig /fixture/config --nodes 200 --replicas 2 --api-request-timeout 1s --index 0 --listen 127.0.0.1:0")
 }
 func TestRequiredFlagsExitTwo(t *testing.T) {
 	args := validFlags()

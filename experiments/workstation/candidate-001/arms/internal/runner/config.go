@@ -28,6 +28,8 @@ type Config struct {
 	CellStart, CellDeadline      time.Time       // Absolute cell interval.
 	IdleTimeout                  time.Duration   // Wire idle bound.
 	MaxEvents, EventQueue        int             // Driver and producer bounds.
+	CountersMaxBytes             int             // R38 maximum encoded counters size, including newline.
+	RehashLogMax                 int             // R38 maximum replica rehash entries.
 	CountersOut                  string          // Absolute exclusive-create output path.
 	Kubeconfig                   string          // Explicit API client configuration.
 	Nodes, Replicas, Index       int             // Frozen cell dimensions and zero-based identity.
@@ -99,6 +101,7 @@ func commonFlags(fs *flag.FlagSet, c *Config, r *rawFlags) {
 	fs.DurationVar(&c.IdleTimeout, "idle-timeout", 0, "wire idle deadline")
 	fs.IntVar(&c.MaxEvents, "max-events", 0, "event bound")
 	fs.IntVar(&c.EventQueue, "event-queue", 0, "producer capacity")
+	fs.IntVar(&c.CountersMaxBytes, "counters-max-bytes", 0, "encoded counters byte cap (1..1048576)")
 	fs.StringVar(&c.CountersOut, "counters-out", "", "exclusive absolute counters path")
 }
 func kubeFlags(fs *flag.FlagSet, c *Config) {
@@ -113,6 +116,7 @@ func contextFlags(fs *flag.FlagSet, c *Config, r *rawFlags) {
 	fs.Uint64Var(&c.Epoch, "epoch", 0, "A4 reporter lifetime")
 }
 func replicaFlags(fs *flag.FlagSet, c *Config, r *rawFlags) {
+	fs.IntVar(&c.RehashLogMax, "rehash-log-max", 0, "rehash evidence cap (1..4096)")
 	fs.IntVar(&c.Index, "index", 0, "zero-based replica lease index")
 	fs.StringVar(&r.agents, "agents", "", "four positional loopback destinations")
 	fs.DurationVar(&c.RequestTimeout, "request-timeout", 0, "Binding and RPC reply deadline")

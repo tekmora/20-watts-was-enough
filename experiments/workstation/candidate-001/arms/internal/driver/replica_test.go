@@ -17,7 +17,7 @@ import (
 )
 
 func replicaConfig(arm Arm) ReplicaConfig {
-	c := ReplicaConfig{Arm: arm, Replicas: 2, MaxPods: 100, MaxCalls: 2, Random: stream.New("replica-test"),
+	c := ReplicaConfig{Arm: arm, Replicas: 2, MaxPods: 100, MaxCalls: 2, RehashLogMax: 64, Random: stream.New("replica-test"),
 		AgentPeers: [4]Peer{10, 11, 12, 13}, CellStart: epoch(), CellDeadline: epoch().Add(time.Hour)}
 	for i := 0; i < 8; i++ {
 		c.Nodes = append(c.Nodes, agent.Node{Index: i, Allocatable: resources(10)})
@@ -296,5 +296,24 @@ func TestReplicaIdentityStorageBounds(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestReplicaRehashLogBounds(t *testing.T) {
+	for _, tc := range []struct {
+		max   int
+		valid bool
+	}{{0, false}, {1, true}, {4096, true}, {4097, false}} {
+		t.Run(fmt.Sprint(tc.max), func(t *testing.T) {
+			cfg := replicaConfig(ArmA1)
+			cfg.RehashLogMax = tc.max
+			r, err := NewReplica(cfg)
+			if !tc.valid {
+				check(t, err != nil && r == nil, "rehash bound %d accepted", tc.max)
+				return
+			}
+			check(t, err == nil, "rehash bound %d refused: %v", tc.max, err)
+			check(t, cap(r.counts.RehashLog) == tc.max, "rehash allocation: %d", cap(r.counts.RehashLog))
+		})
 	}
 }

@@ -7,6 +7,18 @@ the exact diff; this file records why the project changed.
 
 ### Added
 
+- Add the Candidate 001 guest launch for the arms. The guest starts four
+  agents, the replicas of each arm and, for A4, the aggregator through
+  the same runner A0 uses, gives each agent its own service-account
+  token with a bounded duration, and refuses a replay that would start
+  after the common cell start. Each cell runs in a delegated systemd
+  scope: the arm processes move to one child cgroup, whose CPU time,
+  memory peak and pid events are read before replay and after drain.
+  The three arm binaries are built twice, must match the sha256 values
+  in the config, and are checked before any VM call. The A4 arm takes
+  its classes from the pod classes of the cell. It is NO_RESULT
+  development code.
+
 - Add the Candidate 001 commands c001-replica, c001-agent and
   c001-aggregator and the runner they share. Each command validates
   every flag before it connects and refuses a flag its arm does not use.

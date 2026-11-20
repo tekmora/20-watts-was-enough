@@ -1,4 +1,4 @@
-// Command c001-agent executes the R37 node-agent process.
+// Command c001-agent executes the R37/R38 node-agent process.
 // NO_RESULT development code; no scientific result is produced.
 package main
 

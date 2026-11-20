@@ -1,3 +1,4 @@
+// R38 NO_RESULT development conformance tests.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -15,6 +16,7 @@ import { HarnessError, deadline, writeExclusive, sha256 } from './io.mjs';
 import { runReplica, reportGuestFailure } from './guest.mjs';
 import { hostContext, HOST_CONTEXT_KEYS } from './host-context.mjs';
 const config = await loadConfig();
+const armBinaries = Object.entries(config.arm_build.binaries).map(([name, sha256]) => ({ name, sha256, path: `/fixture/${name}` }));
 const name = 'tw-c001-0123456789abcdef';
 const block = planBlocks(config, 'smoke')[0];
 const io = (operation) => deadline(operation, 1000, 'test filesystem');
@@ -41,7 +43,7 @@ function context() {
     if (argv[0] === 'launch') launches += 1;
     return { stdout: Buffer.from(argv[0] === 'list' ? JSON.stringify(launches ? [{ name }] : []) : argv.includes('user.tw-c001-owner') ? name.slice(8) : ''), stderr: Buffer.alloc(0), code: 0 };
   };
-  return { calls, saved, runner, name, config, sample: async () => ({ ...startSample }), clock: { now: () => 0, wait: async () => {} }, end: 172800000,
+  return { calls, saved, runner, name, config, armBinaries, sample: async () => ({ ...startSample }), clock: { now: () => 0, wait: async () => {} }, end: 172800000,
     directory: '/unused-in-fake', runId: '0123456789abcdef', configHash: 'a'.repeat(64), receiptHash: 'b'.repeat(64), outputs: [] };
 }
 test('VM config: pinned launch argv, binary-only cluster, scheduler profile and UID partition', () => {
@@ -55,10 +57,10 @@ test('VM config: pinned launch argv, binary-only cluster, scheduler profile and 
   const scheduler = schedulerConfig(config);
   assert.equal(scheduler.clientConnection.qps, 5000); assert.equal(scheduler.leaderElection.leaseDuration, '15s');
   assert.deepEqual(scheduler.profiles, [{ schedulerName: 'default-scheduler' }]);
-  assert.match(nftRule(2002, 6443), /meta skuid 2002 tcp dport 6443 drop/);
+  assert.match(nftRule(2002, [6443]), /meta skuid 2002 tcp dport \{ 6443 \} drop/);
   assert.equal(holderUid('c001-s4_uuid', 4), 2004);
-  assert.throws(() => nftRule(0, 6443), /UID/);
-  assert.throws(() => nftRule(2001, 65536), /port/);
+  assert.throws(() => nftRule(0, [6443]), /UID/);
+  assert.throws(() => nftRule(2001, [65536]), /port/);
   assert.throws(() => holderUid('unmapped', 4), /holder/);
   assert.throws(() => holderUid('c001-s4_uuid', 2), /holder/);
   assert.throws(() => launchArgs(config, '../other'), /identity/);
@@ -114,7 +116,7 @@ test('VM profile: refusal resamples and continues to later blocks', async () => 
   let samples = 0; console.error = () => {};
   try {
     const result = await runProfile({ profile: 'calibration', out }, {
-      pins: async () => [], runner: c.runner, clock: c.clock,
+      binaries: async () => armBinaries, pins: async () => [], runner: c.runner, clock: c.clock,
       sample: async () => ({ ...startSample, psi_cpu_some_avg10: samples++ === 0 ? 31 : 30 }),
       blockRunner: (planned, ctx) => runBlock(planned, { ...ctx, name }, {
         prepare: async () => {}, cell: async (cellCtx, b, cell) => {
@@ -181,7 +183,7 @@ test('VM staging: every pushed pin and source checked; tar member and Node ident
     c.runner = stagingRunner(c);
     await prepareVm(c, { ...block, nodes: [] });
     const checks = c.calls.filter((call) => call.argv.includes('sha256sum'));
-    assert.equal(checks.length, c.pins.length + c.sources.length + 6);
+    assert.equal(checks.length, c.pins.length + c.sources.length + c.armBinaries.length + 6);
     assert.ok(checks.every((call) => /^[a-f0-9]{64} {2}\/opt\/c001\//u.test(call.options.input)));
     assert.ok(c.calls.some((call) => call.argv.includes('/opt/c001/bin/etcd.tar.gz')));
     for (const key of ['libjansson4', 'libnftnl11', 'libnftables1', 'nftables']) {
@@ -220,7 +222,7 @@ test('VM output: invalid record refused before writing any file', async () => {
 test('VM profile: pin failure records all planned cells with no VM call; output reuse refuses', async () => {
   const parent = await temporary(), out = resolve(parent, 'run');
   try {
-    const result = await runProfile({ profile: 'smoke', out }, { pins: async () => { throw new HarnessError('pin_mismatch', 'planted'); },
+    const result = await runProfile({ profile: 'smoke', out }, { binaries: async () => armBinaries, pins: async () => { throw new HarnessError('pin_mismatch', 'planted'); },
       runner: async () => assert.fail('no incus'), blockRunner: async () => assert.fail('no block'), sample: context().sample });
     assert.equal(result.outputs.length, 5); assert.ok(result.outputs.every((r) => r.status === 'not_run'));
     assert.equal(result.receipt.execution.result_authority, 'NO_RESULT');
@@ -627,7 +629,7 @@ test('VM CLI: storage override binds effective config, receipt and every cell wi
       const options = parseArgs(['--profile', 'smoke', '--out', resolve(parent, storage ?? 'default'),
         ...(storage ? ['--etcd-storage', storage] : [])]);
       if (storage) assert.equal(options.etcdStorage, storage);
-      results.push(await runProfile(options, { pins: async (effective) => {
+      results.push(await runProfile(options, { binaries: async () => armBinaries, pins: async (effective) => {
         assert.equal(effective.cluster.etcd_storage, storage ?? 'tmpfs'); throw new HarnessError('pin_mismatch', 'fixture');
       }, runner: async () => assert.fail('no VM') }));
       const { receipt, outputs } = results.at(-1);
@@ -785,4 +787,120 @@ test('VM storage: default and disk preserve base workload bytes, cell order and 
     }
   }
   assert.deepEqual(clusterArgs(config), clusterArgs(base)); assert.deepEqual(clusterArgs(disk), clusterArgs(base));
+});
+
+test('R38 binary mismatch: every cell not_run and no VM call', async () => {
+  const parent = await temporary();
+  try {
+    for (const message of ['missing', 'hash differs']) {
+      const calls = [];
+      const result = await runProfile({ profile: 'smoke', out: resolve(parent, message.replace(' ', '-')) }, {
+        binaries: async () => { throw new HarnessError('arm_binary_mismatch', message); },
+        pins: async () => assert.fail('no download after mismatch'), sample: context().sample,
+        runner: async (...args) => { calls.push(args); assert.fail('no VM call'); }, blockRunner: async () => assert.fail('no block') });
+      assert.equal(calls.length, 0); assert.equal(result.outputs.length, block.cells.length);
+      assert.ok(result.outputs.every((row) => row.arm === 'A0' && row.status === 'not_run' && row.reason === 'arm_binary_mismatch'));
+    }
+  } finally { await io(() => rm(parent, { recursive: true })); }
+});
+
+function armCounterRecord(role, index, arm = 'A1') {
+  const zeros = (keys) => Object.fromEntries(keys.map((key) => [key, 0]));
+  const fields = {
+    replica: [
+      'core', 'protocol_faults', 'peer_rebinds', 'rehash_log', 'rehash_log_dropped', 'placed_a2',
+      'commit_calls', 'reports_sent', 'reports_deferred', 'reports_undeliverable', 'pods_unclassed', 'view_refused',
+      'bind', 'placed_created', 'placed_reconciled', 'stopped_409', 'dropped', 'elsewhere',
+      'pending_retries', 'pending_deadline', 'pending_binder_error', 'deleted', 'bound_by_other', 'ownership_lost',
+      'ownership_gained', 'parked_entries', 'probes', 'enqueues_sent', 'enqueues_undeliverable', 'enqueues_refused',
+      'admit_results_stale', 'offers_received', 'offers_orphaned', 'accepts_sent', 'accept_results_stale', 'cancels_sent',
+      'releases_sent', 'messages_undeliverable', 'requeues', 'bind_calls', 'reconcile_calls', 'reconcile_errors',
+      'calls_waited', 'call_queue_max', 'call_wait_total', 'calls_dropped_at_deadline', 'call_results_stale', 'pods_tracked',
+      'pods_tracked_max', 'pods_refused', 'pods_invalid', 'events_held', 'internal_errors', 'node_changes_ignored',
+      'rehash_passes'
+    ],
+    agent: [
+      'core', 'protocol_faults', 'peer_rebinds', 'offers_sent', 'offers_undeliverable', 'accepts_stale',
+      'pod_bound_foreign', 'node_changes_ignored', 'owner_releases', 'context_accepted', 'context_refused', 'reports_sent',
+      'reports_deferred'
+    ],
+    aggregator: [
+      'core', 'protocol_faults', 'peer_rebinds', 'observed', 'ignored', 'codes_sent',
+      'codes_denied', 'codes_undeliverable'
+    ],
+  };
+  const body = zeros(fields[role]);
+  body.protocol_faults = {};
+  const bind = () => zeros(['Accepted', 'APIRejected', 'AmbiguousElsewhere', 'AmbiguousUnbound', 'AmbiguousParked']);
+  const cores = { replica: bind(), agent: { AgentRejects: {}, ...zeros(['OfferCancels', 'OfferExpiries', 'Offers', 'Accepts']) },
+    aggregator: Object.fromEntries(['ReplicaToAggregator', 'AgentToAggregator', 'AggregatorToAgent'].map((key) => [key, zeros(['Count', 'Bytes'])])) };
+  body.core = cores[role];
+  if (role === 'replica') { body.bind = bind(); body.rehash_log = []; }
+  return { schema: 'c001.arm-counters.v1', command: `c001-${role}`, arm, index,
+    start: { informers_synced_at: role === 'aggregator' ? null : '2100-01-01T00:00:00Z', peers_closed_at_start: 0 },
+    stop: { reason: 'requested-stop', at: '2100-01-01T00:01:00Z' }, role: body,
+    api: role === 'aggregator' ? null : Object.fromEntries(['Get', 'List', 'Watch', 'Create', 'Update', 'Other'].map((key) => [key, zeros(['Requests', 'RequestBytes', 'ResponseBytes'])])),
+    informers: role === 'aggregator' ? {} : Object.fromEntries(['nodes', 'leases', 'pods'].map((key) => [key, zeros(['IgnoredNodes', 'RefusedNodes', 'UnsupportedPods', 'SkippedLeases'])])), wire: {},
+    executor: zeros(['events', 'queue_max', 'producer_waits', 'jobs', 'not_leading_drops', 'rpc_stale', 'admit_transport', 'release_undeliverable']) };
+}
+
+test('R38 counters: readiness faults and closed schema, malformed, oversized or absent files', async () => {
+  const { validateArmCounters, collectCounters } = await import('./vm-run.mjs');
+  const unit = { role: 'agent', index: 0 }, start = '2100-01-01T00:00:00Z';
+  assert.equal(validateArmCounters(armCounterRecord('agent', 0), unit, 'A1', config, start, 2).index, 0);
+  for (const fields of [{ peers_closed_at_start: 1 }, { informers_synced_at: '2100-01-01T00:00:00.001Z' }, { informers_synced_at: '2100-01-01T00:00:00.000000001Z' }]) {
+    const record = armCounterRecord('agent', 0); Object.assign(record.start, fields);
+    assert.throws(() => validateArmCounters(record, unit, 'A1', config, start, 2), { code: 'arm_start_late' });
+  }
+  for (const record of [{}, { ...armCounterRecord('agent', 0), extra: 1 }, { ...armCounterRecord('agent', 0), index: 1 }]) {
+    assert.throws(() => validateArmCounters(record, unit, 'A1', config, start, 2), { code: 'counters_missing' });
+  }
+  const directory = await temporary();
+  try {
+    const c = { ...context(), arm: 'A1' };
+    for (const content of [null, '{}', 'x'.repeat(config.arm.counters_max_bytes + 1)]) {
+      c.runner = async (_file, argv) => {
+        if (argv[0] === 'file' && content === null) throw new HarnessError('missing', 'fixture missing');
+        if (argv[0] === 'file') await writeExclusive(argv.at(-1), content);
+        return { stdout: Buffer.alloc(0) };
+      };
+      const target = resolve(directory, String(content?.length ?? 0)); await io(() => mkdir(target));
+      await assert.rejects(collectCounters(c, block.cells[0], target, { cell_start: start }), { code: 'counters_missing' });
+    }
+  } finally { await io(() => rm(directory, { recursive: true })); }
+});
+
+test('R38 counters pull: each role file has SHA256 guest read-back', async () => {
+  const { collectCounters } = await import('./vm-run.mjs');
+  const directory = await temporary(), c = { ...context(), arm: 'A4' }, calls = [];
+  c.runner = async (_file, argv, options) => {
+    calls.push({ argv, options });
+    if (argv[0] === 'file') {
+      const match = argv[2].match(/counters-(replica|agent|aggregator)-([0-4])\.json$/u);
+      await writeExclusive(argv.at(-1), JSON.stringify(armCounterRecord(match[1], Number(match[2]) - Number(match[1] === 'replica'), 'A4')));
+    }
+    return { stdout: Buffer.alloc(0) };
+  };
+  try {
+    const records = await collectCounters(c, { ...block.cells[0], replicas: 4 }, directory, { cell_start: '2100-01-01T00:00:00Z' });
+    assert.equal(records.length, 9); assert.equal(calls.length, 18);
+    assert.ok(records.every((record, i) => calls[i * 2 + 1].options.input.startsWith(`${record.sha256}  /opt/c001/cells/`)));
+  } finally { await io(() => rm(directory, { recursive: true })); }
+});
+
+test('R38 tick accounting: all nine A4 processes, identity and regression guards', async () => {
+  const { armCpuCost } = await import('./vm-run.mjs');
+  const before = Array.from({ length: 9 }, (_, i) => ({ pid: 100 + i, start_ticks: '1', cpu_s: 0 }));
+  const after = before.map((record) => ({ ...record, cpu_s: 1 }));
+  assert.deepEqual(armCpuCost(before, after, 3), { scheduler_cpu_s: 9, c: 3 });
+  assert.equal(armCpuCost(before, after, 0).c, null);
+  const duplicate = structuredClone(before); duplicate[8] = duplicate[0];
+  assert.throws(() => armCpuCost(duplicate, after, 3), /cpu/u);
+  assert.throws(() => armCpuCost(after, before, 3), /cpu/u);
+});
+
+test('R38 counters schema: unknown nested fields refused', async () => {
+  const { validateArmCounters } = await import('./vm-run.mjs');
+  const record = armCounterRecord('agent', 0); record.role.unknown = 0;
+  assert.throws(() => validateArmCounters(record, { role: 'agent', index: 0 }, 'A1', config, '2100-01-01T00:00:00Z', 2), { code: 'counters_missing' });
 });

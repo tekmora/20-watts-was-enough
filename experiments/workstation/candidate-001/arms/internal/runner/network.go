@@ -102,8 +102,10 @@ func (p *Process) dial(t *target) error {
 	return nil
 }
 func (p *Process) missing(targets []target) error {
+	p.start.PeersClosedAtStart = p.Executor.closedPeersAtStart()
 	for _, t := range targets {
 		if !t.connected {
+			p.start.PeersClosedAtStart++
 			if err := p.Executor.PeerClosed(t.peer); err != nil {
 				return fmt.Errorf("process missing peer: %w", err)
 			}

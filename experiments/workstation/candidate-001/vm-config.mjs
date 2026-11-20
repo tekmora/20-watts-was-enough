@@ -1,11 +1,19 @@
+// R38 guest launch constants and network partition rules; NO_RESULT development code.
 import { HarnessError } from './io.mjs';
+// VM_ROOT names the pinned guest path.
 export const VM_ROOT = '/opt/c001';
+// VM_NODE names the pinned guest path.
 export const VM_NODE = `${VM_ROOT}/node/bin/node`;
+// GUEST names the pinned guest path.
 export const GUEST = `${VM_ROOT}/experiments/workstation/candidate-001/guest.mjs`;
+// KWOK_WORKDIR names the pinned guest path.
 export const KWOK_WORKDIR = '/root/.kwok/clusters/c001';
+// ETCD_DATA_DIR names the pinned guest path.
 export const ETCD_DATA_DIR = `${KWOK_WORKDIR}/etcd`;
+// EFFECTIVE_CONFIG names the pinned guest path.
 export const EFFECTIVE_CONFIG = `${VM_ROOT}/effective-config.json`;
 
+// launchArgs constructs or checks the pinned VM boundary.
 export function launchArgs(config, name) {
   if (!/^tw-c001-[a-f0-9]{16}$/u.test(name)) throw new HarnessError('vm_name', 'VM identity');
   const vm = config.vm;
@@ -14,6 +22,7 @@ export function launchArgs(config, name) {
     '-c', `security.secureboot=${vm.secureboot}`, '-c', `user.tw-c001-owner=${name.slice(8)}`, '-d', `root,size=${vm.root_disk_GiB}GiB`];
 }
 
+// clusterArgs constructs or checks the pinned VM boundary.
 export function clusterArgs(config) {
   const pin = (name) => `${VM_ROOT}/bin/${name}`;
   return ['create', 'cluster', '--name', 'c001', '--config', `${VM_ROOT}/kwokctl.json`,
@@ -29,11 +38,13 @@ export function clusterArgs(config) {
     '--timeout', `${config.bounds.block_setup_s}s`, '--wait', '60s'];
 }
 
+// kwokConfig constructs or checks the pinned VM boundary.
 export function kwokConfig() {
   return { apiVersion: 'config.kwok.x-k8s.io/v1alpha1', kind: 'KwokctlConfiguration',
     options: { kubectlBinary: `${VM_ROOT}/bin/kubectl` } };
 }
 
+// schedulerConfig constructs or checks the pinned VM boundary.
 export function schedulerConfig(config, kubeconfig = `${VM_ROOT}/kubeconfig.yaml`) {
   const s = config.scheduler;
   return { apiVersion: s.api_version, kind: 'KubeSchedulerConfiguration',
@@ -44,15 +55,30 @@ export function schedulerConfig(config, kubeconfig = `${VM_ROOT}/kubeconfig.yaml
     profiles: [{ schedulerName: s.profile }] };
 }
 
-export function nftRule(uid, port) {
-  if (!Number.isInteger(uid) || uid < 2001 || uid > 2004 || !Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new HarnessError('partition', 'UID or API port');
+// nftRule isolates a replica UID across a bounded, unique destination port set (R38).
+export function nftRule(uid, ports) {
+  if (!Number.isInteger(uid) || uid < 2001 || uid > 2004) throw new HarnessError('partition', 'replica UID required');
+  if (!Array.isArray(ports) || ports.length < 1 || ports.length > 8 || new Set(ports).size !== ports.length) {
+    throw new HarnessError('partition', '1..8 unique ports required');
   }
-  return `add table inet c001\nadd chain inet c001 output { type filter hook output priority -10; policy accept; }\nadd rule inet c001 output meta skuid ${uid} tcp dport ${port} drop\n`;
+  if (ports.some((port) => !Number.isInteger(port) || port < 1 || port > 65535)) throw new HarnessError('partition', 'invalid port');
+  return `add table inet c001\nadd chain inet c001 output { type filter hook output priority -10; policy accept; }\nadd rule inet c001 output meta skuid ${uid} tcp dport { ${ports.join(', ')} } drop\n`;
 }
 
+// holderUid constructs or checks the pinned VM boundary.
 export function holderUid(identity, replicas) {
   const match = typeof identity === 'string' && identity.match(/^c001-s([1-4])_/u);
   if (!match || Number(match[1]) > replicas) throw new HarnessError('partition_holder', 'unmapped lease holder');
   return 2000 + Number(match[1]);
+}
+
+// armUnits supplies one bounded, canonical launch and counters order for every arm.
+export function armUnits(arm, replicas) {
+  if (!['A0', 'A1', 'A2', 'A3', 'A3f', 'A4', 'A4-noctx', 'A4-nogate'].includes(arm)
+    || ![1, 2, 4].includes(replicas)) throw new HarnessError('arm', 'unknown arm or replica count');
+  const units = [];
+  if (arm.startsWith('A4')) units.push({ role: 'aggregator', index: 0 });
+  if (arm !== 'A0') for (let index = 0; index < 4; index += 1) units.push({ role: 'agent', index });
+  for (let index = 1; index <= replicas; index += 1) units.push({ role: 'replica', index });
+  return units;
 }

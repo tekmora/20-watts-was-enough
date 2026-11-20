@@ -114,3 +114,17 @@ func (e *Executor) WireCounters(peers map[string]driver.Peer) map[string]wire.Sn
 	}
 	return snapshots
 }
+
+func (e *Executor) closedPeersAtStart() uint64 {
+	e.peersMu.Lock()
+	defer e.peersMu.Unlock()
+	var closed uint64
+	for _, peer := range e.peers {
+		select {
+		case <-peer.done:
+			closed++
+		default:
+		}
+	}
+	return closed
+}

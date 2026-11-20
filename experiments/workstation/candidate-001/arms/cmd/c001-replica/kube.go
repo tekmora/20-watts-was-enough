@@ -27,7 +27,7 @@ func setupReplicaAPI(ctx context.Context, p *runner.Process, api *replicaAPI) er
 	if err != nil {
 		return fmt.Errorf("replica node informer: %w", err)
 	}
-	if err := p.StartInformer("nodes", informer.Run, func() any { return informer.Counters() }); err != nil {
+	if err := p.StartInformer("nodes", informer.Run, func() any { return informer.Counters() }, informer.HasSynced); err != nil {
 		return fmt.Errorf("replica node task: %w", err)
 	}
 	if err := p.SyncNodes(ctx, nodes, informer.HasSynced); err != nil {
@@ -47,7 +47,7 @@ func startReplicaWatches(p *runner.Process, leaseInformer, podInformer func() (*
 		if err != nil {
 			return fmt.Errorf("replica %s informer: %w", watch.name, err)
 		}
-		if err := p.StartInformer(watch.name, informer.Run, func() any { return informer.Counters() }); err != nil {
+		if err := p.StartInformer(watch.name, informer.Run, func() any { return informer.Counters() }, informer.HasSynced); err != nil {
 			return fmt.Errorf("replica %s task: %w", watch.name, err)
 		}
 	}

@@ -10,12 +10,12 @@ import (
 )
 
 func flagArgs(command Command, arm string) []string {
-	args := strings.Fields("--arm " + arm + " --cell-start 2100-01-01T00:00:00Z --cell-deadline 2100-01-01T00:00:10Z --idle-timeout 10s --max-events 1000 --event-queue 8 --counters-out /counters.json")
+	args := strings.Fields("--arm " + arm + " --cell-start 2100-01-01T00:00:00Z --cell-deadline 2100-01-01T00:00:10Z --idle-timeout 10s --max-events 1000 --event-queue 8 --counters-max-bytes 1048576 --counters-out /counters.json")
 	if command != AggregatorCommand {
 		args = append(args, strings.Fields("--kubeconfig /fixture/config --nodes 200 --replicas 2 --api-request-timeout 1s --index 0")...)
 	}
 	if command == ReplicaCommand {
-		args = append(args, strings.Fields("--agents 127.0.0.1:1,127.0.0.1:2,127.0.0.1:3,127.0.0.1:4 --request-timeout 1s --workers 2 --max-pods 10 --seed 0 --phase development --trace-id 1 --scenario 0")...)
+		args = append(args, strings.Fields("--agents 127.0.0.1:1,127.0.0.1:2,127.0.0.1:3,127.0.0.1:4 --request-timeout 1s --workers 2 --rehash-log-max 64 --max-pods 10 --seed 0 --phase development --trace-id 1 --scenario 0")...)
 		switch arm {
 		case "A2", "A4", "A4-noctx", "A4-nogate":
 			args = append(args, "--cp", "0.5", "--np", "0.04")

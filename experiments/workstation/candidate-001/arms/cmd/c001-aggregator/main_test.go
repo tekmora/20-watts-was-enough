@@ -33,7 +33,7 @@ func TestValidationBeforeIO(t *testing.T) {
 }
 
 func validFlags() []string {
-	return strings.Fields("--arm A4 --cell-start 2100-01-01T00:00:00Z --cell-deadline 2100-01-01T00:00:10Z --idle-timeout 10s --max-events 1000 --event-queue 8 --counters-out /counters.json --listen-replicas 127.0.0.1:1 --listen-agents 127.0.0.1:2 --classes 1:1,2:2")
+	return strings.Fields("--arm A4 --cell-start 2100-01-01T00:00:00Z --cell-deadline 2100-01-01T00:00:10Z --idle-timeout 10s --max-events 1000 --event-queue 8 --counters-max-bytes 1048576 --counters-out /counters.json --listen-replicas 127.0.0.1:1 --listen-agents 127.0.0.1:2 --classes 1:1,2:2")
 }
 func TestRequiredFlagsExitTwo(t *testing.T) {
 	args := validFlags()

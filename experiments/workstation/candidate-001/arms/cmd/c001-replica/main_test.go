@@ -36,7 +36,7 @@ func TestValidationBeforeIO(t *testing.T) {
 }
 
 func validFlags() []string {
-	return strings.Fields("--arm A1 --cell-start 2100-01-01T00:00:00Z --cell-deadline 2100-01-01T00:00:10Z --idle-timeout 10s --max-events 1000 --event-queue 8 --counters-out /counters.json --kubeconfig /fixture/config --nodes 200 --replicas 2 --api-request-timeout 1s --index 0 --agents 127.0.0.1:1,127.0.0.1:2,127.0.0.1:3,127.0.0.1:4 --request-timeout 1s --workers 2 --max-pods 10 --seed 0 --phase development --trace-id 1 --scenario 0")
+	return strings.Fields("--arm A1 --cell-start 2100-01-01T00:00:00Z --cell-deadline 2100-01-01T00:00:10Z --idle-timeout 10s --max-events 1000 --event-queue 8 --counters-max-bytes 1048576 --counters-out /counters.json --kubeconfig /fixture/config --nodes 200 --replicas 2 --api-request-timeout 1s --index 0 --agents 127.0.0.1:1,127.0.0.1:2,127.0.0.1:3,127.0.0.1:4 --request-timeout 1s --workers 2 --rehash-log-max 64 --max-pods 10 --seed 0 --phase development --trace-id 1 --scenario 0")
 }
 func TestRequiredFlagsExitTwo(t *testing.T) {
 	args := validFlags()
@@ -122,4 +122,20 @@ func fixtureNodes() []runtime.Object {
 		nodes[i] = &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("c001-node-%d", i)}, Status: corev1.NodeStatus{Allocatable: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1"), corev1.ResourceMemory: resource.MustParse("1Gi"), corev1.ResourcePods: resource.MustParse("10")}}}
 	}
 	return nodes
+}
+
+func TestR38RehashFlagExitTwo(t *testing.T) {
+	for _, value := range []string{"0", "4097"} {
+		args := validFlags()
+		for i := 0; i < len(args); i += 2 {
+			if args[i] == "--rehash-log-max" {
+				args[i+1] = value
+			}
+		}
+		called := false
+		rc := run(t.Context(), args, deps{execute: func(context.Context, runner.Config) int { called = true; return 0 }})
+		if rc != 2 || called {
+			t.Fatalf("rehash-log-max %s: rc=%d called=%v", value, rc, called)
+		}
+	}
 }

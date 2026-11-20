@@ -6,10 +6,18 @@ import (
 	"github.com/cordanaLLM/20-watts-was-enough/experiments/workstation/candidate-001/arms/internal/bind"
 )
 
+// RehashEntry records one R38 receiver-wall-clock live-set transition.
+type RehashEntry struct {
+	At   time.Time `json:"at"`   // At is the loop clock used by the audit comparison.
+	Live []int     `json:"live"` // Live copies the sorted replica set.
+}
+
 // ReplicaCounters snapshots bounded coordination, traffic and call accounting.
 // Bind sums every coordinator, including finished and discarded coordinators.
 // CallWaitTotal measures receiver-local time spent in the API-call FIFO.
 type ReplicaCounters struct {
+	RehashLog        []RehashEntry `json:"rehash_log"`         // RehashLog retains at most RehashLogMax entries.
+	RehashLogDropped uint64        `json:"rehash_log_dropped"` // RehashLogDropped counts overflow.
 	RoleCounters[bind.Counters]
 	// PlacedA2 counts successful A2 commit or watch completions.
 	PlacedA2 uint64 `json:"placed_a2"`

@@ -41,13 +41,13 @@ func validateFlags(fs *flag.FlagSet, c *Config, raw rawFlags) error {
 	return c.roleFlags(raw)
 }
 func requiredFlags(fs *flag.FlagSet, c Config) error {
-	required := strings.Fields("arm cell-start cell-deadline idle-timeout max-events event-queue counters-out")
+	required := strings.Fields("arm cell-start cell-deadline idle-timeout max-events event-queue counters-out counters-max-bytes")
 	if c.Command != AggregatorCommand {
 		required = append(required, strings.Fields("kubeconfig nodes replicas api-request-timeout index")...)
 	}
 	switch c.Command {
 	case ReplicaCommand:
-		required = append(required, strings.Fields("agents request-timeout workers max-pods seed phase trace-id scenario")...)
+		required = append(required, strings.Fields("agents request-timeout workers max-pods seed phase trace-id scenario rehash-log-max")...)
 		if c.ranked() {
 			required = append(required, "cp", "np")
 		}
@@ -216,6 +216,9 @@ func (c *Config) parseArm() error {
 	return nil
 }
 func (c *Config) baseFlags(raw rawFlags) error {
+	if c.CountersMaxBytes < 1 || c.CountersMaxBytes > 1048576 {
+		return fmt.Errorf("invalid counters byte cap")
+	}
 	if err := c.interval(raw); err != nil {
 		return fmt.Errorf("cell interval: %w", err)
 	}

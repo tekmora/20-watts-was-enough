@@ -3,7 +3,12 @@
   "artifact": "candidate-001",
   "authority": "NO_RESULT",
   "arms": [
-    "A0"
+    "A0",
+    "A1",
+    "A2",
+    "A3",
+    "A3f",
+    "A4"
   ],
   "pins": {
     "kwokctl": {
@@ -376,17 +381,18 @@
     "cleanup_timeout_s": 60,
     "stop_schedulers": true,
     "delete_scheduler_lease": true,
-    "record_audit_offset": true
-  },
-  "A3_unused": {
-    "reinforcement": "w + eta * (1 - w)",
-    "eta_fraction": 0.1,
-    "decay": "(1 - rho) * w",
-    "rho_fraction": 0.05,
-    "window_s": 1,
-    "initial_w": 1,
-    "theta_w": 0.05,
-    "warmup_s": 10
+    "record_audit_offset": true,
+    "arm_order": {
+      "rule": "williams-cell-major",
+      "first_row": [
+        0,
+        1,
+        5,
+        2,
+        4,
+        3
+      ]
+    }
   },
   "bounds": {
     "etcd_tmpfs_MiB": 3072,
@@ -408,7 +414,9 @@
     "pin_bytes": 536870912,
     "replay_inflight": 512,
     "watch_bytes_per_pod": 65536,
-    "watch_events_per_pod": 16
+    "watch_events_per_pod": 16,
+    "api_request_timeout_ms": 60000,
+    "lease_writes_count": 4096
   },
   "energy": {
     "state": "not-measured",
@@ -416,5 +424,60 @@
     "proxy": "c",
     "proxy_unit": "CPU-s/successful-placement",
     "conversion_to_joules": false
+  },
+  "development_arms": [
+    "A4-noctx",
+    "A4-nogate"
+  ],
+  "A3": {
+    "reinforcement": "w + eta * (1 - w)",
+    "eta_fraction": 0.1,
+    "decay": "(1 - rho) * w",
+    "rho_fraction": 0.05,
+    "window_s": 1,
+    "initial_w": 1,
+    "theta_w": 0.05,
+    "warmup_s": 10
+  },
+  "arm": {
+    "agents": 4,
+    "uids": {
+      "agent_base": 2100,
+      "aggregator": 2110
+    },
+    "ports": {
+      "agent_base": 10300,
+      "aggregator_replicas": 10310,
+      "aggregator_agents": 10311
+    },
+    "workers": 512,
+    "event_queue": 8192,
+    "max_events": 33554432,
+    "cp_fraction": 0.5,
+    "np_fraction": 0.04,
+    "A4": {
+      "epoch": 1
+    },
+    "start_grace_s": 10,
+    "rehash_log_max": 64,
+    "counters_max_bytes": 1048576
+  },
+  "arm_build": {
+    "go_version": "go1.27.4-X:nodwarf5",
+    "goos": "linux",
+    "goarch": "amd64",
+    "goamd64": "v1",
+    "cgo_enabled": 0,
+    "flags": [
+      "-trimpath",
+      "-buildvcs=false",
+      "-mod=readonly"
+    ],
+    "go_sum": "f7d7ca312064e90bc45efa3a5866c00f485323c5ca8099fe9a3fe1551b1e7d86",
+    "binaries": {
+      "c001-replica": "361d457648b4e141a79ca977e32784d4b349e1ea208036bff47a4a3e05e16aaa",
+      "c001-agent": "7b3ae26ac5088a76e0c6d2bc69113ad91a5c0672f117ef1d18a2db15453aae56",
+      "c001-aggregator": "f1702f8b8e1e1e7e2c2df687a81b7af3719721d88fa620f5b84e9ec3f9b47b33"
+    }
   }
 }

@@ -1,3 +1,4 @@
+// R38 NO_RESULT development conformance tests.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadConfig, validateConfig, validateEtcdStorage, withEtcdStorage } from './config.mjs';
@@ -91,5 +92,78 @@ test('config: replay and per-pod watch bounds reject zero, overflow and non-inte
       assert.throws(() => validateReplayBounds({ ...config.bounds, [key]: value }), /config/);
     }
     assert.doesNotThrow(() => validateReplayBounds({ ...config.bounds, [key]: 1 }));
+  }
+});
+
+test('R38 config ports and UIDs: strongest boundaries', async () => {
+  const { validateArmConfig } = await import('./config.mjs');
+  const changed = (key, value) => {
+    const c = structuredClone(config); c.arm.ports[key] = value; return c;
+  };
+  assert.doesNotThrow(() => validateArmConfig(changed('aggregator_agents', 32767)));
+  for (const value of [32768, 1023, 10260, 10300, '10311']) {
+    assert.throws(() => validateArmConfig(changed('aggregator_agents', value)), /arm.ports/u);
+  }
+  for (const value of [2004, 2001, 2108]) {
+    const c = structuredClone(config); c.arm.uids.agent_base = value;
+    assert.throws(() => validateArmConfig(c), /arm.uids/u);
+  }
+  const c = structuredClone(config); c.arms.push('A5');
+  assert.throws(() => validateArmConfig(c), /arms/u);
+});
+
+test('R44 A4 config: epoch boundaries and exactly one key', async () => {
+  const { validateArmConfig } = await import('./config.mjs');
+  assert.deepEqual(config.arm.A4, { epoch: 1 });
+  for (const epoch of [1, Number.MAX_SAFE_INTEGER]) {
+    const c = structuredClone(config); c.arm.A4 = { epoch };
+    assert.doesNotThrow(() => validateArmConfig(c));
+  }
+  for (const a4 of [null, {}, { epoch: 0 }, { epoch: -1 }, { epoch: 1.5 }, { epoch: '1' },
+    { epoch: Number.MAX_SAFE_INTEGER + 1 }, { epoch: Infinity }, { epoch: 1, classes: config.pod_classes }]) {
+    const c = structuredClone(config); c.arm.A4 = a4;
+    assert.throws(() => validateArmConfig(c), /arm.A4/u);
+  }
+});
+
+test('R38 config identity: committed canonical hash and every immutable key', async () => {
+  const { configIdentity } = await import('./config.mjs');
+  const identity = JSON.parse((await readBounded(new URL('./config.identity.json', import.meta.url), 4096)).toString());
+  assert.equal(configIdentity(config), identity.sha256);
+  for (const key of Object.keys(config).filter((key) => key !== 'lambda_pods_s')) {
+    const changed = structuredClone(config); changed[key] = null;
+    assert.notEqual(configIdentity(changed), identity.sha256, key);
+  }
+  assert.equal(configIdentity({ ...config, lambda_pods_s: [1, 2, 3] }), identity.sha256);
+});
+
+test('R38 every immutable nested leaf changes the canonical identity', async () => {
+  const { configIdentity } = await import('./config.mjs'), original = configIdentity(config), queue = [[]];
+  for (let step = 0; step < 4096 && queue.length; step += 1) {
+    const path = queue.pop(), value = path.reduce((object, key) => object[key], config);
+    if (path[0] === 'lambda_pods_s') continue;
+    if (value !== null && typeof value === 'object') {
+      for (const key of Object.keys(value)) queue.push([...path, key]);
+      continue;
+    }
+    const changed = structuredClone(config), parent = path.slice(0, -1).reduce((object, key) => object[key], changed);
+    parent[path.at(-1)] = value === null ? 1 : { altered: value };
+    assert.notEqual(configIdentity(changed), original, path.join('.'));
+  }
+  assert.equal(queue.length, 0);
+});
+
+test('R38 config fields: positive, negative and unknown-key tables', async () => {
+  const { validateArmConfig } = await import('./config.mjs');
+  const cases = [['workers', 512, 0], ['event_queue', 8192, 8193], ['max_events', 33554432, 33554433],
+    ['cp_fraction', .5, 0], ['np_fraction', .04, 1.01], ['start_grace_s', 10, 0],
+    ['rehash_log_max', 4096, 4097], ['counters_max_bytes', 1048576, 1048577]];
+  for (const [key, valid, invalid] of cases) {
+    const c = structuredClone(config); c.arm[key] = valid; assert.doesNotThrow(() => validateArmConfig(c));
+    c.arm[key] = invalid; assert.throws(() => validateArmConfig(c), /config/u);
+  }
+  for (const path of [['arm'], ['arm', 'uids'], ['arm', 'ports'], ['arm_build'], ['A3'], ['run_order', 'arm_order']]) {
+    const c = structuredClone(config), object = path.reduce((value, key) => value[key], c); object.unknown = 1;
+    assert.throws(() => validateArmConfig(c), /config/u);
   }
 });

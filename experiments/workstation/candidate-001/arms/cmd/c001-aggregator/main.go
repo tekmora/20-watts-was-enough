@@ -1,4 +1,4 @@
-// Command c001-aggregator executes the R37 context aggregator process.
+// Command c001-aggregator executes the R37/R38 context aggregator process.
 // NO_RESULT development code; no scientific result is produced.
 package main
 

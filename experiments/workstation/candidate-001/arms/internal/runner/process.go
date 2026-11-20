@@ -29,6 +29,8 @@ type Process struct {
 	RoleCounters func() any            // Driver snapshot after the loop exits.
 	APICounters  func() any            // Atomic API counters reader.
 	Informers    map[string]func() any // At most three translation counters readers.
+	start        Start
+	syncChecks   []func() bool // At most three informer readiness checks.
 	deps         Dependencies
 	listeners    map[string]*wire.Listener // At most two listeners.
 	dialed       map[string]driver.Peer    // At most five positional outgoing peers.
@@ -54,6 +56,9 @@ func RunProcess(ctx context.Context, c Config, deps Dependencies) int {
 		return p.finish(fmt.Errorf("process setup missing"))
 	}
 	err = deps.Setup(group.Context, p)
+	if err == nil {
+		err = p.syncInformers()
+	}
 	if err == nil {
 		err = p.connect()
 	}
@@ -106,6 +111,9 @@ func (p *Process) finish(runErr error) int {
 		code, reason = 3, "shutdown-failure: "+err.Error()
 	}
 	record := p.record(reason)
+	if _, err := encodeCounters(record); err != nil {
+		return 4
+	}
 	writer := p.deps.Write
 	if writer == nil {
 		writer = WriteCounters
@@ -117,7 +125,7 @@ func (p *Process) finish(runErr error) int {
 }
 func (p *Process) record(reason string) Record {
 	c := p.Config
-	r := Record{Command: string(c.Command), Arm: c.Arm, Index: c.Index, Stop: Stop{Reason: reason, At: p.deps.Timing.Now()}, Informers: map[string]any{}, Wire: map[string]wire.Snapshot{}}
+	r := Record{MaxBytes: c.CountersMaxBytes, Start: p.start, Command: string(c.Command), Arm: c.Arm, Index: c.Index, Stop: Stop{Reason: reason, At: p.deps.Timing.Now()}, Informers: map[string]any{}, Wire: map[string]wire.Snapshot{}}
 	if p.RoleCounters != nil {
 		r.Role = p.RoleCounters()
 	}

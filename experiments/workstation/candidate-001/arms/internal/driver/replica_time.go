@@ -37,6 +37,7 @@ func (r *Replica) timeWork() ([]Effect, error) {
 	if !slices.Equal(live, r.live) {
 		r.live = live
 		r.counts.RehashPasses++
+		r.recordRehash()
 		output, err := r.rehash()
 		if err != nil {
 			return nil, fmt.Errorf("rehash: %w", err)
@@ -182,4 +183,12 @@ func (r *Replica) Wake() time.Time {
 		}
 	}
 	return wake
+}
+
+func (r *Replica) recordRehash() {
+	if len(r.counts.RehashLog) >= r.cfg.RehashLogMax {
+		r.counts.RehashLogDropped++
+		return
+	}
+	r.counts.RehashLog = append(r.counts.RehashLog, RehashEntry{At: r.now, Live: slices.Clone(r.live)})
 }

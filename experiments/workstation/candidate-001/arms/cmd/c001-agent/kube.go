@@ -35,7 +35,7 @@ func setupAgentClient(ctx context.Context, p *runner.Process, client kubernetes.
 	if err != nil {
 		return fmt.Errorf("agent node watch: %w", err)
 	}
-	if err := p.StartInformer("nodes", nodes.Run, func() any { return nodes.Counters() }); err != nil {
+	if err := p.StartInformer("nodes", nodes.Run, func() any { return nodes.Counters() }, nodes.HasSynced); err != nil {
 		return err
 	}
 	if err := p.SyncNodes(ctx, set, nodes.HasSynced); err != nil {
@@ -54,14 +54,14 @@ func agentWatches(p *runner.Process, newLeases, newPods func() (*kube.Informer, 
 	if err != nil {
 		return fmt.Errorf("agent leases: %w", err)
 	}
-	if err := p.StartInformer("leases", leases.Run, func() any { return leases.Counters() }); err != nil {
+	if err := p.StartInformer("leases", leases.Run, func() any { return leases.Counters() }, leases.HasSynced); err != nil {
 		return fmt.Errorf("agent lease task: %w", err)
 	}
 	pods, err := newPods()
 	if err != nil {
 		return fmt.Errorf("agent pods: %w", err)
 	}
-	if err := p.StartInformer("pods", pods.Run, func() any { return pods.Counters() }); err != nil {
+	if err := p.StartInformer("pods", pods.Run, func() any { return pods.Counters() }, pods.HasSynced); err != nil {
 		return fmt.Errorf("agent pod task: %w", err)
 	}
 	return p.Listen(string(wire.ReplicaAgent), p.Config.Listen, wire.ReplicaAgent, 0)
