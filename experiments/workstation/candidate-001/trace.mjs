@@ -1,4 +1,4 @@
-// R39 arm-free paired traces; NO_RESULT development code.
+// R39 arm-free paired traces; R46; NO_RESULT development code.
 import { LabelSeededPcg64Dxsm } from '../lib/pcg64-dxsm.mjs';
 import { formatStreamPreimage, formatSeedHex, uint32SeedBytes } from '../lib/stream-seed.mjs';
 import { canonicalJson } from '../lib/canonical-json.mjs';
@@ -107,4 +107,15 @@ export function generateTrace(config, cell, seed) {
 export function traceIdentity(config, cell) {
   return config.grid.node_counts.indexOf(cell.n) * 100000
     + (cell.heterogeneity === 'heterogeneous' ? 50000 : 0) + Math.round(cell.lambda_pods_s * 10);
+}
+
+// partitionTargetKey selects the R46 arm-specific partition configuration key.
+export function partitionTargetKey(arm) {
+  return arm === 'A0' ? 'partition_target_A0' : 'partition_target_later';
+}
+
+// requireArm refuses an absent run arm before any guest or counter effects.
+export function requireArm(arm) {
+  if (typeof arm !== 'string' || arm.length === 0) throw new HarnessError('arm', 'explicit run arm required');
+  return arm;
 }

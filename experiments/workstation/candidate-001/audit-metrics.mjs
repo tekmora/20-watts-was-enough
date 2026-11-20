@@ -1,7 +1,8 @@
-// R39 per-replica lease and Binding writer metrics; NO_RESULT development code.
+// R39 per-replica lease and Binding writer metrics; R46; NO_RESULT development code.
 import { createReadStream } from 'node:fs';
 import { percentile } from '../lib/percentile.mjs';
 import { HarnessError } from './io.mjs';
+import { requireArm } from './trace.mjs';
 
 const DEFAULT_LIMITS = { byteCap: 4294967296, lineCap: 1048576, eventCap: 2000000, timeoutMs: 30000 };
 const STAGES = new Set(['RequestReceived', 'ResponseStarted', 'ResponseComplete', 'Panic']);
@@ -28,8 +29,7 @@ function normalizeEvent(event) {
   const ref = event.objectRef ?? {};
   return { id: event.auditID, time: timestampNs(event.stageTimestamp), verb: event.verb,
     resource: ref.resource, namespace: ref.namespace, name: ref.name || event.requestObject?.metadata?.name, subresource: ref.subresource ?? '',
-    username: event.user?.username ?? null, userAgent: event.userAgent ?? null,
-    code: event.responseStatus.code, lease: event.requestObject?.spec ?? null };
+    ...auditActor(event), code: event.responseStatus.code, lease: auditLease(event) };
 }
 
 class JsonlReader {
@@ -202,23 +202,20 @@ function validateMetricBounds(trace, start, end) {
 }
 
 // computeMetrics: Replays pod events with arm-specific lease and writer checks.
-export function computeMetrics(events, { trace, placements, start_ns, end_ns, arm = 'A0', leaseRole = arm === 'A0' ? 'leader' : 'per-replica', expectedCreates = null, rehashLogs = [], writerUser = 'kwok-admin' }) {
+export function computeMetrics(events, { trace, placements, start_ns, end_ns, arm, leaseRole = arm === 'A0' ? 'leader' : 'per-replica', expectedCreates = null, rehashLogs = [], writerUser = 'kwok-admin' }) {
+  requireArm(arm);
   validateMetricBounds(trace, start_ns, end_ns);
   const state = { pods: new Map(trace.pods.map((p) => [p.name, { ...p }])),
     remaining: new Map(trace.nodes.map((n) => [n.name, { ...n }])), placements,
     accepted: 0, rejected: 0, admission: 0, faults: [] };
   if (state.pods.size !== trace.pods.length || state.remaining.size !== trace.nodes.length) throw new HarnessError('metrics', 'duplicate trace identity');
-  if (bindingWriterFault(events, arm, trace.cell?.replicas ?? 4, writerUser)) state.faults.push('binding_writer');
+  checkBindingWriter(state, events, trace, arm, writerUser);
   verifyExpectedCreates(state, events, expectedCreates);
   replayPodEvents(state, events, start_ns, end_ns);
-  const records = [...state.pods.values()].filter((p) => p.create !== undefined).map((p) => ({
-    name: p.name, create_ns: String(p.create), binding_ns: p.binding === undefined ? null : String(p.binding),
-    node: p.node ?? null, successful: p.successful === true,
-    admission_reject: p.admission_reject === true, latency_ms: p.latency_ms ?? null }));
+  const records = podRecords(state);
   const latencies = records.filter((p) => p.successful).map((p) => p.latency_ms);
   const lease = selectedLeaseMetrics(events, rehashLogs, start_ns, end_ns, arm, leaseRole, state.faults);
-  if (arm === 'A0' && lease.leaderless_s === null) state.faults.push('no-lease-acquired');
-  if (arm === 'A0' && state.admission > 0) state.faults.push('A0-admission-reject');
+  checkA0Faults(state, arm, lease);
   return { metrics: { L50_ms: percentile(latencies, .5), L99_ms: percentile(latencies, .99),
     kappa: state.accepted ? state.rejected / state.accepted * 1000 : null,
     g_adm: state.accepted ? state.admission / state.accepted * 1000 : null,
@@ -342,4 +339,26 @@ function clippedRecovery(expiry, next, rehash, start, end) {
   const right = next && next.time < rehash ? next.time : rehash;
   const left = expiry > start ? expiry : start;
   return right > left ? [left, right < end ? right : end] : null;
+}
+
+function auditActor(event) {
+  return { username: event.user?.username ?? null, userAgent: event.userAgent ?? null };
+}
+
+function auditLease(event) { return event.requestObject?.spec ?? null; }
+
+function podRecords(state) {
+  return [...state.pods.values()].filter((p) => p.create !== undefined).map((p) => ({
+    name: p.name, create_ns: String(p.create), binding_ns: p.binding === undefined ? null : String(p.binding),
+    node: p.node ?? null, successful: p.successful === true,
+    admission_reject: p.admission_reject === true, latency_ms: p.latency_ms ?? null }));
+}
+
+function checkBindingWriter(state, events, trace, arm, writerUser) {
+  if (bindingWriterFault(events, arm, trace.cell?.replicas ?? 4, writerUser)) state.faults.push('binding_writer');
+}
+
+function checkA0Faults(state, arm, lease) {
+  if (arm === 'A0' && lease.leaderless_s === null) state.faults.push('no-lease-acquired');
+  if (arm === 'A0' && state.admission > 0) state.faults.push('A0-admission-reject');
 }

@@ -1,3 +1,4 @@
+// R46 explicit-arm and accounting conformance; NO_RESULT development code.
 // R39/R45 harness conformance; NO_RESULT development code.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,7 +12,7 @@ const event = (index, seconds, id, name = 'p001', changes = {}) => ({ ...structu
 const parse = (events) => parseAuditText(events.map((e) => JSON.stringify(e)).join('\n') + (events.length ? '\n' : ''));
 const trace = { nodes: [{ name: 'n', cpu_m: 1000, memory_Mi: 1024, pods_count: 1 }],
   pods: ['p001', 'p002', 'p003'].map((name) => ({ name, cpu_m: 1000, memory_Mi: 1024 })) };
-const options = { trace, placements: { p001: { nodeName: 'n' }, p002: { nodeName: 'n' }, p003: { nodeName: 'n' } },
+const options = { arm: 'A0', trace, placements: { p001: { nodeName: 'n' }, p002: { nodeName: 'n' }, p003: { nodeName: 'n' } },
   start_ns: timestampNs(t(0)), end_ns: timestampNs(t(30)), leaseRole: 'no-leader' };
 const run = (events, extra = {}) => computeMetrics(parse(events), { ...options, ...extra });
 
@@ -200,4 +201,21 @@ test('R39 per-replica: prior expiry gap clips to window without an in-window los
   assert.equal(result.lease_losses, 0); assert.equal(result.leaderless_s, 2);
   const recovered = replicaCounters(2, { 1: [rehash(5.001, [1])] });
   assert.equal(perReplicaLeaseMetrics(events, recovered, ns(6), ns(8)).leaderless_s, 0);
+});
+
+for (const [label, stamp, gap] of [
+  ['1 ns before expiry ignored', '1970-01-01T00:00:04.999999999Z', 5],
+  ['exact expiry counted', '1970-01-01T00:00:05.000000000Z', 0],
+  ['1 ns after expiry leaves 1 ns gap', '1970-01-01T00:00:05.000000001Z', 1e-9],
+]) {
+  test(`R46 rehash: ${label}`, () => {
+    const events = [replicaLease(0, 0), replicaLease(1, 0, 20)];
+    const logs = replicaCounters(2, { 1: [{ at: stamp, live: [1] }] });
+    const result = perReplicaLeaseMetrics(events, logs, 0n, ns(10));
+    assert.equal(result.lease_losses, 1); assert.equal(result.leaderless_s, gap);
+  });
+}
+test('R46 metrics: explicit arm required', () => {
+  const missing = { ...options }; delete missing.arm;
+  assert.throws(() => computeMetrics([], missing), { code: 'arm' });
 });

@@ -1,6 +1,7 @@
-// R39/R45 append-only run records; NO_RESULT development code.
+// R39/R45 append-only run records; R46; NO_RESULT development code.
 import { exactKeys } from '../lib/exact-keys.mjs';
 import { HarnessError } from './io.mjs';
+import { partitionTargetKey } from './trace.mjs';
 import committed from './harness.config.json' with { type: 'json' };
 import { HOST_CONTEXT_KEYS } from './host-context.mjs';
 
@@ -11,7 +12,8 @@ const RECORD_KEYS = ['schema', 'artifact', 'authority', 'run_id', 'cell_id', 'ar
   'cell', 'status', 'reason', 'config_sha256', 'receipt_sha256', 'trace_sha256', 'raw_segment_sha256',
   'raw_segment_bytes', 'audit_offset_bytes', 'metrics', 'replay', 'host_context'];
 const EXTENDED_KEYS = ['partition_target', 'lease_excerpt_sha256', 'lease_excerpt_lines',
-  'message_counts', 'message_bytes', 'rehash_passes'];
+  'message_counts', 'message_bytes', 'rehash_passes',
+  'cpu_cgroup_s', 'cpu_tick_s', 'memory_peak_bytes', 'pids_events_max', 'cpu_method'];
 const CHANNELS = ['ReplicaAgent', 'AgentReplica', 'ReplicaAggregator', 'AgentAggregator', 'AggregatorAgent'];
 const NULLABLE_METRICS = ['L50_ms', 'L99_ms', 'kappa', 'g_adm', 'leaderless_s', 'c'];
 const COUNTS = ['accepted_bindings', 'rejected_bindings', 'admission_rejects', 'successful_placements', 'pending', 'lease_losses'];
@@ -87,6 +89,7 @@ export function assertCandidate001Cell(record, config = committed) {
   requireCell(record.audit_offset_bytes === null || count(record.audit_offset_bytes));
   requireCell(validHostContext(record.host_context));
   assertStatus(record);
+  assertAccounting(record);
 }
 
 function channelCounts(value, fields) {
@@ -100,11 +103,14 @@ function assertExtensions(record, config) {
     lease_excerpt_lines: (v) => v === null || (Number.isSafeInteger(v) && v >= 0 && v <= config.bounds.lease_writes_count),
     message_counts: (v) => v === null || channelCounts(v, ['sent', 'received', 'refused']),
     message_bytes: (v) => v === null || channelCounts(v, ['sent', 'received']),
+    cpu_cgroup_s: nullableNumber, cpu_tick_s: nullableNumber, memory_peak_bytes: nullableNumber,
+    pids_events_max: (v) => v === null || count(v),
+    cpu_method: (v) => [null, 'tick', 'cgroup'].includes(v),
     rehash_passes: (v) => v === null || (Number.isSafeInteger(v) && v >= 0),
   };
   requireCell(EXTENDED_KEYS.every((key) => !Object.hasOwn(record, key) || checks[key](record[key])));
   if (Object.hasOwn(record, 'partition_target')) requireCell(record.partition_target === (record.cell?.partition
-    ? config.grid[record.arm === 'A0' ? 'partition_target_A0' : 'partition_target_later'] : null));
+    ? config.grid[partitionTargetKey(record.arm)] : null));
   if (record.metrics) requireCell(record.arm === 'A0' ? record.metrics.lease_role !== 'per-replica'
     : record.metrics.lease_role === 'per-replica');
 }
@@ -112,10 +118,18 @@ function assertExtensions(record, config) {
 function assertRecordIdentity(record, config) {
   requireCell(record.schema === 1 && record.artifact === 'candidate-001' && record.authority === 'NO_RESULT');
   requireCell(typeof record.run_id === 'string' && /^[a-f0-9]{16}$/u.test(record.run_id));
-  requireCell(typeof record.cell_id === 'string'
-    && /^(?:A(?:0|1|2|3|3f|4|4-noctx|4-nogate)-)?[a-z0-9-]{1,48}$/u.test(record.cell_id));
   requireCell([...config.arms, ...config.development_arms].includes(record.arm));
   requireCell(record.phase === 'development' && [101, 202, 303].includes(record.seed));
   requireCell(validCell(record.cell) && ['completed', 'harness_fault', 'failed', 'not_run'].includes(record.status));
+  requireCell(record.cell_id === `${record.arm}-${record.cell.id}`
+    || (record.arm === 'A0' && record.cell_id === record.cell.id));
   requireCell(record.reason === null || text(record.reason, 1, 4096));
+}
+
+function assertAccounting(record) {
+  const keys = ['cpu_cgroup_s', 'cpu_tick_s', 'memory_peak_bytes', 'pids_events_max', 'cpu_method'];
+  if (record.status === 'completed') {
+    requireCell(keys.every((key) => record[key] != null));
+    requireCell(record.pids_events_max === 0 && record.cpu_method === 'tick');
+  } else requireCell(keys.every((key) => !Object.hasOwn(record, key) || record[key] === null));
 }

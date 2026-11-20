@@ -1,3 +1,4 @@
+// R46 explicit-arm and accounting conformance; NO_RESULT development code.
 // R39/R45 harness conformance; NO_RESULT development code.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -102,4 +103,18 @@ test('R39 Williams: block ordinal, development ablations and invalid orders', ()
   }
   const run_order = { ...config.run_order, arm_order: { rule: 'williams-cell-major', first_row: [0, 1, 2, 3, 4, 5] } };
   assert.throws(() => armOrder({ ...config, run_order }, 0, 0), { code: 'plan' });
+});
+
+for (const profile of ['calibration', 'smoke']) {
+  test(`R46 ${profile}: explicit A0 run units retain cell ids and positions`, () => {
+    for (const block of planBlocks(config, profile)) {
+      assert.deepEqual(block.run_units, block.cells.map((cell, position) => ({ id: cell.id, arm: 'A0', position, cell })));
+      assert.equal(new Set(block.run_units.map((unit) => unit.id)).size, block.cells.length);
+    }
+  });
+}
+test('R46 Williams: explicit phase required', () => {
+  assert.throws(() => armOrder(config, 0, 0), { code: 'plan' });
+  assert.throws(() => planRunUnits(config, [], 0), { code: 'plan' });
+  assert.deepEqual(planRunUnits(config, [], 0, 'development'), []);
 });

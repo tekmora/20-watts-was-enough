@@ -1,3 +1,4 @@
+// R46 explicit-arm and accounting conformance; NO_RESULT development code.
 // R39/R45 harness conformance; NO_RESULT development code.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,11 +14,13 @@ const row = { schema: 1, artifact: 'candidate-001', authority: 'NO_RESULT', run_
   trace_sha256: null, raw_segment_sha256: null, raw_segment_bytes: null, audit_offset_bytes: null, metrics: null, replay: null, host_context: hostContext(null, null) };
 const success = { ...structuredClone(row), status: 'completed', reason: null, trace_sha256: 'c'.repeat(64),
   raw_segment_sha256: 'd'.repeat(64), raw_segment_bytes: 0, audit_offset_bytes: 0,
+  cpu_cgroup_s: 0, cpu_tick_s: 0, memory_peak_bytes: 0, pids_events_max: 0, cpu_method: 'tick',
   replay: { send_lag_p99_ms: 100, replay_lag: false }, metrics: {
     L50_ms: 1, L99_ms: 1, kappa: 0, g_adm: 0, leaderless_s: 0, c: 0,
     accepted_bindings: 1, rejected_bindings: 0, admission_rejects: 0, successful_placements: 1,
     pending: 0, lease_losses: 0, scheduler_cpu_s: 0, lease_role: 'leader', status: 'completed', faults: [] } };
 const fault = { ...structuredClone(success), status: 'harness_fault', reason: 'audit_fault',
+  cpu_cgroup_s: null, cpu_tick_s: null, memory_peak_bytes: null, pids_events_max: null, cpu_method: null,
   metrics: { ...success.metrics, status: 'harness_fault', faults: ['audit_fault'], admission_rejects: 1, g_adm: 1000 } };
 const fixtures = [
   ['not_run', row, true], ['completed with zero raw bytes', success, true], ['harness_fault', fault, true],
@@ -62,7 +65,7 @@ for (const [key, value] of [['id', 'X'], ['n', 99], ['heterogeneity', 'other'], 
   fixture(`invalid cell.${key} ${value}`, row, (v) => { v.cell[key] = value; });
 }
 fixture('cell upper boundary', row, (v) => { Object.assign(v.cell,
-  { id: 'x'.repeat(48), n: 20000, heterogeneity: 'heterogeneous', lambda_pods_s: 550, replicas: 4, partition: true }); }, true);
+  { id: 'x'.repeat(48), n: 20000, heterogeneity: 'heterogeneous', lambda_pods_s: 550, replicas: 4, partition: true }); v.cell_id = v.cell.id; }, true);
 fixture('reason 4096', row, (v) => { v.reason = 'x'.repeat(4096); }, true);
 fixture('reason 4097', row, (v) => { v.reason = 'x'.repeat(4097); });
 fixture('Unicode reason 4096', row, (v) => { v.reason = '😀'.repeat(4096); }, true);
@@ -165,7 +168,7 @@ test('contract: strict Ajv and runtime agree on every fixture', async (t) => {
 test('R39 contract: configured arms, legacy enums and per-replica role', async () => {
   const { loadConfig } = await import('./config.mjs'), config = await loadConfig();
   for (const arm of [...config.arms, ...config.development_arms]) {
-    const record = structuredClone(success); record.arm = arm;
+    const record = structuredClone(success); record.arm = arm; record.cell_id = `${arm}-${record.cell.id}`;
     record.metrics.lease_role = arm === 'A0' ? 'leader' : 'per-replica';
     assert.doesNotThrow(() => assertCandidate001Cell(record));
   }
@@ -181,3 +184,30 @@ test('R39 contract: configured arms, legacy enums and per-replica role', async (
     assert.throws(() => assertCandidate001Cell({ ...success, lease_excerpt_lines: lines }), { code: 'cell_contract' });
   }
 });
+
+test('R46 accounting: completed fields required; faults and not_run nullable', () => {
+  assert.doesNotThrow(() => assertCandidate001Cell(success));
+  for (const key of ['cpu_cgroup_s', 'cpu_tick_s', 'memory_peak_bytes', 'pids_events_max', 'cpu_method']) {
+    const missing = { ...success }; delete missing[key];
+    assert.throws(() => assertCandidate001Cell(missing), { code: 'cell_contract' });
+    assert.throws(() => assertCandidate001Cell({ ...success, [key]: null }), { code: 'cell_contract' });
+  }
+  for (const patch of [{ pids_events_max: 1 }, { pids_events_max: .5 }, { cpu_method: 'cgroup' },
+    { cpu_tick_s: -1 }, { memory_peak_bytes: -1 }, { cpu_cgroup_s: Infinity }]) {
+    assert.throws(() => assertCandidate001Cell({ ...success, ...patch }), { code: 'cell_contract' });
+  }
+  const nulls = { cpu_cgroup_s: null, cpu_tick_s: null, memory_peak_bytes: null, pids_events_max: null, cpu_method: null };
+  assert.doesNotThrow(() => assertCandidate001Cell({ ...row, ...nulls }));
+  assert.doesNotThrow(() => assertCandidate001Cell({ ...fault, ...nulls }));
+  assert.throws(() => assertCandidate001Cell({ ...row, ...nulls, cpu_method: 'tick' }), { code: 'cell_contract' });
+});
+for (const [arm, cell_id, valid] of [
+  ['A2', 'A3-x', false], ['A0', 'x', true], ['A2', 'x', false], ['A0', 'A0-x', true],
+  ['A2', 'A2-x', true], ['unknown', 'unknown-x', false],
+]) {
+  test(`R46 cell id: ${arm} ${cell_id} ${valid}`, () => {
+    const value = { ...row, arm, cell_id };
+    if (valid) assert.doesNotThrow(() => assertCandidate001Cell(value));
+    else assert.throws(() => assertCandidate001Cell(value), { code: 'cell_contract' });
+  });
+}

@@ -1,3 +1,4 @@
+// R46 explicit-arm and accounting conformance; NO_RESULT development code.
 // R39/R45 harness conformance; NO_RESULT development code.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -42,7 +43,8 @@ test('schema: Ajv rejects extra, missing, negative, relabelled and incomplete su
     const bad = structuredClone(row); mutate(bad); assert.equal(validate(bad), false);
   }
   const success = { ...row, status: 'completed', reason: null, trace_sha256: 'c'.repeat(64), raw_segment_sha256: 'd'.repeat(64),
-    raw_segment_bytes: 0, audit_offset_bytes: 0, replay: { send_lag_p99_ms: 100, replay_lag: false }, metrics: {
+    raw_segment_bytes: 0, audit_offset_bytes: 0,
+    cpu_cgroup_s: 0, cpu_tick_s: 0, memory_peak_bytes: 0, pids_events_max: 0, cpu_method: 'tick', replay: { send_lag_p99_ms: 100, replay_lag: false }, metrics: {
       L50_ms: 1, L99_ms: 1, kappa: 0, g_adm: 0, leaderless_s: 0, c: 0,
       accepted_bindings: 1, rejected_bindings: 0, admission_rejects: 0, successful_placements: 1,
       pending: 0, lease_losses: 0, scheduler_cpu_s: 0, lease_role: 'leader', status: 'completed', faults: [] } };
@@ -59,4 +61,18 @@ test('R39 schema: append-only arms, lease role and bounded excerpt fields', () =
   assert.deepEqual(schema.definitions.metrics.properties.lease_role.enum, ['leader', 'no-leader', 'per-replica']);
   assert.equal(schema.properties.lease_excerpt_lines.anyOf[0].maximum, 4096);
   assert.equal(schema.properties.lease_excerpt_sha256.anyOf[0].pattern, '^[a-f0-9]{64}$');
+});
+
+test('R46 schema: nullable accounting and completed-only tick authority', () => {
+  const keys = ['cpu_cgroup_s', 'cpu_tick_s', 'memory_peak_bytes', 'pids_events_max', 'cpu_method'];
+  for (const key of keys.slice(0, 4)) {
+    assert.equal(schema.properties[key].anyOf[0].minimum, 0);
+    assert.equal(schema.properties[key].anyOf[1].type, 'null');
+  }
+  assert.equal(schema.properties.pids_events_max.anyOf[0].type, 'integer');
+  assert.deepEqual(schema.properties.cpu_method.enum, ['tick', 'cgroup', null]);
+  const completed = schema.allOf.find((rule) => rule.if?.properties?.status?.const === 'completed').then;
+  assert.deepEqual(completed.required, keys);
+  assert.deepEqual(completed.properties.cpu_method, { const: 'tick' });
+  assert.deepEqual(completed.properties.pids_events_max, { const: 0 });
 });

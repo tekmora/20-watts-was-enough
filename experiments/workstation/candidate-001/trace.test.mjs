@@ -1,3 +1,4 @@
+// R46 explicit-arm and accounting conformance; NO_RESULT development code.
 // R39/R45 harness conformance; NO_RESULT development code.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -52,4 +53,12 @@ test('R39 trace: A0 and A4 pair identical arm-free JSON and sha256', () => {
   assert.equal(Object.hasOwn(a0.trace, 'arm'), false);
   assert.equal(a0.trace.partition.partition_target_A0, config.grid.partition_target_A0);
   assert.equal(a0.trace.partition.partition_target_later, config.grid.partition_target_later);
+});
+
+test('R46 partition key: A0 and every configured later arm', async () => {
+  const { partitionTargetKey } = await import('./trace.mjs');
+  const cases = [['A0', 'partition_target_A0'], ...[...config.arms, ...config.development_arms]
+    .filter((arm) => arm !== 'A0').map((arm) => [arm, 'partition_target_later'])];
+  assert.equal(cases.length, 8);
+  for (const [arm, key] of cases) assert.equal(partitionTargetKey(arm), key, arm);
 });

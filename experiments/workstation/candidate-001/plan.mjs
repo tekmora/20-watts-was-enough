@@ -1,4 +1,4 @@
-// R39 cell-major Williams planning; NO_RESULT development code.
+// R39 cell-major Williams planning; R46; NO_RESULT development code.
 import { canonicalJson } from '../lib/canonical-json.mjs';
 import { stream } from './trace.mjs';
 import { HarnessError, sha256 } from './io.mjs';
@@ -52,7 +52,7 @@ export function planBlocks(config, profile, { seeds: releasedSeeds } = {}) {
     const cells = profile === 'calibration'
       ? planCells(config, block, calibrationGrid(config)).filter((c) => c.replicas === 1 && !c.partition)
       : planCells(config, block, [config.calibration.grid_start_pods_s]);
-    return { ...block, cells };
+    return { ...block, cells, run_units: cells.map((cell, position) => ({ id: cell.id, arm: 'A0', position, cell })) };
   });
 }
 
@@ -91,12 +91,11 @@ export function calibrationResult(config, outputs, receipt) {
 }
 
 // armOrder validates the configured six-symbol Williams square and rotates its row.
-export function armOrder(config, block, position, phase = 'development') {
+export function armOrder(config, block, position, phase) {
+  validateWilliamsConfig(config);
+  if (![block, position].every((v) => Number.isSafeInteger(v) && v >= 0 && v < 720)
+    || !['development', 'confirmation'].includes(phase)) throw new HarnessError('plan', 'Williams position or phase');
   const { arms, run_order: { arm_order: order } } = config;
-  if (!Array.isArray(arms) || arms.length !== 6 || new Set(arms).size !== 6 || order.rule !== 'williams-cell-major'
-    || canonicalJson(order.first_row) !== canonicalJson([0, 1, 5, 2, 4, 3])
-    || ![block, position].every((v) => Number.isSafeInteger(v) && v >= 0 && v < 720)
-    || !['development', 'confirmation'].includes(phase)) throw new HarnessError('plan', 'Williams six-symbol order');
   const row = (block + position) % 6;
   const result = order.first_row.map((symbol) => arms[(symbol + row) % 6]);
   if (phase === 'development') result.push(...config.development_arms);
@@ -105,7 +104,7 @@ export function armOrder(config, block, position, phase = 'development') {
 }
 
 // planRunUnits expands permuted cells into paired, uniquely named arm runs.
-export function planRunUnits(config, cells, block, phase = 'development') {
+export function planRunUnits(config, cells, block, phase) {
   if (!Array.isArray(cells) || cells.length > 720) throw new HarnessError('plan', 'cell count');
   armOrder(config, block, 0, phase);
   const units = cells.flatMap((cell, position) => armOrder(config, block, position, phase)
@@ -127,4 +126,10 @@ function fullBlocks(config, phase, releasedSeeds) {
     const cells = planCells(config, block);
     return { ...block, cells, ordinal, phase, run_units: planRunUnits(config, cells, ordinal, phase) };
   });
+}
+
+function validateWilliamsConfig(config) {
+  const { arms, run_order: { arm_order: order } } = config;
+  if (!Array.isArray(arms) || arms.length !== 6 || new Set(arms).size !== 6 || order.rule !== 'williams-cell-major'
+    || canonicalJson(order.first_row) !== canonicalJson([0, 1, 5, 2, 4, 3])) throw new HarnessError('plan', 'Williams six-symbol order');
 }

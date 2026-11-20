@@ -1,3 +1,4 @@
+// R46 shared bounded tick accounting; NO_RESULT development code.
 import { HarnessError } from './io.mjs';
 
 function statFields(text) {
@@ -45,4 +46,17 @@ export function cpuCost(before, after, successfulPlacements) {
     return sum + seconds;
   }, 0);
   return { scheduler_cpu_s: delta, c: successfulPlacements === 0 ? null : delta / successfulPlacements };
+}
+
+// armCpuCost reuses tick validation in bounded batches, including all nine A4 processes.
+export function armCpuCost(before, after, successes) {
+  if (!Array.isArray(before) || !Array.isArray(after) || before.length < 1 || before.length > 9
+    || before.length !== after.length || new Set(before.map((sample) => sample.pid)).size !== before.length) {
+    throw new HarnessError('cpu', 'invalid arm sample set');
+  }
+  let total = 0;
+  for (let index = 0; index < before.length; index += 8) {
+    total += cpuCost(before.slice(index, index + 8), after.slice(index, index + 8), successes).scheduler_cpu_s;
+  }
+  return { scheduler_cpu_s: total, c: successes === 0 ? null : total / successes };
 }

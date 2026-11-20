@@ -1,14 +1,14 @@
-// R39/R45 guest arm launch and accounting; NO_RESULT development code.
+// R39/R45 guest arm launch and accounting; R46; NO_RESULT development code.
 import { chmod, chown, stat, rm, copyFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { armLeaseNames, armPorts, loadConfig } from './config.mjs';
-import { traceIdentity } from './trace.mjs';
+import { traceIdentity, partitionTargetKey, requireArm } from './trace.mjs';
 import { readBounded, writeExclusive, deadline, HarnessError } from './io.mjs';
 import { startBounded, runBounded, stderrTail } from './process.mjs';
 import { kubeTransport, createNodes, replayTrace, realClock } from './replay.mjs';
 import { armUnits, schedulerConfig, nftRule, holderUid, VM_ROOT, VM_NODE, EFFECTIVE_CONFIG } from './vm-config.mjs';
 import { setupCgroup, moveArmPids, sampleCgroup, cgroupAccounting } from './cgroup.mjs';
-import { parseProcStat } from './cpu.mjs';
+import { parseProcStat, armCpuCost } from './cpu.mjs';
 import { copyAuditSegment } from './files.mjs';
 import { etcdOffset, slowApplyCount } from './host-context.mjs';
 import { prepareEtcdStorage, verifyEtcdStorage, etcdDbBytes } from './etcd-storage.mjs';
@@ -206,7 +206,8 @@ export async function runReplica(replica, pidFile, dependencies = {}) {
 }
 
 // partitionHandler isolates only replica UIDs; arms never consult the A0 election lease.
-export async function partitionHandler(api, replicas, { arm = 'A0', config, ...dependencies } = {}) {
+export async function partitionHandler(api, replicas, { arm, config, ...dependencies } = {}) {
+  requireArm(arm);
   const e = { ...guestEffects, ...dependencies }, clock = e.clock;
   const document = JSON.parse((await e.read(`${VM_ROOT}/kubeconfig.json`, 1048576)).toString());
   const port = Number(new URL(document.clusters[0].cluster.server).port || 443);
@@ -255,7 +256,8 @@ function validateExit(record, unit, isolated, arm, stoppedAt) {
 
 // schedulerExits validates exact role/slot exit records at the partition boundary.
 export async function schedulerExits(directory, replicas, partitionEvents, options = {}) {
-  const { arm = 'A0', read = readBounded, units = armUnits(arm, replicas), stoppedAt = null } = options;
+  const arm = requireArm(options.arm);
+  const { read = readBounded, units = armUnits(arm, replicas), stoppedAt = null } = options;
   const exits = [], isolated = partitionEvents.find((event) => event.active);
   for (const unit of units) {
     const record = await readExit(`${directory}/${unit.role}-${unit.index}.pid.exit`, arm === 'A0' && stoppedAt === null, read);
@@ -300,8 +302,9 @@ async function sampleAfterDrain(group, pids, identities, e) {
   }
 }
 
-async function observeCell(trace, directory, config, e, state, cgroupRoot) {
-  const arm = trace.arm ?? 'A0';
+// observeCell samples the explicit arm using the shared R46 tick accounting.
+export async function observeCell(trace, directory, config, e, state, cgroupRoot) {
+  const arm = requireArm(trace.arm);
   const version = (await e.run('systemd', ['--version'])).stdout.toString().split('\n')[0];
   if (!/^systemd 257(?:[ .(]|$)/u.test(version)) throw new HarnessError('cgroup_setup', 'systemd version requires source review');
   const group = await e.setupGroup(cgroupRoot);
@@ -317,7 +320,7 @@ async function observeCell(trace, directory, config, e, state, cgroupRoot) {
   const before = await e.sample(schedulers.pids), groupBefore = await e.groupSample(group, pids);
   const replay = await e.replay(trace, api, { clock: e.clock, partition: partition.apply, bounds: config.bounds });
   const groupAfter = await sampleAfterDrain(group, pids, schedulers.pids, e), after = await e.sample(schedulers.pids);
-  const tick = after.reduce((sum, record, i) => sum + record.cpu_s - before[i].cpu_s, 0);
+  const tick = armCpuCost(before, after, 0).scheduler_cpu_s;
   const result = { ...replay, before, after, partition_events: partition.events, audit_offset: state.offset,
     cell_start: schedulers.cellStart ?? replay.start_timestamp, systemd_version: version, ...cgroupAccounting(groupBefore, groupAfter, tick) };
   const stoppedAt = e.clock.wall(); await e.stop(schedulers, e); schedulers.stopped = true;
@@ -330,9 +333,7 @@ async function observeCell(trace, directory, config, e, state, cgroupRoot) {
 export async function runGuestCell(tracePath, dependencies = {}) {
   const e = { ...cellEffects, ...dependencies }, config = dependencies.config ?? await guestConfig();
   const trace = guestRunTrace(JSON.parse((await e.read(tracePath, 67108864)).toString()), config, dependencies.arm);
-  const unitId = dependencies.unitId ?? trace.cell.id;
-  if (!/^[A-Za-z0-9-]{1,64}$/u.test(unitId)) throw new HarnessError('arm', 'run unit id');
-  const directory = `${VM_ROOT}/cells/${unitId}`;
+  const directory = guestCellDirectory(trace, dependencies);
   await e.mkdir(directory); await e.mode(directory, 0o1777);
   const etcdStart = await e.etcdOffset();
   const state = { api: null, offset: null, schedulers: null };
@@ -340,11 +341,7 @@ export async function runGuestCell(tracePath, dependencies = {}) {
   try {
     result = await observeCell(trace, directory, config, e, state, dependencies.cgroupRoot ?? '/sys/fs/cgroup');
   } catch (error) { failure = error; }
-  const operations = [async () => { result.etcd_slow_apply_count = await e.slowApplyCount(etcdStart); },
-    async () => { result.etcd_db_bytes = await e.etcdDbBytes(); result.etcd_storage = config.cluster.etcd_storage; },
-    () => state.schedulers && !state.schedulers.stopped && e.stop(state.schedulers, e), () => state.api?.close(),
-    () => e.write(`${directory}/replay.json`, JSON.stringify(result)),
-    () => state.offset !== null && e.copyAudit(`${VM_ROOT}/audit.jsonl`, `${directory}/raw.jsonl`, state.offset, config.bounds.audit_segment_bytes)];
+  const operations = cellFinalizers(e, state, result, etcdStart, config, directory);
   for (const operation of operations) { try { await operation(); } catch (error) { failure ??= error; } }
   if (failure) throw failure;
 }
@@ -520,17 +517,34 @@ export async function runArm(role, index, pidFile, dependencies = {}) {
 // partitionTarget selects the recorded arm-specific target without changing trace bytes.
 export function partitionTarget(config, trace, arm) {
   if (!trace.partition) return null;
-  const key = arm === 'A0' ? 'partition_target_A0' : 'partition_target_later';
+  const key = partitionTargetKey(arm);
   const target = trace.partition[key];
   if (target !== config.grid[key]) throw new HarnessError('partition', 'trace partition target mismatch');
   return target;
 }
 
-function guestRunTrace(stored, config, requestedArm) {
-  const arm = requestedArm ?? stored.arm ?? 'A0';
+// guestRunTrace derives trace identity while requiring the CLI arm and development phase.
+export function guestRunTrace(stored, config, requestedArm) {
+  if (Object.hasOwn(stored, 'arm')) throw new HarnessError('arm', 'stored trace must be arm-free');
+  if (Object.hasOwn(stored, 'phase') && stored.phase !== 'development') throw new HarnessError('phase', 'development trace required');
+  const arm = requireArm(requestedArm);
   if (![...config.arms, ...config.development_arms].includes(arm)) throw new HarnessError('arm', 'unknown run arm');
-  const trace = { ...stored, arm, phase: stored.phase ?? 'development', trace_id: stored.trace_id ?? traceIdentity(config, stored.cell),
+  const trace = { ...stored, arm, phase: 'development', trace_id: stored.trace_id ?? traceIdentity(config, stored.cell),
     scenario: stored.scenario ?? config.grid.scenarios.findIndex((s) => s.replicas === stored.cell.replicas && s.partition === stored.cell.partition) };
   if (trace.partition) trace.partition = { ...trace.partition, target: partitionTarget(config, trace, arm) };
   return trace;
+}
+
+function cellFinalizers(e, state, result, etcdStart, config, directory) {
+  return [async () => { result.etcd_slow_apply_count = await e.slowApplyCount(etcdStart); },
+    async () => { result.etcd_db_bytes = await e.etcdDbBytes(); result.etcd_storage = config.cluster.etcd_storage; },
+    () => state.schedulers && !state.schedulers.stopped && e.stop(state.schedulers, e), () => state.api?.close(),
+    () => e.write(`${directory}/replay.json`, JSON.stringify(result)),
+    () => state.offset !== null && e.copyAudit(`${VM_ROOT}/audit.jsonl`, `${directory}/raw.jsonl`, state.offset, config.bounds.audit_segment_bytes)];
+}
+
+function guestCellDirectory(trace, dependencies) {
+  const unitId = dependencies.unitId ?? trace.cell.id;
+  if (!/^[A-Za-z0-9-]{1,64}$/u.test(unitId)) throw new HarnessError('arm', 'run unit id');
+  return `${VM_ROOT}/cells/${unitId}`;
 }

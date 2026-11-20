@@ -1,3 +1,4 @@
+// R46 explicit-arm and accounting conformance; NO_RESULT development code.
 // R39/R45 harness conformance; NO_RESULT development code.
 // R38 injected guest conformance; NO_RESULT development code. No guest commands execute.
 import test from 'node:test';
@@ -167,8 +168,9 @@ test('R38 partition: arms isolate replica one without lease read; A0 keeps lease
 
 function cellFake(arm) {
   const f = guestFake(), writes = f.writes, events = [], trace = armTrace(arm);
+  delete trace.arm;
   let monotonic = 0;
-  Object.assign(f, { config, cgroupRoot: '/fake-cgroup',
+  Object.assign(f, { config, arm, cgroupRoot: '/fake-cgroup',
     clock: { now: () => monotonic, wall: () => at, wait: async (ms) => { monotonic += ms; } },
     read: async (path) => {
       if (path === '/trace') return Buffer.from(JSON.stringify(trace));
@@ -331,4 +333,25 @@ test('R39 partition targets: arm selection and arm-free trace run-unit directory
   };
   await runGuestCell('/trace', f);
   assert.ok(writes.some(({ path }) => path === '/opt/c001/cells/A4-fixture/replay.json'));
+});
+
+test('R46 guest: missing arm refused before any effect', async () => {
+  const { observeCell } = await import('./guest.mjs');
+  const e = { run: async () => assert.fail('no guest effect') };
+  await assert.rejects(observeCell({}, '/unused', config, e, {}, '/unused'), { code: 'arm' });
+  await assert.rejects(partitionHandler({}, 1, { config, read: async () => assert.fail('no read') }), { code: 'arm' });
+  await assert.rejects(schedulerExits('/unused', 1, [], { read: async () => assert.fail('no read') }), { code: 'arm' });
+});
+test('R46 guest trace: only CLI arm; stored arm and confirmation phase refused', async () => {
+  const { guestRunTrace } = await import('./guest.mjs');
+  const stored = armTrace('A0'); delete stored.arm; delete stored.phase;
+  const result = guestRunTrace(stored, config, 'A2');
+  assert.equal(result.arm, 'A2'); assert.equal(result.phase, 'development');
+  assert.equal(guestRunTrace({ ...stored, phase: 'development' }, config, 'A0').phase, 'development');
+  for (const arm of ['A0', 'A2', undefined, null]) {
+    assert.throws(() => guestRunTrace({ ...stored, arm }, config, 'A2'), { code: 'arm' });
+  }
+  assert.throws(() => guestRunTrace({ ...stored, phase: 'confirmation' }, config, 'A0'), { code: 'phase' });
+  assert.throws(() => guestRunTrace(stored, config), { code: 'arm' });
+  assert.throws(() => guestRunTrace(stored, config, 'unknown'), { code: 'arm' });
 });

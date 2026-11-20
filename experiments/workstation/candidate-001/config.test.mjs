@@ -1,3 +1,4 @@
+// R46 explicit-arm and accounting conformance; NO_RESULT development code.
 // R39/R45 harness conformance; NO_RESULT development code.
 // R38 NO_RESULT development conformance tests.
 import test from 'node:test';
@@ -186,4 +187,14 @@ test('R45 policy: exact arm names, unfiltered create and grid-derived maximum', 
   }
   const smaller = structuredClone(config); smaller.grid.scenarios = [{ replicas: 2, partition: false }];
   assert.throws(() => validateLeasePolicy(smaller), { code: 'config' });
+});
+
+test('R46 policy: lease create after update is refused', async () => {
+  const { validateLeasePolicy } = await import('./config.mjs');
+  const c = structuredClone(config), rules = c.audit_policy.rules;
+  const create = rules.findIndex((rule) => rule.level === 'Request' && rule.verbs?.join() === 'create');
+  const update = rules.findIndex((rule) => rule.level === 'Request' && rule.verbs?.includes('update'));
+  assert.ok(create < update); assert.doesNotThrow(() => validateLeasePolicy(c));
+  [rules[create], rules[update]] = [rules[update], rules[create]];
+  assert.throws(() => validateLeasePolicy(c), { code: 'config' });
 });

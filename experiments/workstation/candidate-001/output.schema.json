@@ -327,6 +327,57 @@
           "type": "null"
         }
       ]
+    },
+    "cpu_cgroup_s": {
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "cpu_tick_s": {
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "memory_peak_bytes": {
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "pids_events_max": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "cpu_method": {
+      "enum": [
+        "tick",
+        "cgroup",
+        null
+      ]
     }
   },
   "allOf": [
@@ -425,8 +476,33 @@
                 ]
               }
             }
+          },
+          "cpu_cgroup_s": {
+            "type": "number",
+            "minimum": 0
+          },
+          "cpu_tick_s": {
+            "type": "number",
+            "minimum": 0
+          },
+          "memory_peak_bytes": {
+            "type": "number",
+            "minimum": 0
+          },
+          "pids_events_max": {
+            "const": 0
+          },
+          "cpu_method": {
+            "const": "tick"
           }
-        }
+        },
+        "required": [
+          "cpu_cgroup_s",
+          "cpu_tick_s",
+          "memory_peak_bytes",
+          "pids_events_max",
+          "cpu_method"
+        ]
       }
     },
     {
@@ -545,6 +621,38 @@
             "partition_target": {
               "const": "replica-1"
             }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "enum": [
+              "not_run",
+              "failed",
+              "harness_fault"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "cpu_cgroup_s": {
+            "type": "null"
+          },
+          "cpu_tick_s": {
+            "type": "null"
+          },
+          "memory_peak_bytes": {
+            "type": "null"
+          },
+          "pids_events_max": {
+            "type": "null"
+          },
+          "cpu_method": {
+            "type": "null"
           }
         }
       }

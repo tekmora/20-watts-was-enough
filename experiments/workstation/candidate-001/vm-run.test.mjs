@@ -1,3 +1,4 @@
+// R46 explicit-arm and accounting conformance; NO_RESULT development code.
 // R39/R45 harness conformance; NO_RESULT development code.
 // R38 NO_RESULT development conformance tests.
 import test from 'node:test';
@@ -204,11 +205,11 @@ test('VM staging: every pushed pin and source checked; tar member and Node ident
 test('VM output: exclusive retained records, NO_RESULT and cancelled writes', async () => {
   const directory = await temporary(), c = { ...context(), directory };
   try {
-    const row = await saveCell(c, block, block.cells[0], null, 'not_run', 'host_unavailable');
+    const row = await saveCell(c, block, block.run_units[0], null, 'not_run', 'host_unavailable');
     assert.equal(row.authority, 'NO_RESULT'); assert.equal(c.outputs.length, 1);
     assert.deepEqual(Object.keys(row.host_context).sort(), [...HOST_CONTEXT_KEYS].sort());
-    await assert.rejects(saveCell(c, block, block.cells[0], null, 'not_run', 'duplicate'), /EEXIST/);
-    await assert.rejects(saveCell({ ...c, signal: AbortSignal.abort() }, block, block.cells[1], null, 'failed', 'x'), /late cell/);
+    await assert.rejects(saveCell(c, block, block.run_units[0], null, 'not_run', 'duplicate'), /EEXIST/);
+    await assert.rejects(saveCell({ ...c, signal: AbortSignal.abort() }, block, block.run_units[1], null, 'failed', 'x'), /late cell/);
     const loaded = JSON.parse(await io(() => readFile(resolve(directory, `${block.seed}-${block.cells[0].id}.metrics.json`), 'utf8')));
     assert.equal(loaded.reason, 'host_unavailable');
   } finally { await io(() => rm(directory, { recursive: true })); }
@@ -216,7 +217,7 @@ test('VM output: exclusive retained records, NO_RESULT and cancelled writes', as
 test('VM output: invalid record refused before writing any file', async () => {
   const directory = await temporary(), c = { ...context(), directory };
   try {
-    await assert.rejects(saveCell(c, block, block.cells[0], { authority: 'RESULT' }, 'not_run', 'host_unavailable'), /cell_contract/);
+    await assert.rejects(saveCell(c, block, block.run_units[0], { authority: 'RESULT' }, 'not_run', 'host_unavailable'), /cell_contract/);
     assert.deepEqual(await io(() => readdir(directory)), []);
     assert.deepEqual(c.outputs, []);
   } finally { await io(() => rm(directory, { recursive: true })); }
@@ -261,7 +262,7 @@ test('VM cell: guest bound failure survives the Incus exit wrapper', async () =>
       }
       return original(file, argv, options);
     };
-    await runBlock({ ...block, cells: block.cells.slice(0, 1) }, c, { prepare: async () => {} });
+    await runBlock({ ...block, cells: block.cells.slice(0, 1), run_units: block.run_units.slice(0, 1) }, c, { prepare: async () => {} });
     assert.equal(c.outputs[0].status, 'not_run');
     assert.equal(c.outputs[0].reason, 'subprocess_output_cap');
     assert.equal(JSON.parse(logs[0]).stderr_tail, 'guest diagnostic tail');
@@ -439,7 +440,7 @@ test('VM failed-cell evidence: raw pulled, selection retained in file order, tai
       }
       return base(file, argv, options);
     };
-    await runBlock({ ...block, cells: block.cells.slice(0, 1) }, c, { prepare: async () => {} });
+    await runBlock({ ...block, cells: block.cells.slice(0, 1), run_units: block.run_units.slice(0, 1) }, c, { prepare: async () => {} });
     const cellDir = resolve(directory, 'cells', `${block.seed}-${block.cells[0].id}`);
     const retained = gunzipSync(await io(() => readFile(resolve(cellDir, 'failure-audit.jsonl.gz')))).toString('utf8');
     const expected = [...fixture.events.slice(0, 5), ...fixture.events.slice(-2000)].map(JSON.stringify).join('\n') + '\n';
@@ -530,7 +531,7 @@ test('VM collection: raw metadata binds compressed lease excerpt before host/gue
   const { collectCell } = await import('./vm-run.mjs');
   const { removeCellRaw } = await import('./evidence.mjs');
   const { sha256 } = await import('./io.mjs');
-  const directory = await temporary(), c = context(), cell = block.cells[0]; let removed = false;
+  const directory = await temporary(), c = { ...context(), arm: 'A0' }, cell = block.cells[0]; let removed = false;
   const fixture = await readFile(new URL('./fixtures/audit-probe-sample.jsonl', import.meta.url), { signal: AbortSignal.timeout(1000) });
   c.runner = async (_file, argv) => {
     if (argv[0] === 'file') await writeExclusive(argv.at(-1), argv[2].endsWith('raw.jsonl') ? fixture : '{}');
@@ -575,7 +576,7 @@ test('VM lease cap: bounds.lease_writes_count plus one lease events save harness
   const raw = Array.from({ length: config.bounds.lease_writes_count + 1 }, (_, i) => JSON.stringify({ ...sample, auditID: `lease-${i}` })).join('\n') + '\n';
   const cpu = [{ pid: 1, start_ticks: '1', cpu_s: 0 }];
   const replay = { placements: {}, created_names: [], start_timestamp: '2026-11-19T11:40:23Z',
-    end_timestamp: '2026-11-19T11:41:23Z', before: cpu, after: cpu,
+    end_timestamp: '2026-11-19T11:41:23Z', before: cpu, after: cpu, cpu_tick_s: 0,
     send_lag_p99_ms: 0, replay_lag: false, audit_offset: 0, etcd_slow_apply_count: 10, etcd_db_bytes: 0, etcd_storage: 'disk' };
   let removed = false; const base = c.runner;
   c.runner = async (file, argv, options) => {
@@ -590,7 +591,7 @@ test('VM lease cap: bounds.lease_writes_count plus one lease events save harness
   };
   try {
     await io(() => mkdir(resolve(directory, 'cells')));
-    await runBlock({ ...block, cells: block.cells.slice(0, 1) }, c, { prepare: async () => {} });
+    await runBlock({ ...block, cells: block.cells.slice(0, 1), run_units: block.run_units.slice(0, 1) }, c, { prepare: async () => {} });
     const row = c.outputs[0], cellDir = resolve(directory, 'cells', `${block.seed}-${block.cells[0].id}`);
     assert.equal(row.status, 'harness_fault'); assert.equal(row.reason, 'lease_excerpt_cap');
     assert.ok(row.metrics.faults.includes('lease_excerpt_cap')); assert.equal(row.host_context.etcd_slow_apply_count, 10);
@@ -891,7 +892,7 @@ test('R38 counters pull: each role file has SHA256 guest read-back', async () =>
 });
 
 test('R38 tick accounting: all nine A4 processes, identity and regression guards', async () => {
-  const { armCpuCost } = await import('./vm-run.mjs');
+  const { armCpuCost } = await import('./cpu.mjs');
   const before = Array.from({ length: 9 }, (_, i) => ({ pid: 100 + i, start_ticks: '1', cpu_s: 0 }));
   const after = before.map((record) => ({ ...record, cpu_s: 1 }));
   assert.deepEqual(armCpuCost(before, after, 3), { scheduler_cpu_s: 9, c: 3 });
@@ -909,7 +910,7 @@ test('R38 counters schema: unknown nested fields refused', async () => {
 
 test('R39 VM: cell-major run units execute in plan order and records keep the arm', async () => {
   const { planRunUnits } = await import('./plan.mjs');
-  const run_units = planRunUnits(config, block.cells.slice(0, 1), 1), executed = [];
+  const run_units = planRunUnits(config, block.cells.slice(0, 1), 1, 'development'), executed = [];
   const { tmpdir } = await import('node:os');
   const c = context(), directory = await io(() => mkdtemp(resolve(tmpdir(), 'c001-r39-')));
   try {
@@ -935,3 +936,69 @@ test('R39 counters: wire snapshots sum per channel with rehash passes', async ()
 
 // armCounterRecord shares the synthetic R38 counter fixture with retained lease replay tests.
 export { armCounterRecord };
+
+test('R46 saveCell: payload cannot override the unit arm', async () => {
+  const directory = await temporary(), c = { ...context(), directory };
+  try {
+    const record = await saveCell(c, block, block.run_units[0], { arm: 'A2' }, 'not_run', 'fixture');
+    assert.equal(record.arm, 'A0');
+    const bytes = await io(() => readFile(resolve(directory, `${block.seed}-${record.cell_id}.metrics.json`), 'utf8'));
+    assert.equal(JSON.parse(bytes).arm, 'A0');
+  } finally { await io(() => rm(directory, { recursive: true })); }
+});
+test('R46 plan: missing run_units or unit arm or cell refused before any VM call', async () => {
+  const missingUnits = { ...block }; delete missingUnits.run_units;
+  const missingArm = { ...block.run_units[0] }; delete missingArm.arm;
+  const missingCell = { ...block.run_units[0] }; delete missingCell.cell;
+  for (const planned of [missingUnits, { ...block, run_units: [missingArm] }, { ...block, run_units: [missingCell] }]) {
+    const c = context();
+    await assert.rejects(runBlock(planned, c, { prepare: async () => assert.fail('no prepare') }), { code: 'plan_unit', status: 'harness_fault' });
+    assert.equal(c.calls.length, 0); assert.equal(c.outputs.length, 0);
+  }
+});
+test('R46 counters: missing arm refused before any pull', async () => {
+  const { collectCounters } = await import('./vm-run.mjs');
+  const c = context();
+  await assert.rejects(collectCounters(c, block.cells[0], '/unused', {}), { code: 'arm' });
+  assert.equal(c.calls.length, 0);
+  assert.deepEqual(await collectCounters({ ...c, arm: 'A0' }, block.cells[0], '/unused', {}), []);
+});
+
+function accountingFixture(c, tick) {
+  const start = '2100-01-01T00:00:00Z', end = '2100-01-01T00:00:01Z';
+  const cpu = { pid: 100, start_ticks: '1', cpu_s: 0 };
+  const replay = { before: [cpu], after: [{ ...cpu, cpu_s: 1 }], cpu_tick_s: tick, cpu_cgroup_s: 1.25,
+    memory_peak_bytes: 4096, pids_events_max: 0, cpu_method: 'tick', placements: {}, created_names: [],
+    start_timestamp: start, end_timestamp: end, audit_offset: 0, send_lag_p99_ms: 0, replay_lag: false };
+  const raw = JSON.stringify({ kind: 'Event', apiVersion: 'audit.k8s.io/v1', stage: 'ResponseComplete',
+    auditID: 'lease', stageTimestamp: start, verb: 'create', responseStatus: { code: 201 },
+    objectRef: { resource: 'leases', namespace: 'kube-system', name: 'kube-scheduler' },
+    requestObject: { spec: { holderIdentity: 's1', renewTime: start, leaseDurationSeconds: 15 } } }) + '\n';
+  const base = c.runner;
+  return async (file, argv, options) => {
+    if (argv[0] === 'file' && argv[1] === 'pull') {
+      const { writeFile } = await import('node:fs/promises');
+      await io(() => writeFile(argv.at(-1), argv[2].endsWith('raw.jsonl') ? raw : JSON.stringify(replay)));
+      return { stdout: Buffer.alloc(0) };
+    }
+    if (argv.includes('stat')) return { stdout: Buffer.from(String(Buffer.byteLength(raw))) };
+    return base(file, argv, options);
+  };
+}
+for (const [tick, status, reason] of [[1, 'completed', null], [2, 'harness_fault', 'cpu_accounting']]) {
+  test(`R46 finishCell: tick ${tick} yields ${status} with accounting fields`, async () => {
+    const directory = await temporary(), c = { ...context(), directory };
+    c.runner = accountingFixture(c, tick);
+    try {
+      await io(() => mkdir(resolve(directory, 'cells')));
+      await runBlock({ ...block, run_units: block.run_units.slice(0, 1) }, c, { prepare: async () => {} });
+      const row = c.outputs[0];
+      assert.equal(row.status, status); assert.equal(row.reason, reason);
+      assert.equal(row.metrics.scheduler_cpu_s, 1);
+      const keys = ['cpu_cgroup_s', 'cpu_tick_s', 'memory_peak_bytes', 'pids_events_max', 'cpu_method'];
+      const expected = status === 'completed' ? [1.25, 1, 4096, 0, 'tick'] : [null, null, null, null, null];
+      assert.deepEqual(keys.map((key) => row[key]), expected);
+      if (status === 'harness_fault') assert.ok(row.metrics.faults.includes('cpu_accounting'));
+    } finally { await io(() => rm(directory, { recursive: true })); }
+  });
+}

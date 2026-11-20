@@ -7,6 +7,14 @@ the exact diff; this file records why the project changed.
 
 ### Added
 
+- Record the Candidate 001 scheduler accounting per run unit. A
+  completed record carries cgroup and tick CPU seconds, peak memory,
+  the pids event count and the CPU method, and a cell whose guest tick
+  sum differs from the host sum is a harness fault. Every planned unit
+  names its arm and cell, calibration and smoke included, and a unit
+  or stored trace without an explicit arm is refused before any VM
+  call. It is NO_RESULT development code.
+
 - Plan and record the Candidate 001 arms per run unit. Development
   blocks run the six confirmatory arms of each cell in Williams order,
   followed by the two development ablations, over one arm-free trace
