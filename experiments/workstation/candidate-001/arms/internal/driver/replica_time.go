@@ -30,7 +30,7 @@ func (r *Replica) snapshotLeases(leases []owner.Lease) {
 }
 func (r *Replica) timeWork() ([]Effect, error) {
 	if !r.now.Before(r.cfg.CellDeadline) {
-		return r.deadline()
+		return r.deadlineWork()
 	}
 	var effects []Effect
 	live := owner.Live(r.leases, r.now)
@@ -55,6 +55,11 @@ func (r *Replica) timeWork() ([]Effect, error) {
 	if err != nil {
 		return nil, fmt.Errorf("due retries: %w", err)
 	}
+	effects = append(effects, output...)
+	output, err = r.report()
+	if err != nil {
+		return nil, fmt.Errorf("pending report: %w", err)
+	}
 	return append(effects, output...), nil
 }
 func (r *Replica) rehash() ([]Effect, error) {
@@ -72,6 +77,9 @@ func (r *Replica) rehashPod(p *replicaPod) ([]Effect, error) {
 	if p.tombstone || p.call != nil {
 		return nil, nil
 	}
+	if p.a2 != nil {
+		return r.rehashA2(p)
+	}
 	if !r.owns(p) {
 		if p.coordinator != nil {
 			return r.loseOwnership(p)
@@ -85,7 +93,7 @@ func (r *Replica) rehashPod(p *replicaPod) ([]Effect, error) {
 	if err != nil {
 		return nil, fmt.Errorf("gain ownership: %w", err)
 	}
-	if p.coordinator != nil {
+	if p.coordinator != nil || p.a2 != nil {
 		r.counts.OwnershipGained++
 	}
 	return effects, nil
@@ -119,6 +127,20 @@ func (r *Replica) retryDue() ([]Effect, error) {
 	}
 	return effects, nil
 }
+func (r *Replica) deadlineWork() ([]Effect, error) {
+	if r.deadlineRan {
+		return nil, nil
+	}
+	effects, err := r.deadline()
+	if err != nil {
+		return nil, fmt.Errorf("deadline work: %w", err)
+	}
+	reports, err := r.report()
+	if err != nil {
+		return nil, fmt.Errorf("deadline report: %w", err)
+	}
+	return append(effects, reports...), nil
+}
 func (r *Replica) deadline() ([]Effect, error) {
 	if r.deadlineRan {
 		return nil, nil
@@ -128,10 +150,10 @@ func (r *Replica) deadline() ([]Effect, error) {
 	var effects []Effect
 	for _, uid := range r.sortedUIDs() {
 		p := r.pods[uid]
-		if p.coordinator == nil || p.call != nil {
+		if (p.coordinator == nil && p.a2 == nil) || p.call != nil {
 			continue
 		}
-		output, err := r.expire(p)
+		output, err := r.expirePod(p)
 		if err != nil {
 			return nil, fmt.Errorf("deadline pod %s: %w", uid, err)
 		}
@@ -146,6 +168,9 @@ func (r *Replica) Wake() time.Time {
 		return time.Time{}
 	}
 	wake := earlier(r.cfg.CellDeadline, r.retries.wake())
+	if r.reporter != nil {
+		wake = earlier(wake, r.cadence.wake())
+	}
 	if r.now.Before(r.cfg.CellStart) && len(r.pods) > 0 {
 		wake = earlier(wake, r.cfg.CellStart)
 	}

@@ -19,6 +19,12 @@ func (r *Replica) pod(e PodChange) ([]Effect, error) {
 	if e.Kind < PodPending || e.Kind > PodDeleted {
 		return nil, fmt.Errorf("unknown pod kind %d", e.Kind)
 	}
+	if err := r.observeView(e); err != nil {
+		return nil, fmt.Errorf("pod view: %w", err)
+	}
+	return r.podRecord(e)
+}
+func (r *Replica) podRecord(e PodChange) ([]Effect, error) {
 	p := r.pods[e.Ref.UID]
 	if p != nil && p.call != nil {
 		p.held[e.Kind-1] = &e
@@ -27,6 +33,12 @@ func (r *Replica) pod(e PodChange) ([]Effect, error) {
 	}
 	if p == nil && e.Kind != PodPending {
 		return nil, nil
+	}
+	if p != nil {
+		p.latest = e
+		if p.a2 != nil {
+			return r.watchA2(p, e)
+		}
 	}
 	switch e.Kind {
 	case PodPending:
@@ -43,7 +55,16 @@ func (r *Replica) pending(p *replicaPod, e PodChange) ([]Effect, error) {
 			r.counts.PodsRefused++
 			return nil, nil
 		}
-		p = &replicaPod{observation: e}
+		class := 0
+		if r.cfg.Arm.contextual() {
+			var ok bool
+			class, ok = r.podClass(e.Req)
+			if !ok {
+				r.counts.PodsUnclassed++
+				return nil, nil
+			}
+		}
+		p = &replicaPod{observation: e, latest: e, class: class}
 		r.pods[e.Ref.UID] = p
 		r.counts.PodsTracked++
 		r.counts.PodsTrackedMax = max(r.counts.PodsTrackedMax, r.counts.PodsTracked)
@@ -127,7 +148,7 @@ func (r *Replica) applyHeld(p *replicaPod) ([]Effect, error) {
 		if event == nil {
 			continue
 		}
-		output, err := r.pod(*event)
+		output, err := r.podRecord(*event)
 		if err != nil {
 			return nil, fmt.Errorf("held pod: %w", err)
 		}
@@ -143,9 +164,20 @@ func (r *Replica) settle(p *replicaPod) ([]Effect, error) {
 	if err != nil {
 		return nil, fmt.Errorf("settle held: %w", err)
 	}
-	if p.coordinator == nil {
-		return effects, nil
+	output, err := r.settleActive(p)
+	if err != nil {
+		return nil, fmt.Errorf("settle active: %w", err)
 	}
+	return append(effects, output...), nil
+}
+func (r *Replica) settleActive(p *replicaPod) ([]Effect, error) {
+	if p.a2 != nil {
+		return r.settleA2(p)
+	}
+	if p.coordinator == nil {
+		return nil, nil
+	}
+	var effects []Effect
 	if !r.owns(p) {
 		output, err := r.loseOwnership(p)
 		if err != nil {

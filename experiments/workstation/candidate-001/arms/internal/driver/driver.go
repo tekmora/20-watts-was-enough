@@ -1,4 +1,4 @@
-// Package driver implements candidate-001 process roles under host records R31 and R32.
+// Package driver implements candidate-001 process roles under host records R31, R32 and R36.
 // NO_RESULT development code, no scientific evidence.
 package driver
 
@@ -11,6 +11,7 @@ import (
 
 	"github.com/cordanaLLM/20-watts-was-enough/experiments/workstation/candidate-001/arms/internal/agent"
 	"github.com/cordanaLLM/20-watts-was-enough/experiments/workstation/candidate-001/arms/internal/bind"
+	"github.com/cordanaLLM/20-watts-was-enough/experiments/workstation/candidate-001/arms/internal/multibind"
 	"github.com/cordanaLLM/20-watts-was-enough/experiments/workstation/candidate-001/arms/internal/owner"
 	"github.com/cordanaLLM/20-watts-was-enough/experiments/workstation/candidate-001/arms/internal/res"
 	"github.com/cordanaLLM/20-watts-was-enough/experiments/workstation/candidate-001/arms/internal/wire"
@@ -87,6 +88,18 @@ type BindDone struct {
 	Err error
 }
 
+// CommitDone returns exclusive ownership of a multibind pod to the role.
+type CommitDone struct {
+	// Token matches the dispatched commit job.
+	Token uint64
+	// Result is the classified multibind completion.
+	Result multibind.Result
+	// Err identifies an internal executor failure.
+	Err error
+}
+
+func (CommitDone) isEvent() {}
+
 // ReconcileDone completes a GET; a non-nil Err leaves the Binding unresolved.
 type ReconcileDone struct {
 	// Token matches the outstanding API call.
@@ -127,6 +140,23 @@ type BindCall struct {
 	// Node names the frozen Binding target.
 	Node string
 }
+
+// CommitCall asks cmd to run multibind.Commit on one API worker.
+// The worker exclusively owns Pod until its matching CommitDone.
+type CommitCall struct {
+	// Token shares the monotonically increasing API effect sequence.
+	Token uint64
+	// Pod is exclusively owned by the worker while the token is outstanding.
+	Pod *multibind.Pod
+	// Ranked contains at most three sequential commit candidates.
+	Ranked []int
+	// Attempt is the one-based multibind attempt.
+	Attempt int
+	// Now is the role's dispatch time, anchoring F5 backoff.
+	Now time.Time
+}
+
+func (CommitCall) isEffect() {}
 
 // ReconcileCall asks cmd to reconcile with the two-second GET cap.
 type ReconcileCall struct {

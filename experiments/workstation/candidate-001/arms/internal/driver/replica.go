@@ -5,10 +5,14 @@ import (
 	"slices"
 	"time"
 
+	"github.com/cordanaLLM/20-watts-was-enough/experiments/workstation/candidate-001/arms/internal/a4"
 	"github.com/cordanaLLM/20-watts-was-enough/experiments/workstation/candidate-001/arms/internal/agent"
+	"github.com/cordanaLLM/20-watts-was-enough/experiments/workstation/candidate-001/arms/internal/aggregator"
 	"github.com/cordanaLLM/20-watts-was-enough/experiments/workstation/candidate-001/arms/internal/bind"
 	"github.com/cordanaLLM/20-watts-was-enough/experiments/workstation/candidate-001/arms/internal/latebind"
+	"github.com/cordanaLLM/20-watts-was-enough/experiments/workstation/candidate-001/arms/internal/multibind"
 	"github.com/cordanaLLM/20-watts-was-enough/experiments/workstation/candidate-001/arms/internal/owner"
+	"github.com/cordanaLLM/20-watts-was-enough/experiments/workstation/candidate-001/arms/internal/res"
 	"github.com/cordanaLLM/20-watts-was-enough/experiments/workstation/candidate-001/arms/internal/sample"
 	"github.com/cordanaLLM/20-watts-was-enough/experiments/workstation/candidate-001/arms/internal/weights"
 )
@@ -25,6 +29,17 @@ const (
 	ArmA3f
 )
 
+const (
+	// ArmA2 uses ranked multibind commits.
+	ArmA2 Arm = iota + 4
+	// ArmA4 uses ranked late binding with agent context and gating.
+	ArmA4
+	// ArmA4NoCtx disables context at the agent only.
+	ArmA4NoCtx
+	// ArmA4NoGate disables gating at the agent only.
+	ArmA4NoGate
+)
+
 // RandomSource supplies both uniform and bounded probe-stream draws.
 type RandomSource interface {
 	sample.BoundedSource
@@ -33,7 +48,7 @@ type RandomSource interface {
 
 // ReplicaConfig freezes identity, node routing, bounds and cell time.
 type ReplicaConfig struct {
-	// Arm selects A1, A3 or A3f.
+	// Arm selects the frozen placement mechanism.
 	Arm Arm
 	// Index is this replica's Binding owner and lease index.
 	Index int
@@ -49,9 +64,19 @@ type ReplicaConfig struct {
 	Random RandomSource
 	// Weights configures A3/A3f; A1 requires zero parameters.
 	Weights weights.Params
+	// Cp is the sampled shard fraction for A2/A4; other arms require zero.
+	Cp float64
+	// Np is the sampled node fraction for A2/A4; other arms require zero.
+	Np float64
+	// Classes is the exact frozen A4 pod mixture; other arms require none.
+	Classes []res.Resources
+	// Aggregator is the distinct A4 report destination; other arms require zero.
+	Aggregator Peer
+	// Epoch identifies the A4 reporter lifetime; other arms require zero.
+	Epoch uint64
 	// MaxPods bounds all tracked UIDs, including unowned records and tombstones.
 	MaxPods int
-	// MaxCalls caps outstanding Binding and reconcile calls jointly.
+	// MaxCalls caps outstanding Binding, reconcile and commit calls jointly.
 	MaxCalls int
 	// CellStart is the earliest permitted probe time.
 	CellStart time.Time
@@ -68,10 +93,17 @@ const (
 	replicaReconciling
 	replicaParked
 	replicaRetrying
+	replicaCommitting
 )
 
 type replicaPod struct {
 	observation  PodChange
+	latest       PodChange
+	a2           *multibind.Pod
+	a2Cached     bind.Counters
+	a2Result     multibind.Result
+	a4           *a4.Replica
+	class        int
 	coordinator  *latebind.Coordinator
 	phase        replicaPhase
 	tombstone    bool
@@ -84,9 +116,13 @@ type replicaPod struct {
 	reconciled   bool
 }
 
-// Replica serializes late-binding coordination; time and I/O are injected.
+// Replica serializes multibind and late-binding coordination; time and I/O are injected.
 type Replica struct {
 	cfg                  ReplicaConfig
+	view                 *replicaView
+	reporter             *aggregator.Reporter
+	cadence              cadence
+	aggregatorClosed     bool
 	table                *weights.Table
 	pods                 map[string]*replicaPod
 	enqueues             map[string]*replicaPod
@@ -111,12 +147,15 @@ func NewReplica(cfg ReplicaConfig) (*Replica, error) {
 		enqueues: make(map[string]*replicaPod), calls: make(map[uint64]*replicaCall), retries: newRetryBook()}
 	r.cfg.Nodes = slices.Clone(cfg.Nodes)
 	r.cfg.NodeNames = slices.Clone(cfg.NodeNames)
-	if cfg.Arm != ArmA1 {
+	if cfg.Arm == ArmA3 || cfg.Arm == ArmA3f {
 		var err error
 		r.table, err = weights.New(len(cfg.Nodes), cfg.Weights, cfg.Arm == ArmA3f)
 		if err != nil {
 			return nil, fmt.Errorf("driver replica weights: %w", err)
 		}
+	}
+	if err := r.initRanked(); err != nil {
+		return nil, fmt.Errorf("driver replica ranked: %w", err)
 	}
 	return r, nil
 }
@@ -125,19 +164,19 @@ func validateReplica(c ReplicaConfig) error {
 	if err := validateCell(c.CellStart, c.CellDeadline); err != nil {
 		return fmt.Errorf("replica cell: %w", err)
 	}
-	if c.Arm < ArmA1 || c.Arm > ArmA3f {
+	if c.Arm < ArmA1 || c.Arm > ArmA4NoGate {
 		return fmt.Errorf("unknown arm %d", c.Arm)
 	}
 	if err := validateReplicaIdentity(c); err != nil {
 		return fmt.Errorf("replica identity: %w", err)
 	}
-	if c.Arm == ArmA1 && c.Weights != (weights.Params{}) {
-		return fmt.Errorf("A1 has weight parameters")
+	if c.Arm != ArmA3 && c.Arm != ArmA3f && c.Weights != (weights.Params{}) {
+		return fmt.Errorf("unweighted arm has weight parameters")
 	}
 	if err := validateReplicaNodes(c); err != nil {
 		return fmt.Errorf("replica nodes: %w", err)
 	}
-	return nil
+	return validateRanked(c)
 }
 func validateReplicaIdentity(c ReplicaConfig) error {
 	if c.Replicas < 1 || c.Index < 0 || c.Index >= c.Replicas {
@@ -204,6 +243,8 @@ func (r *Replica) event(ev Event) ([]Effect, error) {
 		return r.bindDone(e)
 	case ReconcileDone:
 		return r.reconcileDone(e)
+	case CommitDone:
+		return r.commitDone(e)
 	default:
 		return nil, fmt.Errorf("unsupported event %T", ev)
 	}
@@ -215,7 +256,7 @@ func (r *Replica) Counters() ReplicaCounters {
 	return snapshot[ReplicaCounters, bind.Counters](r.counts, r.counts.Bind)
 }
 
-// Weights copies every current node weight; A1 has no weight table.
+// Weights copies every current node weight; only A3/A3f have a table.
 func (r *Replica) Weights() ([]float64, error) {
 	if r.table == nil {
 		return nil, nil

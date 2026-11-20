@@ -96,7 +96,7 @@ func TestReplicaStaleAndInvalidCompletions(t *testing.T) {
 }
 func TestExistingRolesRefuseCallDone(t *testing.T) {
 	for _, role := range []Role{testAgent(t), testAggregator(t)} {
-		for _, ev := range []Event{BindDone{}, ReconcileDone{Err: errors.New("unused")}} {
+		for _, ev := range []Event{BindDone{}, ReconcileDone{Err: errors.New("unused")}, CommitDone{}} {
 			effects, err := role.Handle(ev, epoch())
 			check(t, err != nil && len(effects) == 0, "role %T accepted %T", role, ev)
 		}

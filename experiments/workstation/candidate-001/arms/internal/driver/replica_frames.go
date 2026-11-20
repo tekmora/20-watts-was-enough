@@ -156,6 +156,10 @@ func (r *Replica) accepted(m wire.AcceptResult, ag int) ([]Effect, error) {
 	return nil, nil
 }
 func (r *Replica) closeAgent(peer Peer) ([]Effect, error) {
+	if r.reporter != nil && peer == r.cfg.Aggregator {
+		r.aggregatorClosed = true
+		return nil, nil
+	}
 	ag, ok := r.agentIndex(peer)
 	if !ok {
 		r.counts.fault("peer_unknown")

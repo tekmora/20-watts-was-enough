@@ -7,6 +7,17 @@ the exact diff; this file records why the project changed.
 
 ### Added
 
+- Add the Candidate 001 Replica role for the arms A2, A4, A4-noctx and
+  A4-nogate. A2 and every A4 variant rank candidate nodes through one
+  sampling path, so the A2 versus A4 contrast isolates gate and context.
+  The role keeps one view of node capacity that counts pods seen bound by
+  any replica plus its own assumed placements, runs each A2 commit as a
+  numbered job that owns its pod until the job returns, parks an
+  unresolved A2 pod until a watch update or the cell deadline resolves it,
+  and sends A4 pending reports to the aggregator once a second. A pod
+  whose resources match no frozen class is counted and refused. It is
+  NO_RESULT development code.
+
 - Add the Candidate 001 Replica role for the late-binding arms A1, A3 and
   A3f. The role probes through the node agents only between cell start and
   cell deadline, sends Bindings and reconcile reads as numbered calls with a

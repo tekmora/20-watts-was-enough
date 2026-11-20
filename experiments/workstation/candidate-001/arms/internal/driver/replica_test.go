@@ -225,11 +225,15 @@ func testParkedWatch(t *testing.T, name string) {
 }
 func TestReplicaBinderErrorFinishes(t *testing.T) {
 	r := testReplica(t, replicaConfig(ArmA1))
-	call := startBind(t, r, "pod", epoch())
+	uid := ownershipUID(t, 0)
+	call := startBind(t, r, uid, epoch())
 	effects := handle(t, r, BindDone{Token: call.Token, Err: errors.New("broken Binder")}, epoch())
 	assertRelease(t, effects, "binder_error")
 	check(t, len(handle(t, r, Timer{}, epoch().Add(time.Second))) == 0, "Binder error retried")
-	check(t, len(handle(t, r, pendingPod("pod"), epoch().Add(time.Second))) == 0, "Binder error restarted")
+	check(t, len(handle(t, r, pendingPod(uid), epoch().Add(time.Second))) == 0, "Binder error restarted")
+	index, ok := owner.Owner(uid, []int{0, 1})
+	check(t, ok && index == 0, "ownership precondition")
+	check(t, len(handle(t, r, twoLeases(), epoch().Add(time.Second))) == 0, "Binder error restarted on rehash")
 	c := r.Counters()
 	check(t, c.PendingBinderError == 1 && c.InternalErrors == 1 && c.Probes == 1 && c.Bind == (bind.Counters{}), "Binder error counts: %v", c)
 }

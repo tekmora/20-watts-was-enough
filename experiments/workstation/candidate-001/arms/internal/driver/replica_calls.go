@@ -13,10 +13,17 @@ type replicaCall struct {
 	kind     latebind.Kind
 	node     int
 	queuedAt time.Time
+	ranked   []int
+	token    uint64
 }
 
 func (r *Replica) requestCall(p *replicaPod, action latebind.Action) ([]Effect, error) {
 	call := &replicaCall{pod: p, kind: action.Kind, node: action.Reservation.Node, queuedAt: r.now}
+	if action.Kind == latebind.Bind {
+		if err := r.assume(p, action.Reservation.Node); err != nil {
+			return nil, fmt.Errorf("accepted assumption: %w", err)
+		}
+	}
 	p.call = call
 	p.phase = replicaBinding
 	if action.Kind == latebind.Reconcile {
@@ -41,6 +48,10 @@ func (r *Replica) dispatch(call *replicaCall) ([]Effect, error) {
 	}
 	r.token++
 	r.calls[r.token] = call
+	call.token = r.token
+	if call.kind == replicaCommitKind {
+		return r.dispatchCommit(call), nil
+	}
 	ref, node := call.pod.observation.Ref, r.cfg.NodeNames[call.node]
 	if call.kind == latebind.Bind {
 		r.counts.BindCalls++
@@ -60,15 +71,30 @@ func (r *Replica) dispatchQueue() ([]Effect, error) {
 	for n := 0; n < bound && len(r.queue) > 0 && len(r.calls) < r.cfg.MaxCalls; n++ {
 		call := r.queue[0]
 		r.queue[0], r.queue = nil, r.queue[1:]
-		r.counts.CallsWaited++
-		r.counts.CallWaitTotal += r.now.Sub(call.queuedAt)
-		output, err := r.dispatch(call)
+		output, err := r.dispatchQueued(call)
 		if err != nil {
 			return nil, fmt.Errorf("dispatch queued API call: %w", err)
 		}
 		effects = append(effects, output...)
 	}
 	return effects, nil
+}
+func (r *Replica) dispatchQueued(call *replicaCall) ([]Effect, error) {
+	if call.kind == replicaCommitKind && !r.owns(call.pod) {
+		call.pod.call = nil
+		effects, err := r.rehashA2(call.pod)
+		if err != nil {
+			return nil, fmt.Errorf("queued ownership: %w", err)
+		}
+		held, err := r.applyHeld(call.pod)
+		if err != nil {
+			return nil, fmt.Errorf("queued ownership held: %w", err)
+		}
+		return append(effects, held...), nil
+	}
+	r.counts.CallsWaited++
+	r.counts.CallWaitTotal += r.now.Sub(call.queuedAt)
+	return r.dispatch(call)
 }
 func (r *Replica) dropQueued() {
 	for _, call := range r.queue {

@@ -11,8 +11,14 @@ import (
 )
 
 func (r *Replica) start(p *replicaPod) ([]Effect, error) {
-	if p.coordinator != nil || p.tombstone || r.now.Before(r.cfg.CellStart) || !r.now.Before(r.cfg.CellDeadline) || !r.owns(p) {
+	if p.coordinator != nil || p.a2 != nil || p.tombstone || r.now.Before(r.cfg.CellStart) || !r.now.Before(r.cfg.CellDeadline) || !r.owns(p) {
 		return nil, nil
+	}
+	if r.cfg.Arm == ArmA2 {
+		return r.startA2(p)
+	}
+	if r.cfg.Arm.contextual() {
+		return r.startA4(p)
 	}
 	c, err := latebind.New(bindingPod(p.observation, r.cfg.Index, r.cfg.CellDeadline), r.now)
 	if err != nil {
@@ -42,6 +48,12 @@ func (r *Replica) sampleNodes() ([]int, error) {
 }
 func (r *Replica) probe(p *replicaPod) ([]Effect, error) {
 	r.retries.remove(p.observation.Ref.UID)
+	if p.a2 != nil {
+		return r.attemptA2(p)
+	}
+	if p.a4 != nil {
+		return r.probeA4(p)
+	}
 	nodes, err := r.sampleNodes()
 	if err != nil {
 		return nil, fmt.Errorf("probe sample: %w", err)
@@ -60,7 +72,7 @@ func (r *Replica) probe(p *replicaPod) ([]Effect, error) {
 func (r *Replica) apply(p *replicaPod, actions []latebind.Action, reason string) ([]Effect, error) {
 	r.account(p)
 	var effects []Effect
-	// Coordinator actions are bounded by the two reservations plus completion.
+	// Coordinator actions are bounded by at most three reservations plus completion.
 	for _, action := range actions {
 		output, err := r.action(p, action, reason)
 		if err != nil {
@@ -77,6 +89,9 @@ func (r *Replica) action(p *replicaPod, a latebind.Action, reason string) ([]Eff
 	case latebind.Bind, latebind.Reconcile:
 		return r.requestCall(p, a)
 	case latebind.Requeue:
+		if err := r.forgetAssumed(p); err != nil {
+			return nil, fmt.Errorf("retry assumption: %w", err)
+		}
 		p.phase, p.acceptID = replicaRetrying, ""
 		r.retries.set(p.observation.Ref.UID, a.At)
 		r.counts.Requeues++
@@ -106,6 +121,9 @@ func (r *Replica) reservationAction(p *replicaPod, a latebind.Action, reason str
 		}
 		return output, err
 	default:
+		if err := r.forgetAssumed(p); err != nil {
+			return nil, fmt.Errorf("release assumption: %w", err)
+		}
 		r.forgetReservation(p, a.Reservation.ID)
 		output, err := r.message(ag, a.Reservation.ID, wire.Release{ID: a.Reservation.ID, Reason: reason, Now: r.now})
 		if len(output) > 0 {
@@ -138,6 +156,14 @@ func (r *Replica) outcome(p *replicaPod, a latebind.Action, reason string) error
 	default:
 		return fmt.Errorf("unknown coordinator action %d", a.Kind)
 	}
+	return r.finishOutcome(p, a.Kind)
+}
+func (r *Replica) finishOutcome(p *replicaPod, kind latebind.Kind) error {
+	if kind != latebind.Placed {
+		if err := r.forgetAssumed(p); err != nil {
+			return fmt.Errorf("terminal assumption: %w", err)
+		}
+	}
 	r.finish(p, true)
 	return nil
 }
@@ -156,7 +182,7 @@ func (r *Replica) placed(p *replicaPod, node int) error {
 }
 func (r *Replica) forgetReservation(p *replicaPod, id string) {
 	delete(r.enqueues, id)
-	// At most two reservations; removal preserves deterministic sample order.
+	// At most three reservations; removal preserves deterministic sample order.
 	for i, reservation := range p.reservations {
 		if reservation.ID == id {
 			p.reservations = append(p.reservations[:i], p.reservations[i+1:]...)
@@ -171,13 +197,17 @@ func (r *Replica) finish(p *replicaPod, tombstone bool) {
 		delete(r.enqueues, reservation.ID)
 	}
 	p.coordinator, p.reservations, p.acceptID = nil, nil, ""
+	p.a2, p.a4 = nil, nil
 	p.phase, p.tombstone, p.accounted, p.reconciled = 0, tombstone, bind.Counters{}, false
 }
 func (r *Replica) account(p *replicaPod) {
-	if p.coordinator == nil {
+	if p.coordinator == nil && p.a2 == nil {
 		return
 	}
-	c, old := p.coordinator.Counters(), p.accounted
+	c, old := p.a2Cached, p.accounted
+	if p.coordinator != nil {
+		c = p.coordinator.Counters()
+	}
 	r.counts.Bind.Accepted += c.Accepted - old.Accepted
 	r.counts.Bind.APIRejected += c.APIRejected - old.APIRejected
 	r.counts.Bind.AmbiguousElsewhere += c.AmbiguousElsewhere - old.AmbiguousElsewhere

@@ -11,6 +11,20 @@ import (
 // CallWaitTotal measures receiver-local time spent in the API-call FIFO.
 type ReplicaCounters struct {
 	RoleCounters[bind.Counters]
+	// PlacedA2 counts successful A2 commit or watch completions.
+	PlacedA2 uint64 `json:"placed_a2"`
+	// CommitCalls counts dispatched multibind jobs.
+	CommitCalls uint64 `json:"commit_calls"`
+	// ReportsSent counts upward pending reports.
+	ReportsSent uint64 `json:"reports_sent"`
+	// ReportsDeferred counts reporter cadence refusals.
+	ReportsDeferred uint64 `json:"reports_deferred"`
+	// ReportsUndeliverable counts due reports after aggregator closure.
+	ReportsUndeliverable uint64 `json:"reports_undeliverable"`
+	// PodsUnclassed counts requests absent from the frozen A4 mixture.
+	PodsUnclassed uint64 `json:"pods_unclassed"`
+	// ViewRefused counts new observed UIDs refused at the view cap.
+	ViewRefused uint64 `json:"view_refused"`
 	// Bind sums every live or retired coordinator's Binding decisions.
 	Bind bind.Counters `json:"bind"`
 	// PlacedCreated counts authoritative Created placements.
