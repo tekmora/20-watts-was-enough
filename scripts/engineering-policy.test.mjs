@@ -16,6 +16,7 @@ import {
   activeExceptions,
   currentCalendarDay,
   DATED_EXCEPTIONS_PATH,
+  DECLARED_VERIFY_LAST_DAY,
   datedExceptionFindings,
   ENGINE_FILE_LAST_DAY,
   engineFileExceptionFindings,
@@ -4964,6 +4965,7 @@ test("dated exceptions load from one strict JSON file whose end days the deadlin
   const loaded = loadDatedExceptions(text);
   assert.equal(DATED_EXCEPTIONS_PATH, relative);
   assert.deepEqual(JSON.parse(JSON.stringify(loaded)), {
+    declaredVerify: { expires: "2026-12-11" },
     engineFiles: { expires: engineFileLastDay },
     hookJobSkips: [
       { expires: "2026-12-17", hook: "pre-commit", job: "reuse-lint" },
@@ -4971,13 +4973,15 @@ test("dated exceptions load from one strict JSON file whose end days the deadlin
     ],
   });
   assert.equal(ENGINE_FILE_LAST_DAY, engineFileLastDay);
+  assert.equal(DECLARED_VERIFY_LAST_DAY, loaded.declaredVerify.expires);
+  assert.equal(DECLARED_VERIFY_EXCEPTION.expires, DECLARED_VERIFY_LAST_DAY);
   assert.deepEqual(GENERATED_HOOK_JOB_SKIPS, loaded.hookJobSkips);
   assert.ok(Object.isFrozen(GENERATED_HOOK_JOB_SKIPS) && GENERATED_HOOK_JOB_SKIPS.every(Object.isFrozen));
 
   // The fleet deadline scan reads `"expires": "YYYY-MM-DD"` rows line by line
   // in JSON and never reads JavaScript: every end day stands on such a line.
   const rows = text.split("\n").filter((line) => /"expires"\s*:/u.test(line));
-  assert.equal(rows.length, 1 + loaded.hookJobSkips.length, rows.join(" | "));
+  assert.equal(rows.length, 2 + loaded.hookJobSkips.length, rows.join(" | "));
   for (const row of rows) assert.match(row, /^\s*"expires": "\d{4}-\d{2}-\d{2}",?$/u, row);
 
   const document = (change) => {
@@ -4985,12 +4989,16 @@ test("dated exceptions load from one strict JSON file whose end days the deadlin
     change(value);
     return value;
   };
-  const shape = `${relative} must hold exactly engineFiles and hookJobSkips`;
+  const shape = `${relative} must hold exactly declaredVerify, engineFiles and hookJobSkips`;
+  const declaredDay = `${relative}: declaredVerify must hold exactly one calendar end day, expires`;
   const engineDay = `${relative}: engineFiles must hold exactly one calendar end day, expires`;
   const skipKeys = `${relative}: hookJobSkips 0 must hold exactly expires, hook and job`;
   for (const [name, change, finding] of [
     ["an extra top-level key", (value) => { value.notes = "x"; }, shape],
     ["no hookJobSkips", (value) => { delete value.hookJobSkips; }, shape],
+    ["no declaredVerify", (value) => { delete value.declaredVerify; }, shape],
+    ["a declared-verify day with a reason", (value) => { value.declaredVerify.reason = "x"; }, declaredDay],
+    ["a declared-verify day of 31 November", (value) => { value.declaredVerify.expires = "2026-11-31"; }, declaredDay],
     ["an engine-file day under another key", (value) => { value.engineFiles = { lastDay: "2027-01-09" }; }, engineDay],
     ["an engine-file timestamp", (value) => { value.engineFiles.expires = "2027-01-09T00:00:00Z"; }, engineDay],
     ["a hookJobSkips object", (value) => { value.hookJobSkips = {}; }, `${relative}: hookJobSkips must be an array`],
@@ -5264,12 +5272,17 @@ test("lint refuses the three rules ESLint 10 adds to its recommended set", async
 test("verify-all skips npm steps only inside the declared-verify stage without node_modules", () => {
   const stage = { PRAETOR_GATE_DECLARED_VERIFY: "1" };
   const lastDay = DECLARED_VERIFY_EXCEPTION.expires;
+  const dayAfter = new Date(Date.parse(`${lastDay}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+  // Third category B renewal (three days) while cordanaLLM/praetor#1385 stays open.
+  assert.equal(lastDay, "2026-12-11");
+  assert.match(DECLARED_VERIFY_EXCEPTION.reason, /category B renewal while cordanaLLM\/praetor#1385 stays open/u);
   assert.equal(declaredVerifyAction({ env: stage, hasNodeModules: false, today: lastDay }), "skip");
   // Outside the stage an absent node_modules still runs the step, so it fails there.
   assert.equal(declaredVerifyAction({ env: {}, hasNodeModules: false, today: lastDay }), "run");
   assert.equal(declaredVerifyAction({ env: stage, hasNodeModules: true, today: lastDay }), "run");
   // From the day after the exception expires the skip fails.
-  assert.equal(declaredVerifyAction({ env: stage, hasNodeModules: false, today: "2026-10-26" }), "expired");
+  assert.equal(dayAfter, "2026-12-12");
+  assert.equal(declaredVerifyAction({ env: stage, hasNodeModules: false, today: dayAfter }), "expired");
   assert.equal(DECLARED_VERIFY_EXCEPTION.category, "B");
   const makefile = readFileSync("Makefile", "utf8");
   assert.doesNotMatch(makefile, /'npm' 'run'/u, "every npm step in the Makefile goes through the exception script");
@@ -5279,8 +5292,16 @@ test("verify-all skips npm steps only inside the declared-verify stage without n
 test("declared-verify-npm runs the npm step when the stage variable is absent", () => {
   const root = mkdtempSync(path.join(tmpdir(), "declared-verify-"));
   try {
-    mkdirSync(path.join(root, "scripts"));
-    writeFileSync(path.join(root, "scripts", "declared-verify-npm.mjs"), readFileSync("scripts/declared-verify-npm.mjs"));
+    // The script reads its end day from scripts/dated-exceptions.json through the loader.
+    mkdirSync(path.join(root, "scripts", "lib"), { recursive: true });
+    for (const file of [
+      "scripts/dated-exceptions.json",
+      "scripts/declared-verify-npm.mjs",
+      "scripts/lib/engine-file-exceptions.mjs",
+      "scripts/lib/strict-json.mjs",
+    ]) {
+      writeFileSync(path.join(root, file), readFileSync(file));
+    }
     const script = path.join(root, "scripts", "declared-verify-npm.mjs");
     const env = { ...process.env };
     delete env.PRAETOR_GATE_DECLARED_VERIFY;
@@ -5302,6 +5323,18 @@ test("declared-verify-npm runs the npm step when the stage variable is absent", 
       assert.equal(inside.status, 1);
       assert.match(inside.stderr, /expired/u);
     }
+    // A past end day in the data file turns the skip into a failure.
+    const planted = JSON.parse(readFileSync("scripts/dated-exceptions.json", "utf8"));
+    planted.declaredVerify.expires = "2000-01-01";
+    writeFileSync(path.join(root, "scripts", "dated-exceptions.json"), `${JSON.stringify(planted, null, 2)}\n`);
+    const lapsed = spawnSync(process.execPath, [script, "build"], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...env, PRAETOR_GATE_DECLARED_VERIFY: "1" },
+      timeout: 60_000,
+    });
+    assert.equal(lapsed.status, 1, lapsed.stderr);
+    assert.match(lapsed.stderr, /praetor#1385 expired on 2000-01-01/u);
   } finally {
     rmSync(root, { force: true, recursive: true });
   }

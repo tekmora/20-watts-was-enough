@@ -76,13 +76,20 @@ the exact diff; this file records why the project changed.
 
 - The end days of dated exceptions that lived in code now live in
   `scripts/dated-exceptions.json`, one `"expires"` row per entry, where the
-  fleet deadline scan reads them: the `reuse-lint` and pre-push `gate` skips
-  of `lefthook-local.yml` and the engine-file day 2027-01-09. The scan reads
-  no JavaScript, so the `reuse-lint` skip had ended on 2026-11-30 without a
-  warning. The policy validator, the lint exceptions and the code-shape audit
-  load the file strictly; the Go documentation check keeps its constant under
-  a test that refuses drift
+  fleet deadline scan reads them: the declared-verify npm skip, the
+  `reuse-lint` and pre-push `gate` skips of `lefthook-local.yml` and the
+  engine-file day 2027-01-09. The scan reads no JavaScript, so the
+  `reuse-lint` skip had ended on 2026-11-30 and the declared-verify skip on
+  2026-10-25 without a warning. The policy validator, the lint exceptions,
+  the code-shape audit and the declared-verify script load the file strictly;
+  the Go documentation check keeps its constant under a test that refuses
+  drift
   ([Decision 0136](decisions/0136-keep-exception-end-days-where-the-deadline-scan-reads-them.md)).
+- Renew the declared-verify npm skip of `scripts/declared-verify-npm.mjs` to
+  2026-12-11 (category B, three days, third renewal): the engine fix for
+  Praetor issue 1385 is still open. The skip had ended on 2026-10-25; the
+  current engine marks the gate's declared-verify stage not applicable here,
+  so the pre-push gate of 2026-12-08 did not reach it.
 
 ### Security
 

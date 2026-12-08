@@ -4,7 +4,8 @@
 // after `expires` it covers nothing, so the gate fails as if the entry were
 // absent. Decision 0095, point 10.
 //
-// The end days, these and the skips of generated hook jobs, live in
+// The end days, these, the skips of generated hook jobs and the declared-verify
+// npm skip of scripts/declared-verify-npm.mjs, live in
 // scripts/dated-exceptions.json with one `expires` key per entry. The fleet
 // deadline scan reads JSON rows of that form but no JavaScript, so it warns
 // before a day passes (decision 0136).
@@ -45,16 +46,18 @@ function hookSkipFindings(entry, index, seen) {
   return findings;
 }
 
+function singleDayFindings(value, key) {
+  if (hasExactKeys(value[key], ["expires"]) && isCalendarDay(value[key].expires)) return [];
+  return [`${DATED_EXCEPTIONS_PATH}: ${key} must hold exactly one calendar end day, expires`];
+}
+
 // Returns the findings of a malformed dated-exception document; an empty
 // array means well formed. Only the listed keys are accepted.
 export function datedExceptionFindings(value) {
-  if (!hasExactKeys(value, ["engineFiles", "hookJobSkips"])) {
-    return [`${DATED_EXCEPTIONS_PATH} must hold exactly engineFiles and hookJobSkips`];
+  if (!hasExactKeys(value, ["declaredVerify", "engineFiles", "hookJobSkips"])) {
+    return [`${DATED_EXCEPTIONS_PATH} must hold exactly declaredVerify, engineFiles and hookJobSkips`];
   }
-  const findings = [];
-  if (!hasExactKeys(value.engineFiles, ["expires"]) || !isCalendarDay(value.engineFiles.expires)) {
-    findings.push(`${DATED_EXCEPTIONS_PATH}: engineFiles must hold exactly one calendar end day, expires`);
-  }
+  const findings = [...singleDayFindings(value, "declaredVerify"), ...singleDayFindings(value, "engineFiles")];
   if (!Array.isArray(value.hookJobSkips)) {
     return [...findings, `${DATED_EXCEPTIONS_PATH}: hookJobSkips must be an array`];
   }
@@ -69,6 +72,7 @@ export function loadDatedExceptions(bytes) {
   const findings = datedExceptionFindings(value);
   if (findings.length > 0) throw new Error(findings.join("\n"));
   return Object.freeze({
+    declaredVerify: Object.freeze({ ...value.declaredVerify }),
     engineFiles: Object.freeze({ ...value.engineFiles }),
     hookJobSkips: Object.freeze(value.hookJobSkips.map((entry) => Object.freeze({ ...entry }))),
   });
@@ -76,6 +80,8 @@ export function loadDatedExceptions(bytes) {
 
 const DATED_EXCEPTIONS = loadDatedExceptions(readFileSync(new URL("../dated-exceptions.json", import.meta.url)));
 
+// The last day of the declared-verify npm skip in scripts/declared-verify-npm.mjs.
+export const DECLARED_VERIFY_LAST_DAY = DATED_EXCEPTIONS.declaredVerify.expires;
 export const ENGINE_FILE_LAST_DAY = DATED_EXCEPTIONS.engineFiles.expires;
 // The skips of generated lefthook jobs that lefthook-local.yml may declare
 // (decisions 0095 and 0129); scripts/validate-engineering-policy.mjs reads them.
