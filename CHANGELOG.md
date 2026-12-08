@@ -37,7 +37,9 @@ the exact diff; this file records why the project changed.
   used to share one 30 s context, and `os/exec` reports a deadline kill only as
   the exit status: on a loaded Windows runner `ci-plan` used 24.5 s, `pdf-proof`
   was killed 5.9 s later, and the failure read `exit status 1`. A planted 1 ns
-  budget now has to fail with the deadline named.
+  budget now has to fail with the deadline named, a helper process killed by
+  its deadline after it started has to fail the same way, and a run that
+  succeeded is no longer failed when the deadline expires after it exits.
 
 - The principle-registry reader behind the
   [mechanism index](research/mechanism-index.json) now parses Markdown instead of
