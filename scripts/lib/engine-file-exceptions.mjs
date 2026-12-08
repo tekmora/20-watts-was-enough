@@ -40,12 +40,16 @@ function hookSkipFindings(entry, index, seen) {
   const label = `${DATED_EXCEPTIONS_PATH}: hookJobSkips ${index}`;
   if (!hasExactKeys(entry, ["expires", "hook", "job"])) return [`${label} must hold exactly expires, hook and job`];
   const findings = [];
+  let namesValid = true;
   for (const key of ["hook", "job"]) {
     if (typeof entry[key] !== "string" || !HOOK_NAME_PATTERN.test(entry[key])) {
       findings.push(`${label} must name its ${key} in lower-case kebab form`);
+      namesValid = false;
     }
   }
   if (!isCalendarDay(entry.expires)) findings.push(`${label} has no calendar end day`);
+  // A name the strict reader parsed as an object has no string form: build the pair only from two valid names.
+  if (!namesValid) return findings;
   const pair = `${entry.hook} ${entry.job}`;
   if (seen.has(pair)) findings.push(`${label} repeats ${pair}`);
   seen.add(pair);

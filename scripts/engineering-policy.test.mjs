@@ -5027,6 +5027,11 @@ test("dated exceptions load from one strict JSON file whose end days the deadlin
       `${relative}: hookJobSkips 1 must name its job in lower-case kebab form`],
     ["a numeric hook", (value) => { value.hookJobSkips[1].hook = 1; },
       `${relative}: hookJobSkips 1 must name its hook in lower-case kebab form`],
+    // The strict reader parses {} as a null-prototype object, which has no string form.
+    ["an object hook", (value) => { value.hookJobSkips[1].hook = {}; },
+      `${relative}: hookJobSkips 1 must name its hook in lower-case kebab form`],
+    ["an object job", (value) => { value.hookJobSkips[0].job = {}; },
+      `${relative}: hookJobSkips 0 must name its job in lower-case kebab form`],
     ["a repeated pair", (value) => { value.hookJobSkips[1] = { ...value.hookJobSkips[0] }; },
       `${relative}: hookJobSkips 1 repeats pre-commit reuse-lint`],
     ["29 February 2026", (value) => { value.hookJobSkips[0].expires = "2026-02-29"; },
