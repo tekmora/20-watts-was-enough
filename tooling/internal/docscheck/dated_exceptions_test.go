@@ -16,15 +16,23 @@ import (
 // scripts/dated-exceptions.json holds the engine-file end day in a row the
 // fleet deadline scan reads; engineFileExpiry repeats it for this package and
 // must not drift from it (decision 0136).
-var datedExceptionsPath = filepath.Join("..", "..", "..", "scripts", "dated-exceptions.json")
+const datedExceptionsRelativePath = "scripts/dated-exceptions.json"
+
+// repositoryRoot is the checkout root seen from this package directory.
+var repositoryRoot = filepath.Join("..", "..", "..")
 
 // maximumDatedExceptionsBytes bounds the read of the authority file, which holds a few
 // hundred bytes; scripts/lib/engine-file-exceptions.mjs applies the same limit.
 const maximumDatedExceptionsBytes = 64 << 10
 
-// readDatedExceptions reads path through the package's bounded reader, so a file above
-// maximumDatedExceptionsBytes is refused instead of loaded whole.
-func readDatedExceptions(path string) ([]byte, error) {
+// readDatedExceptions reads relative below root the way the package reads its Mermaid
+// baseline: a symlink anywhere on the path or a non-regular file is refused, and a file
+// above maximumDatedExceptionsBytes is refused instead of loaded whole.
+func readDatedExceptions(root, relative string) ([]byte, error) {
+	path, _, err := inspectMermaidRepositoryPath(root, relative, false)
+	if err != nil {
+		return nil, fmt.Errorf("dated exceptions: %w", err)
+	}
 	body, err := readBoundedMermaidFile(path, maximumDatedExceptionsBytes)
 	if err != nil {
 		return nil, fmt.Errorf("dated exceptions: %w", err)
@@ -55,7 +63,7 @@ func engineFileExpiryMismatch(body []byte, expiry string) error {
 }
 
 func TestEngineFileExpiryMatchesDatedExceptions(t *testing.T) {
-	body, err := readDatedExceptions(datedExceptionsPath)
+	body, err := readDatedExceptions(repositoryRoot, datedExceptionsRelativePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +79,7 @@ func TestEngineFileExpiryMatchesDatedExceptions(t *testing.T) {
 // maximumDatedExceptionsBytes is returned, one byte more is refused, and a missing file
 // fails.
 func TestReadDatedExceptionsRefusesOversizedFile(t *testing.T) {
-	dir := t.TempDir()
+	root := resolvedTempDir(t)
 	for _, test := range []struct {
 		name string
 		size int
@@ -81,18 +89,65 @@ func TestReadDatedExceptionsRefusesOversizedFile(t *testing.T) {
 		{"one-byte-over", maximumDatedExceptionsBytes + 1, "refused: dated exceptions: file exceeds 65536 bytes"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			path := filepath.Join(dir, test.name+".json")
-			if err := os.WriteFile(path, bytes.Repeat([]byte(" "), test.size), 0o600); err != nil {
+			if err := os.WriteFile(filepath.Join(root, test.name+".json"), bytes.Repeat([]byte(" "), test.size), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if got := readOutcome(readDatedExceptions(path)); got != test.want {
+			if got := readOutcome(readDatedExceptions(root, test.name+".json")); got != test.want {
 				t.Fatalf("read of %d bytes: %s, want %s", test.size, got, test.want)
 			}
 		})
 	}
-	if _, err := readDatedExceptions(filepath.Join(dir, "missing.json")); err == nil {
+	if _, err := readDatedExceptions(root, "missing.json"); err == nil {
 		t.Fatal("a missing file was read")
 	}
+}
+
+// A symlink in place of the authority file or of its directory is refused before any
+// read, so a committed link cannot point the drift check at another file.
+func TestReadDatedExceptionsRefusesSymlinks(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		link func(root, target string) error
+	}{
+		{"linked file", func(root, target string) error {
+			if err := os.Mkdir(filepath.Join(root, "scripts"), 0o700); err != nil {
+				return err
+			}
+			return os.Symlink(target, filepath.Join(root, filepath.FromSlash(datedExceptionsRelativePath)))
+		}},
+		{"linked directory", func(root, target string) error {
+			return os.Symlink(filepath.Dir(target), filepath.Join(root, "scripts"))
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := resolvedTempDir(t)
+			target := filepath.Join(root, "elsewhere", "dated-exceptions.json")
+			if err := os.Mkdir(filepath.Dir(target), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(target, []byte(`{"engineFiles":{"expires":"2027-01-09"}}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := test.link(root, target); err != nil {
+				t.Skipf("Symlink() unavailable: %v", err)
+			}
+			got := readOutcome(readDatedExceptions(root, datedExceptionsRelativePath))
+			if !strings.Contains(got, "must not contain symlinks") {
+				t.Fatalf("read through a %s: %s, want a refusal naming the symlink", test.name, got)
+			}
+		})
+	}
+}
+
+// resolvedTempDir returns a temporary root with its own symlinks resolved, because the
+// path check refuses any path whose real form differs from its spelled form.
+func resolvedTempDir(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root
 }
 
 func readOutcome(body []byte, err error) string {

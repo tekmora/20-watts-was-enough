@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -4974,6 +4974,28 @@ test("the dated-exception reader refuses a file above its byte limit", () => {
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+// The bytes of file when it reports size 0, else null.
+function zeroSizeFileBytes(file) {
+  try {
+    return statSync(file).size === 0 ? readFileSync(file) : null;
+  } catch {
+    return null;
+  }
+}
+
+// /proc/version reports size 0 but holds its text, so only the bounded read itself can
+// refuse it: the reader must stop one byte past the limit instead of reading to the end.
+test("the dated-exception reader bounds the read itself, not only the size check", (t) => {
+  const zeroSize = "/proc/version";
+  const whole = zeroSizeFileBytes(zeroSize);
+  if (whole === null || whole.length <= 16) {
+    t.skip(`${zeroSize} is absent or does not report size 0 on this platform`);
+    return;
+  }
+  assert.throws(() => readDatedExceptions(zeroSize, 16), /scripts\/dated-exceptions\.json: file exceeds the 16-byte limit/u);
+  assert.deepEqual(readDatedExceptions(zeroSize, whole.length), whole);
 });
 
 test("dated exceptions load from one strict JSON file whose end days the deadline scan can read", () => {

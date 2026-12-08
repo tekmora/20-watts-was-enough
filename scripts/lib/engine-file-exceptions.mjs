@@ -10,9 +10,10 @@
 // deadline scan reads JSON rows of that form but no JavaScript, so it warns
 // before a day passes (decision 0136).
 
+import { readSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import { readStableOpenedFileSync } from "./opened-file.mjs";
+import { withStableOpenedFileSync } from "./opened-file.mjs";
 import { parseStrictJson } from "./strict-json.mjs";
 
 const BUNDLE_REASON = "minified interfig bundle that the Praetor engine writes and its audit locks byte for byte";
@@ -88,10 +89,32 @@ export function loadDatedExceptions(bytes) {
   });
 }
 
+// withStableOpenedFileSync checks the size once before the read. A file that grows
+// after that check, or one that reports size 0 such as a /proc file, would still be
+// read to its end by readStableOpenedFileSync, so this consumer reads at most
+// maximumBytes + 1 bytes and refuses the file when that last byte arrives.
+function readAtMostSync(descriptor, maximumBytes) {
+  const buffer = Buffer.allocUnsafe(maximumBytes + 1);
+  let total = 0;
+  while (total <= maximumBytes) {
+    const count = readSync(descriptor, buffer, total, maximumBytes + 1 - total, null);
+    if (count === 0) break;
+    total += count;
+  }
+  if (total > maximumBytes) {
+    throw new Error(`Refusing ${DATED_EXCEPTIONS_PATH}: file exceeds the ${maximumBytes}-byte limit`);
+  }
+  return buffer.subarray(0, total);
+}
+
 // Reads the dated-exception document as one stable regular file and refuses it
-// above DATED_EXCEPTIONS_MAXIMUM_BYTES before any byte is parsed.
-export function readDatedExceptions(file = DATED_EXCEPTIONS_FILE) {
-  return readStableOpenedFileSync(file, { label: DATED_EXCEPTIONS_PATH, maximumBytes: DATED_EXCEPTIONS_MAXIMUM_BYTES });
+// above maximumBytes, both by its size before the read and by the bytes read.
+export function readDatedExceptions(file = DATED_EXCEPTIONS_FILE, maximumBytes = DATED_EXCEPTIONS_MAXIMUM_BYTES) {
+  return withStableOpenedFileSync(
+    file,
+    { label: DATED_EXCEPTIONS_PATH, maximumBytes },
+    (descriptor) => readAtMostSync(descriptor, maximumBytes),
+  );
 }
 
 const DATED_EXCEPTIONS = loadDatedExceptions(readDatedExceptions());
