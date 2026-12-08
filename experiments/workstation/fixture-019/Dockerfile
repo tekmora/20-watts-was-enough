@@ -29,9 +29,16 @@ COPY --from=node-runtime /usr/lib/x86_64-linux-gnu/libatomic.so.1.2.0 /usr/lib/x
 WORKDIR /workspace
 COPY . /workspace/
 
+# The pinned base ships libzstd1 1.5.7+dfsg-1 with CVE-2026-124851. Reject versions below
+# trixie-security's 1.5.7+dfsg-1+deb13u1 until the base digest includes the fix.
+# It also ships libssl3t64 and openssl-provider-legacy 3.5.7-1~deb13u3 with CVE-2026-107494 and
+# CVE-2026-124709. Reject versions below trixie-security's 3.5.10-1~deb13u1 the same way.
 RUN set -eu; \
     apt-get update -qq; \
-    apt-get install -y --no-install-recommends zlib1g; \
+    apt-get install -y --no-install-recommends zlib1g libzstd1 libssl3t64 openssl-provider-legacy; \
+    dpkg --compare-versions "$(dpkg-query --show --showformat='${Version}' libzstd1)" ge '1.5.7+dfsg-1+deb13u1'; \
+    dpkg --compare-versions "$(dpkg-query --show --showformat='${Version}' libssl3t64)" ge '3.5.10-1~deb13u1'; \
+    dpkg --compare-versions "$(dpkg-query --show --showformat='${Version}' openssl-provider-legacy)" ge '3.5.10-1~deb13u1'; \
     rm -rf /var/lib/apt/lists/*; \
     test "$(cat .experiment-artifact)" = "fixture-019"; \
     test "$(cat .experiment-runner)" = "experiments/workstation/fixture-019/runner.mjs"; \

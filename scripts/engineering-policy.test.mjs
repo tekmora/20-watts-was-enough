@@ -4804,7 +4804,7 @@ test("a local hook file may skip a generated job only by a dated exception", () 
   const generated = parse(readFileSync(new URL("../lefthook.yml", import.meta.url), "utf8"));
   const local = parse(readFileSync(new URL("../lefthook-local.yml", import.meta.url), "utf8"));
   assert.deepEqual(generatedHookJobSkips.map((entry) => ({ ...entry })), [
-    { hook: "pre-commit", job: "reuse-lint", lastDay: "2026-11-30" },
+    { hook: "pre-commit", job: "reuse-lint", lastDay: "2026-12-17" },
     { hook: "pre-push", job: "gate", lastDay: "2027-03-12" },
   ]);
   const validate = (candidate, today = "2026-10-11", skips = generatedHookJobSkips) =>
@@ -4814,20 +4814,20 @@ test("a local hook file may skip a generated job only by a dated exception", () 
     change(candidate);
     return validate(candidate, today);
   };
-  const expired = "lefthook-local.yml: the skip of pre-commit command reuse-lint ended on 2026-11-30; remove it or decide a new date";
+  const expired = "lefthook-local.yml: the skip of pre-commit command reuse-lint ended on 2026-12-17; remove it or decide a new date";
   const skipOnly = "lefthook-local.yml: the exception for pre-commit command reuse-lint may only set skip: true";
 
   assert.deepEqual(validate(local), []);
-  assert.deepEqual(validate(local, "2026-11-30"), []);
-  assert.deepEqual(validate(local, "2026-12-01"), [expired]);
+  assert.deepEqual(validate(local, "2026-12-17"), []);
+  assert.deepEqual(validate(local, "2026-12-18"), [expired]);
   assert.deepEqual(validate(local, "2027-01-01"), [expired]);
   assert.deepEqual(validate(local, "2027-03-12"), [expired]);
   assert.deepEqual(validate(local, "2027-03-13"), [
     expired,
     "lefthook-local.yml: the skip of pre-push command gate ended on 2027-03-12; remove it or decide a new date",
   ]);
-  assert.deepEqual(validateRepositoryPolicy(undefined, "2026-11-30"), []);
-  assert.deepEqual(validateRepositoryPolicy(undefined, "2026-12-01"), [expired]);
+  assert.deepEqual(validateRepositoryPolicy(undefined, "2026-12-17"), []);
+  assert.deepEqual(validateRepositoryPolicy(undefined, "2026-12-18"), [expired]);
   for (const today of ["2026-12-1", "11.10.2026", "", "tomorrow"]) {
     assert.deepEqual(validate(local, today), [
       `lefthook-local.yml: the comparison date must be a calendar day; got ${today}`,
