@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  fstatSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -4976,12 +4987,19 @@ test("the dated-exception reader refuses a file above its byte limit", () => {
   }
 });
 
-// The bytes of file when it reports size 0, else null.
+// The bytes of file when it reports size 0, else null; size and bytes come from one
+// descriptor, so the file cannot change between the two.
 function zeroSizeFileBytes(file) {
+  let descriptor;
   try {
-    return statSync(file).size === 0 ? readFileSync(file) : null;
+    descriptor = openSync(file, "r");
   } catch {
     return null;
+  }
+  try {
+    return fstatSync(descriptor).size === 0 ? readFileSync(descriptor) : null;
+  } finally {
+    closeSync(descriptor);
   }
 }
 
