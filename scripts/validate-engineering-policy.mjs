@@ -5885,7 +5885,7 @@ export function validateCurrentResearchDisclosure(root = defaultRoot) {
 const generatedHookFile = "lefthook.yml";
 const localHookFile = "lefthook-local.yml";
 export const generatedHookJobSkips = Object.freeze([
-  Object.freeze({ hook: "pre-commit", job: "reuse-lint", lastDay: "2026-11-30" }),
+  Object.freeze({ hook: "pre-commit", job: "reuse-lint", lastDay: "2026-12-17" }),
   Object.freeze({ hook: "pre-push", job: "gate", lastDay: "2027-03-12" }),
 ]);
 

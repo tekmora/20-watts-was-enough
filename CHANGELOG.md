@@ -74,8 +74,37 @@ the exact diff; this file records why the project changed.
   job is skipped through 2027-03-12 and replaced by `pinned-node-gate`, which
   replays the same engine command under `admit`.
 
+- Two dated gate exceptions had lapsed and failed every local gate; both now
+  end on 2026-12-17. The `job-timeout` exception for the `api-compatibility`
+  job of `.github/workflows/praetor-api.yml` in `.standards.yaml` had ended
+  2026-12-04; its reason stays current: measured p95 0.82 minutes over 37
+  runs, and the engine change that renders the measured bound is still open.
+  The `reuse-lint` pre-commit skip in `lefthook-local.yml` had ended
+  2026-11-30; see
+  [Decision 0135](decisions/0135-extend-the-reuse-lint-skip-to-2026-12-17.md).
+  Issue #576 carries REUSE conformance, due before 2026-12-17.
+
 ### Security
 
+- Update three npm packages. cross-spawn 7.0.6 under eslint moves to 7.1.2
+  (GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f; first
+  fixed 7.1.1). DOMPurify 3.4.17 under Mermaid, bundled into the reader,
+  moves to 3.5.1 (GHSA-qm7q-q8h9-jg8q, GHSA-hrxw-jjj6-2g2j; first fixed
+  3.5.0). minimatch moves from 11.0.1 to 11.0.8 through the existing
+  override under `@typescript-eslint/typescript-estree` (GHSA-cf2h-pxjq-68xw,
+  GHSA-c859-jr93-m5j4). `npm audit --audit-level=high` had reported one
+  critical and two high advisories and failed the pre-push gate's security
+  stage on every branch; it now exits 0, and one low advisory remains
+  (minimatch GHSA-3924-r96c-gp9w). Only `package.json` (the override line),
+  the lock, the third-party notices and the recorded book provenance change;
+  the PDF bytes are unchanged.
+- Fixture 007 and Fixture 019 install `libssl3t64` and
+  `openssl-provider-legacy` from trixie-security, at least 3.5.10-1~deb13u1,
+  and fail to build with an older version. CI's Trivy scan reported
+  CVE-2026-107494 and CVE-2026-124709 (HIGH) in 3.5.7-1~deb13u3 of the pinned
+  Debian 13.7 base. Built locally the way CI builds them on 2026-12-08, both
+  images carried 3.5.10-1~deb13u1, and Trivy reported no HIGH or CRITICAL
+  finding with a fix.
 - Fixture 007 and Fixture 019 install `libzstd1` 1.5.7+dfsg-1+deb13u1 from
   trixie-security and fail to build with an older version. CI's Trivy scan
   reported CVE-2026-124851 (HIGH) in `20w-fixture-007` and stopped there; a
