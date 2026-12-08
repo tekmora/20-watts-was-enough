@@ -126,23 +126,41 @@ func TestDependencyListingFailureClassification(t *testing.T) {
 			stderr := &boundedDependencyOutput{cancel: func() {}}
 			stderr.buffer.WriteString(test.stderr)
 			err := listingFailure("helper", time.Second, test.ctxErr, test.runErr, stdout, stderr)
-			if test.want == "" {
-				if err != nil {
-					t.Fatalf("want success, got %v", err)
-				}
-				return
-			}
-			if err == nil || !strings.Contains(err.Error(), test.want) {
-				t.Fatalf("got %v, want an error containing %q", err, test.want)
-			}
-			if test.runErr != nil && !errors.Is(err, test.runErr) {
-				t.Fatalf("run error dropped: %v", err)
-			}
-			if errors.Is(test.ctxErr, context.DeadlineExceeded) && test.runErr != nil && !errors.Is(err, context.DeadlineExceeded) {
-				t.Fatalf("deadline not wrapped: %v", err)
+			if mismatch := listingFailureMismatch(err, test.ctxErr, test.runErr, test.want); mismatch != "" {
+				t.Fatal(mismatch)
 			}
 		})
 	}
+}
+
+// listingFailureMismatch describes how err differs from the classification want names, or
+// returns "" when it matches. An empty want means success.
+func listingFailureMismatch(err, ctxErr, runErr error, want string) string {
+	if want == "" {
+		if err != nil {
+			return fmt.Sprintf("want success, got %v", err)
+		}
+		return ""
+	}
+	if err == nil || !strings.Contains(err.Error(), want) {
+		return fmt.Sprintf("got %v, want an error containing %q", err, want)
+	}
+	return wrappedErrorMismatch(err, ctxErr, runErr)
+}
+
+// wrappedErrorMismatch requires a failed run's error to wrap the run error, and the deadline
+// too when the deadline had expired.
+func wrappedErrorMismatch(err, ctxErr, runErr error) string {
+	if runErr == nil {
+		return ""
+	}
+	if !errors.Is(err, runErr) {
+		return fmt.Sprintf("run error dropped: %v", err)
+	}
+	if errors.Is(ctxErr, context.DeadlineExceeded) && !errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Sprintf("deadline not wrapped: %v", err)
+	}
+	return ""
 }
 
 func dependencyListTool(t *testing.T) (goPath, moduleRoot string) {
