@@ -55,7 +55,6 @@
         "scripts/audit-test-coverage.mjs",
         "scripts/book-source.mjs",
         "scripts/code-shape-baseline.json",
-        "scripts/dated-exceptions.json",
         "scripts/engineering-policy.test.mjs",
         "scripts/generate-book-pdf.mjs",
         "scripts/install-locked-npm.mjs",
@@ -101,6 +100,15 @@
       "paths": [
         "scripts/lib/book-print-equation-tags.mjs",
         "scripts/lib/book-print-equation-tags.test.mjs"
+      ],
+      "lanes": [
+        "full"
+      ]
+    },
+    {
+      "id": "global-dated-exceptions",
+      "paths": [
+        "scripts/dated-exceptions.json"
       ],
       "lanes": [
         "full"
