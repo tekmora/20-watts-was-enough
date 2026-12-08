@@ -18,6 +18,20 @@ import (
 // must not drift from it (decision 0136).
 var datedExceptionsPath = filepath.Join("..", "..", "..", "scripts", "dated-exceptions.json")
 
+// maximumDatedExceptionsBytes bounds the read of the authority file, which holds a few
+// hundred bytes; scripts/lib/engine-file-exceptions.mjs applies the same limit.
+const maximumDatedExceptionsBytes = 64 << 10
+
+// readDatedExceptions reads path through the package's bounded reader, so a file above
+// maximumDatedExceptionsBytes is refused instead of loaded whole.
+func readDatedExceptions(path string) ([]byte, error) {
+	body, err := readBoundedMermaidFile(path, maximumDatedExceptionsBytes)
+	if err != nil {
+		return nil, fmt.Errorf("dated exceptions: %w", err)
+	}
+	return body, nil
+}
+
 // engineFileExpiryMismatch reports how body disagrees with expiry, or nil.
 func engineFileExpiryMismatch(body []byte, expiry string) error {
 	if err := strictjson.Validate(body, 8); err != nil {
@@ -41,7 +55,7 @@ func engineFileExpiryMismatch(body []byte, expiry string) error {
 }
 
 func TestEngineFileExpiryMatchesDatedExceptions(t *testing.T) {
-	body, err := os.ReadFile(datedExceptionsPath)
+	body, err := readDatedExceptions(datedExceptionsPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,6 +65,41 @@ func TestEngineFileExpiryMatchesDatedExceptions(t *testing.T) {
 	if engineFileExpiry != testLastDay {
 		t.Fatalf("engineFileExpiry = %s, want %s", engineFileExpiry, testLastDay)
 	}
+}
+
+// The authority file is read whole only up to its limit: a file of exactly
+// maximumDatedExceptionsBytes is returned, one byte more is refused, and a missing file
+// fails.
+func TestReadDatedExceptionsRefusesOversizedFile(t *testing.T) {
+	dir := t.TempDir()
+	for _, test := range []struct {
+		name string
+		size int
+		want string
+	}{
+		{"at-limit", maximumDatedExceptionsBytes, fmt.Sprintf("read %d bytes", maximumDatedExceptionsBytes)},
+		{"one-byte-over", maximumDatedExceptionsBytes + 1, "refused: dated exceptions: file exceeds 65536 bytes"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			path := filepath.Join(dir, test.name+".json")
+			if err := os.WriteFile(path, bytes.Repeat([]byte(" "), test.size), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if got := readOutcome(readDatedExceptions(path)); got != test.want {
+				t.Fatalf("read of %d bytes: %s, want %s", test.size, got, test.want)
+			}
+		})
+	}
+	if _, err := readDatedExceptions(filepath.Join(dir, "missing.json")); err == nil {
+		t.Fatal("a missing file was read")
+	}
+}
+
+func readOutcome(body []byte, err error) string {
+	if err != nil {
+		return "refused: " + err.Error()
+	}
+	return fmt.Sprintf("read %d bytes", len(body))
 }
 
 func TestEngineFileExpiryMismatchRefusesDrift(t *testing.T) {

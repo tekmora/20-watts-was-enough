@@ -15,6 +15,7 @@ import { declaredVerifyAction, DECLARED_VERIFY_EXCEPTION } from "./declared-veri
 import {
   activeExceptions,
   currentCalendarDay,
+  DATED_EXCEPTIONS_MAXIMUM_BYTES,
   DATED_EXCEPTIONS_PATH,
   DECLARED_VERIFY_LAST_DAY,
   datedExceptionFindings,
@@ -25,6 +26,7 @@ import {
   LINT_EXCEPTIONS,
   lintExceptionOverrides,
   loadDatedExceptions,
+  readDatedExceptions,
   TYPE_CHECK_EXCEPTIONS,
 } from "./lib/engine-file-exceptions.mjs";
 import {
@@ -4959,9 +4961,24 @@ function typeCheckCodes(relativePath) {
     .map((diagnostic) => `TS${diagnostic.code}`))].sort();
 }
 
+test("the dated-exception reader refuses a file above its byte limit", () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "dated-exceptions-"));
+  try {
+    const atLimit = path.join(directory, "at-limit.json");
+    writeFileSync(atLimit, " ".repeat(DATED_EXCEPTIONS_MAXIMUM_BYTES));
+    assert.equal(readDatedExceptions(atLimit).length, DATED_EXCEPTIONS_MAXIMUM_BYTES);
+    const over = path.join(directory, "one-byte-over.json");
+    writeFileSync(over, " ".repeat(DATED_EXCEPTIONS_MAXIMUM_BYTES + 1));
+    assert.throws(() => readDatedExceptions(over), /scripts\/dated-exceptions\.json: file exceeds the 65536-byte limit/u);
+    assert.throws(() => readDatedExceptions(path.join(directory, "missing.json")), /ENOENT/u);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("dated exceptions load from one strict JSON file whose end days the deadline scan can read", () => {
   const relative = "scripts/dated-exceptions.json";
-  const text = readFileSync(new URL("./dated-exceptions.json", import.meta.url), "utf8");
+  const text = readDatedExceptions().toString("utf8");
   const loaded = loadDatedExceptions(text);
   assert.equal(DATED_EXCEPTIONS_PATH, relative);
   assert.deepEqual(JSON.parse(JSON.stringify(loaded)), {
@@ -5298,6 +5315,7 @@ test("declared-verify-npm runs the npm step when the stage variable is absent", 
       "scripts/dated-exceptions.json",
       "scripts/declared-verify-npm.mjs",
       "scripts/lib/engine-file-exceptions.mjs",
+      "scripts/lib/opened-file.mjs",
       "scripts/lib/strict-json.mjs",
     ]) {
       writeFileSync(path.join(root, file), readFileSync(file));

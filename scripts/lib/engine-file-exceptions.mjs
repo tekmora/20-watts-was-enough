@@ -10,8 +10,9 @@
 // deadline scan reads JSON rows of that form but no JavaScript, so it warns
 // before a day passes (decision 0136).
 
-import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
+import { readStableOpenedFileSync } from "./opened-file.mjs";
 import { parseStrictJson } from "./strict-json.mjs";
 
 const BUNDLE_REASON = "minified interfig bundle that the Praetor engine writes and its audit locks byte for byte";
@@ -21,6 +22,11 @@ const PATTERN_CHARACTERS = /[*?[\]{}()|!\\]|\/$|^\.{0,2}\//u;
 const HOOK_NAME_PATTERN = /^[a-z][a-z0-9-]*$/u;
 
 export const DATED_EXCEPTIONS_PATH = "scripts/dated-exceptions.json";
+
+// The file holds a few hundred bytes; a larger one is refused before it is parsed.
+// tooling/internal/docscheck/dated_exceptions_test.go applies the same limit.
+export const DATED_EXCEPTIONS_MAXIMUM_BYTES = 64 * 1024;
+const DATED_EXCEPTIONS_FILE = fileURLToPath(new URL("../dated-exceptions.json", import.meta.url));
 
 function isPlainObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -78,7 +84,13 @@ export function loadDatedExceptions(bytes) {
   });
 }
 
-const DATED_EXCEPTIONS = loadDatedExceptions(readFileSync(new URL("../dated-exceptions.json", import.meta.url)));
+// Reads the dated-exception document as one stable regular file and refuses it
+// above DATED_EXCEPTIONS_MAXIMUM_BYTES before any byte is parsed.
+export function readDatedExceptions(file = DATED_EXCEPTIONS_FILE) {
+  return readStableOpenedFileSync(file, { label: DATED_EXCEPTIONS_PATH, maximumBytes: DATED_EXCEPTIONS_MAXIMUM_BYTES });
+}
+
+const DATED_EXCEPTIONS = loadDatedExceptions(readDatedExceptions());
 
 // The last day of the declared-verify npm skip in scripts/declared-verify-npm.mjs.
 export const DECLARED_VERIFY_LAST_DAY = DATED_EXCEPTIONS.declaredVerify.expires;
