@@ -1,0 +1,17 @@
+{
+  "engineFiles": {
+    "expires": "2027-01-09"
+  },
+  "hookJobSkips": [
+    {
+      "expires": "2026-12-17",
+      "hook": "pre-commit",
+      "job": "reuse-lint"
+    },
+    {
+      "expires": "2027-03-12",
+      "hook": "pre-push",
+      "job": "gate"
+    }
+  ]
+}

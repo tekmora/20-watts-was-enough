@@ -15,10 +15,15 @@ import { declaredVerifyAction, DECLARED_VERIFY_EXCEPTION } from "./declared-veri
 import {
   activeExceptions,
   currentCalendarDay,
+  DATED_EXCEPTIONS_PATH,
+  datedExceptionFindings,
+  ENGINE_FILE_LAST_DAY,
   engineFileExceptionFindings,
+  GENERATED_HOOK_JOB_SKIPS,
   isCalendarDay,
   LINT_EXCEPTIONS,
   lintExceptionOverrides,
+  loadDatedExceptions,
   TYPE_CHECK_EXCEPTIONS,
 } from "./lib/engine-file-exceptions.mjs";
 import {
@@ -4804,8 +4809,8 @@ test("a local hook file may skip a generated job only by a dated exception", () 
   const generated = parse(readFileSync(new URL("../lefthook.yml", import.meta.url), "utf8"));
   const local = parse(readFileSync(new URL("../lefthook-local.yml", import.meta.url), "utf8"));
   assert.deepEqual(generatedHookJobSkips.map((entry) => ({ ...entry })), [
-    { hook: "pre-commit", job: "reuse-lint", lastDay: "2026-12-17" },
-    { hook: "pre-push", job: "gate", lastDay: "2027-03-12" },
+    { expires: "2026-12-17", hook: "pre-commit", job: "reuse-lint" },
+    { expires: "2027-03-12", hook: "pre-push", job: "gate" },
   ]);
   const validate = (candidate, today = "2026-10-11", skips = generatedHookJobSkips) =>
     validateLocalHookObject(candidate, generated, today, skips);
@@ -4952,6 +4957,70 @@ function typeCheckCodes(relativePath) {
     .filter((diagnostic) => path.resolve(diagnostic.file.fileName) === target)
     .map((diagnostic) => `TS${diagnostic.code}`))].sort();
 }
+
+test("dated exceptions load from one strict JSON file whose end days the deadline scan can read", () => {
+  const relative = "scripts/dated-exceptions.json";
+  const text = readFileSync(new URL("./dated-exceptions.json", import.meta.url), "utf8");
+  const loaded = loadDatedExceptions(text);
+  assert.equal(DATED_EXCEPTIONS_PATH, relative);
+  assert.deepEqual(JSON.parse(JSON.stringify(loaded)), {
+    engineFiles: { expires: engineFileLastDay },
+    hookJobSkips: [
+      { expires: "2026-12-17", hook: "pre-commit", job: "reuse-lint" },
+      { expires: "2027-03-12", hook: "pre-push", job: "gate" },
+    ],
+  });
+  assert.equal(ENGINE_FILE_LAST_DAY, engineFileLastDay);
+  assert.deepEqual(GENERATED_HOOK_JOB_SKIPS, loaded.hookJobSkips);
+  assert.ok(Object.isFrozen(GENERATED_HOOK_JOB_SKIPS) && GENERATED_HOOK_JOB_SKIPS.every(Object.isFrozen));
+
+  // The fleet deadline scan reads `"expires": "YYYY-MM-DD"` rows line by line
+  // in JSON and never reads JavaScript: every end day stands on such a line.
+  const rows = text.split("\n").filter((line) => /"expires"\s*:/u.test(line));
+  assert.equal(rows.length, 1 + loaded.hookJobSkips.length, rows.join(" | "));
+  for (const row of rows) assert.match(row, /^\s*"expires": "\d{4}-\d{2}-\d{2}",?$/u, row);
+
+  const document = (change) => {
+    const value = JSON.parse(text);
+    change(value);
+    return value;
+  };
+  const shape = `${relative} must hold exactly engineFiles and hookJobSkips`;
+  const engineDay = `${relative}: engineFiles must hold exactly one calendar end day, expires`;
+  const skipKeys = `${relative}: hookJobSkips 0 must hold exactly expires, hook and job`;
+  for (const [name, change, finding] of [
+    ["an extra top-level key", (value) => { value.notes = "x"; }, shape],
+    ["no hookJobSkips", (value) => { delete value.hookJobSkips; }, shape],
+    ["an engine-file day under another key", (value) => { value.engineFiles = { lastDay: "2027-01-09" }; }, engineDay],
+    ["an engine-file timestamp", (value) => { value.engineFiles.expires = "2027-01-09T00:00:00Z"; }, engineDay],
+    ["a hookJobSkips object", (value) => { value.hookJobSkips = {}; }, `${relative}: hookJobSkips must be an array`],
+    ["a skip under lastDay", (value) => {
+      value.hookJobSkips[0] = { hook: "pre-commit", job: "reuse-lint", lastDay: "2026-12-17" };
+    }, skipKeys],
+    ["a skip with a reason", (value) => { value.hookJobSkips[0].reason = "x"; }, skipKeys],
+    ["an upper-case job", (value) => { value.hookJobSkips[1].job = "Gate"; },
+      `${relative}: hookJobSkips 1 must name its job in lower-case kebab form`],
+    ["a numeric hook", (value) => { value.hookJobSkips[1].hook = 1; },
+      `${relative}: hookJobSkips 1 must name its hook in lower-case kebab form`],
+    ["a repeated pair", (value) => { value.hookJobSkips[1] = { ...value.hookJobSkips[0] }; },
+      `${relative}: hookJobSkips 1 repeats pre-commit reuse-lint`],
+    ["29 February 2026", (value) => { value.hookJobSkips[0].expires = "2026-02-29"; },
+      `${relative}: hookJobSkips 0 has no calendar end day`],
+  ]) {
+    const value = document(change);
+    assert.deepEqual(datedExceptionFindings(value), [finding], name);
+    assert.throws(() => loadDatedExceptions(JSON.stringify(value)), { message: finding }, name);
+  }
+  for (const value of [null, [], "x", 1]) {
+    assert.deepEqual(datedExceptionFindings(value), [shape], JSON.stringify(value));
+  }
+  assert.deepEqual(datedExceptionFindings(document((value) => { value.hookJobSkips[0].expires = "2028-02-29"; })), []);
+  assert.deepEqual(datedExceptionFindings(document((value) => { value.hookJobSkips = []; })), []);
+  // JSON.parse would keep the last of two keys; the strict reader refuses both.
+  const repeated = text.replace('"expires": "2026-12-17",', '"expires": "2026-12-17",\n      "expires": "2099-12-31",');
+  assert.notEqual(repeated, text);
+  assert.throws(() => loadDatedExceptions(repeated), /^SyntaxError: Invalid scripts\/dated-exceptions\.json/u);
+});
 
 test("engine-file exception lists are well formed and fail closed when they are not", () => {
   assert.deepEqual(engineFileExceptionFindings(LINT_EXCEPTIONS, "rules"), []);

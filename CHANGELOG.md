@@ -74,6 +74,16 @@ the exact diff; this file records why the project changed.
   job is skipped through 2027-03-12 and replaced by `pinned-node-gate`, which
   replays the same engine command under `admit`.
 
+- The end days of dated exceptions that lived in code now live in
+  `scripts/dated-exceptions.json`, one `"expires"` row per entry, where the
+  fleet deadline scan reads them: the `reuse-lint` and pre-push `gate` skips
+  of `lefthook-local.yml` and the engine-file day 2027-01-09. The scan reads
+  no JavaScript, so the `reuse-lint` skip had ended on 2026-11-30 without a
+  warning. The policy validator, the lint exceptions and the code-shape audit
+  load the file strictly; the Go documentation check keeps its constant under
+  a test that refuses drift
+  ([Decision 0136](decisions/0136-keep-exception-end-days-where-the-deadline-scan-reads-them.md)).
+
 ### Security
 
 - Fixture 007 and Fixture 019 install `libzstd1` 1.5.7+dfsg-1+deb13u1 from

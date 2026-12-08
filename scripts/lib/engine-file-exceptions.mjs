@@ -3,11 +3,83 @@
 // names one path and the exact rules or diagnostics it covers. From the day
 // after `expires` it covers nothing, so the gate fails as if the entry were
 // absent. Decision 0095, point 10.
+//
+// The end days, these and the skips of generated hook jobs, live in
+// scripts/dated-exceptions.json with one `expires` key per entry. The fleet
+// deadline scan reads JSON rows of that form but no JavaScript, so it warns
+// before a day passes (decision 0136).
+
+import { readFileSync } from "node:fs";
+
+import { parseStrictJson } from "./strict-json.mjs";
 
 const BUNDLE_REASON = "minified interfig bundle that the Praetor engine writes and its audit locks byte for byte";
 const VENDOR_REASON = "interfig source that the Praetor engine vendors byte for byte from upstream";
+const CALENDAR_DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/u;
+const PATTERN_CHARACTERS = /[*?[\]{}()|!\\]|\/$|^\.{0,2}\//u;
+const HOOK_NAME_PATTERN = /^[a-z][a-z0-9-]*$/u;
 
-export const ENGINE_FILE_LAST_DAY = "2027-01-09";
+export const DATED_EXCEPTIONS_PATH = "scripts/dated-exceptions.json";
+
+function isPlainObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function hasExactKeys(value, keys) {
+  return isPlainObject(value) && Object.keys(value).sort().join() === [...keys].sort().join();
+}
+
+function hookSkipFindings(entry, index, seen) {
+  const label = `${DATED_EXCEPTIONS_PATH}: hookJobSkips ${index}`;
+  if (!hasExactKeys(entry, ["expires", "hook", "job"])) return [`${label} must hold exactly expires, hook and job`];
+  const findings = [];
+  for (const key of ["hook", "job"]) {
+    if (typeof entry[key] !== "string" || !HOOK_NAME_PATTERN.test(entry[key])) {
+      findings.push(`${label} must name its ${key} in lower-case kebab form`);
+    }
+  }
+  if (!isCalendarDay(entry.expires)) findings.push(`${label} has no calendar end day`);
+  const pair = `${entry.hook} ${entry.job}`;
+  if (seen.has(pair)) findings.push(`${label} repeats ${pair}`);
+  seen.add(pair);
+  return findings;
+}
+
+// Returns the findings of a malformed dated-exception document; an empty
+// array means well formed. Only the listed keys are accepted.
+export function datedExceptionFindings(value) {
+  if (!hasExactKeys(value, ["engineFiles", "hookJobSkips"])) {
+    return [`${DATED_EXCEPTIONS_PATH} must hold exactly engineFiles and hookJobSkips`];
+  }
+  const findings = [];
+  if (!hasExactKeys(value.engineFiles, ["expires"]) || !isCalendarDay(value.engineFiles.expires)) {
+    findings.push(`${DATED_EXCEPTIONS_PATH}: engineFiles must hold exactly one calendar end day, expires`);
+  }
+  if (!Array.isArray(value.hookJobSkips)) {
+    return [...findings, `${DATED_EXCEPTIONS_PATH}: hookJobSkips must be an array`];
+  }
+  const seen = new Set();
+  return [...findings, ...value.hookJobSkips.flatMap((entry, index) => hookSkipFindings(entry, index, seen))];
+}
+
+// Parses the document strictly (duplicate keys refused) and throws on any
+// finding, so a malformed file stops every reader instead of dropping a date.
+export function loadDatedExceptions(bytes) {
+  const value = parseStrictJson(bytes, { label: DATED_EXCEPTIONS_PATH, maximumDepth: 4 });
+  const findings = datedExceptionFindings(value);
+  if (findings.length > 0) throw new Error(findings.join("\n"));
+  return Object.freeze({
+    engineFiles: Object.freeze({ ...value.engineFiles }),
+    hookJobSkips: Object.freeze(value.hookJobSkips.map((entry) => Object.freeze({ ...entry }))),
+  });
+}
+
+const DATED_EXCEPTIONS = loadDatedExceptions(readFileSync(new URL("../dated-exceptions.json", import.meta.url)));
+
+export const ENGINE_FILE_LAST_DAY = DATED_EXCEPTIONS.engineFiles.expires;
+// The skips of generated lefthook jobs that lefthook-local.yml may declare
+// (decisions 0095 and 0129); scripts/validate-engineering-policy.mjs reads them.
+export const GENERATED_HOOK_JOB_SKIPS = DATED_EXCEPTIONS.hookJobSkips;
 
 function lintException(filePath, reason, rules) {
   return Object.freeze({ expires: ENGINE_FILE_LAST_DAY, path: filePath, reason, rules: Object.freeze(rules) });
@@ -47,9 +119,6 @@ export const TYPE_CHECK_EXCEPTIONS = Object.freeze([
   }),
 ]);
 
-const CALENDAR_DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/u;
-const PATTERN_CHARACTERS = /[*?[\]{}()|!\\]|\/$|^\.{0,2}\//u;
-
 export function isCalendarDay(value) {
   if (typeof value !== "string" || !CALENDAR_DAY_PATTERN.test(value)) return false;
   const parsed = new Date(`${value}T00:00:00Z`);
@@ -69,7 +138,7 @@ function isSortedUniqueStrings(values) {
 
 function entryFindings(entry, index, listKey) {
   const label = `engine-file exception ${index}`;
-  if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+  if (!isPlainObject(entry)) {
     return [`${label} must be an object`];
   }
   const findings = [];

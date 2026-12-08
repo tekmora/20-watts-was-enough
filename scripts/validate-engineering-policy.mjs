@@ -7,6 +7,7 @@ import { parseDocument } from "yaml";
 import { REQUIRED_NODE_VERSION } from "../experiments/workstation/lib/node-runtime-policy.mjs";
 import {
   engineFileExceptionFindings,
+  GENERATED_HOOK_JOB_SKIPS,
   isCalendarDay,
   TYPE_CHECK_EXCEPTIONS,
 } from "./lib/engine-file-exceptions.mjs";
@@ -5879,15 +5880,13 @@ export function validateCurrentResearchDisclosure(root = defaultRoot) {
 
 // lefthook.yml is the engine's rendering; lefthook-local.yml holds this
 // repository's own jobs and is merged over it. The local file may touch a
-// generated job only through an exception declared here: one hook, one job,
-// `skip: true` and a last day (decision 0095). After that day the skip is
-// refused like an undeclared one.
+// generated job only through an exception declared in
+// scripts/dated-exceptions.json: one hook, one job, `skip: true` and an end
+// day, `expires` (decisions 0095 and 0136). After that day the skip is refused
+// like an undeclared one.
 const generatedHookFile = "lefthook.yml";
 const localHookFile = "lefthook-local.yml";
-export const generatedHookJobSkips = Object.freeze([
-  Object.freeze({ hook: "pre-commit", job: "reuse-lint", lastDay: "2026-12-17" }),
-  Object.freeze({ hook: "pre-push", job: "gate", lastDay: "2027-03-12" }),
-]);
+export const generatedHookJobSkips = GENERATED_HOOK_JOB_SKIPS;
 
 // Decision 0129: skipping the generated gate requires its exact replacement.
 export const pinnedNodeGate = Object.freeze({
@@ -5911,9 +5910,9 @@ function validateGeneratedHookJobOverride(hook, name, command, today, skips, rel
   if (!isMapping(command) || Object.keys(command).length !== 1 || command.skip !== true) {
     findings.push(`${relativePath}: the exception for ${hook} command ${name} may only set skip: true`);
   }
-  if (today > exception.lastDay) {
+  if (today > exception.expires) {
     findings.push(
-      `${relativePath}: the skip of ${hook} command ${name} ended on ${exception.lastDay}; remove it or decide a new date`,
+      `${relativePath}: the skip of ${hook} command ${name} ended on ${exception.expires}; remove it or decide a new date`,
     );
   }
   return findings;
