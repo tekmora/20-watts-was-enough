@@ -99,11 +99,12 @@ the exact diff; this file records why the project changed.
   the lock, the third-party notices and the recorded book provenance change;
   the PDF bytes are unchanged.
 - Fixture 007 and Fixture 019 install `libssl3t64` and
-  `openssl-provider-legacy` 3.5.10-1~deb13u1 from trixie-security and fail to
-  build with an older version. CI's Trivy scan reported CVE-2026-107494 and
-  CVE-2026-124709 (HIGH) in 3.5.7-1~deb13u3 of the pinned Debian 13.7 base.
-  Built locally the way CI builds them, both images carry the fixed version,
-  and Trivy reports no HIGH or CRITICAL finding with a fix.
+  `openssl-provider-legacy` from trixie-security, at least 3.5.10-1~deb13u1,
+  and fail to build with an older version. CI's Trivy scan reported
+  CVE-2026-107494 and CVE-2026-124709 (HIGH) in 3.5.7-1~deb13u3 of the pinned
+  Debian 13.7 base. Built locally the way CI builds them on 2026-12-08, both
+  images carried 3.5.10-1~deb13u1, and Trivy reported no HIGH or CRITICAL
+  finding with a fix.
 - Fixture 007 and Fixture 019 install `libzstd1` 1.5.7+dfsg-1+deb13u1 from
   trixie-security and fail to build with an older version. CI's Trivy scan
   reported CVE-2026-124851 (HIGH) in `20w-fixture-007` and stopped there; a
