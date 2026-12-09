@@ -148,6 +148,12 @@ the exact diff; this file records why the project changed.
   Debian 13.7 base. Built locally the way CI builds them on 2026-12-08, both
   images carried 3.5.10-1~deb13u1, and Trivy reported no HIGH or CRITICAL
   finding with a fix.
+- Fixture 007 and Fixture 019 install `libc6` and `libc-bin` from
+  trixie-security, at least 2.41-12+deb13u6, and fail to build with an older
+  version. CI's Trivy scan reported CVE-2026-136270 (HIGH) in 2.41-12+deb13u4,
+  which both pinned trixie bases ship. Built locally the way CI builds them on
+  2026-12-09, both images carried 2.41-12+deb13u6, and Trivy reported no HIGH
+  or CRITICAL finding with a fix.
 - Fixture 007 and Fixture 019 install `libzstd1` 1.5.7+dfsg-1+deb13u1 from
   trixie-security and fail to build with an older version. CI's Trivy scan
   reported CVE-2026-124851 (HIGH) in `20w-fixture-007` and stopped there; a
