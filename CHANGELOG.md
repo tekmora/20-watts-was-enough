@@ -111,6 +111,12 @@ the exact diff; this file records why the project changed.
   current engine marks the gate's declared-verify stage not applicable here,
   so the pre-push gate of 2026-12-08 did not reach it.
 
+- Renew the declared-verify npm skip to 2026-12-12 (category B, three days
+  from 2026-12-09, fourth renewal): Praetor issue 1385 was still open on
+  2026-12-09. The engine fix is now scheduled as a dated slice, so this is
+  meant to be the last renewal; the skip leaves with the engine pin bump that
+  carries the fix.
+
 ### Security
 
 - Update three npm packages. cross-spawn 7.0.6 under eslint moves to 7.1.2
