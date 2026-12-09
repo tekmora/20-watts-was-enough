@@ -137,4 +137,5 @@ than silently changing its outcome.
 | [0133](0133-let-the-repository-admin-bypass-main-on-pull-requests.md) | Let the repository admin bypass main on pull requests | accepted |
 | [0134](0134-report-stage-0-conditions-per-mechanism.md) | Report the Stage-0 conditions per mechanism | accepted |
 | [0135](0135-extend-the-reuse-lint-skip-to-2026-12-17.md) | Extend the reuse-lint skip to 2026-12-17 | accepted; where its end day lives superseded by [0136](0136-keep-exception-end-days-where-the-deadline-scan-reads-them.md) |
-| [0136](0136-keep-exception-end-days-where-the-deadline-scan-reads-them.md) | Keep exception end days where the deadline scan reads them | accepted |
+| [0136](0136-keep-exception-end-days-where-the-deadline-scan-reads-them.md) | Keep exception end days where the deadline scan reads them | accepted; the item 5 end day superseded by [0137](0137-renew-the-declared-verify-skip-to-2026-12-12.md) |
+| [0137](0137-renew-the-declared-verify-skip-to-2026-12-12.md) | Renew the declared-verify skip to 2026-12-12 | accepted |

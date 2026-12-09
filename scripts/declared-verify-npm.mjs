@@ -22,7 +22,7 @@ export const DECLARED_VERIFY_EXCEPTION = Object.freeze({
   issue: "cordanaLLM/praetor#1385",
   path: "Makefile",
   reason:
-    "the declared-verify gate stage runs make verify-all in a worktree without node_modules; category B renewal while cordanaLLM/praetor#1385 stays open (open on 2026-12-08); removed in the engine pin bump that carries the fix",
+    "the declared-verify gate stage runs make verify-all in a worktree without node_modules; category B renewal while cordanaLLM/praetor#1385 stays open (open on 2026-12-09; the engine fix is scheduled as a dated slice, so this renewal is the last); removed in the engine pin bump that carries the fix",
   rule: "declared-verify-deps",
 });
 
