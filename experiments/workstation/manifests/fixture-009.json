@@ -40,7 +40,7 @@
   "data": {
     "generator": "experiments/workstation/fixture-009/generator.mjs",
     "full_profile": "experiments/workstation/fixture-009/configs/development.json",
-    "full_profile_sha256": "903def0c0a1e7b4746617a7a85c30e1855ad6fe820d7cf6553c6a118c46dff95",
+    "full_profile_sha256": "353b6affb1de262111e3ca3f805b7396ef4ab69b6e58cbad8151da3099073904",
     "external": []
   },
   "outputs": {
