@@ -5022,7 +5022,7 @@ test("dated exceptions load from one strict JSON file whose end days the deadlin
   const loaded = loadDatedExceptions(text);
   assert.equal(DATED_EXCEPTIONS_PATH, relative);
   assert.deepEqual(JSON.parse(JSON.stringify(loaded)), {
-    declaredVerify: { expires: "2026-12-11" },
+    declaredVerify: { expires: "2026-12-12" },
     engineFiles: { expires: engineFileLastDay },
     hookJobSkips: [
       { expires: "2026-12-17", hook: "pre-commit", job: "reuse-lint" },
@@ -5335,15 +5335,15 @@ test("verify-all skips npm steps only inside the declared-verify stage without n
   const stage = { PRAETOR_GATE_DECLARED_VERIFY: "1" };
   const lastDay = DECLARED_VERIFY_EXCEPTION.expires;
   const dayAfter = new Date(Date.parse(`${lastDay}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
-  // Third category B renewal (three days) while cordanaLLM/praetor#1385 stays open.
-  assert.equal(lastDay, "2026-12-11");
+  // Fourth category B renewal (three days from 2026-12-09) while cordanaLLM/praetor#1385 stays open.
+  assert.equal(lastDay, "2026-12-12");
   assert.match(DECLARED_VERIFY_EXCEPTION.reason, /category B renewal while cordanaLLM\/praetor#1385 stays open/u);
   assert.equal(declaredVerifyAction({ env: stage, hasNodeModules: false, today: lastDay }), "skip");
   // Outside the stage an absent node_modules still runs the step, so it fails there.
   assert.equal(declaredVerifyAction({ env: {}, hasNodeModules: false, today: lastDay }), "run");
   assert.equal(declaredVerifyAction({ env: stage, hasNodeModules: true, today: lastDay }), "run");
   // From the day after the exception expires the skip fails.
-  assert.equal(dayAfter, "2026-12-12");
+  assert.equal(dayAfter, "2026-12-13");
   assert.equal(declaredVerifyAction({ env: stage, hasNodeModules: false, today: dayAfter }), "expired");
   assert.equal(DECLARED_VERIFY_EXCEPTION.category, "B");
   const makefile = readFileSync("Makefile", "utf8");
