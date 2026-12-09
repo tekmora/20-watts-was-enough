@@ -20,6 +20,8 @@ type linkException struct {
 	Expires string
 }
 
+// engineFileExpiry repeats engineFiles.expires of scripts/dated-exceptions.json,
+// where the fleet deadline scan reads it; a test refuses drift (decision 0136).
 const (
 	engineFileExpiry     = "2027-01-09"
 	vendorNoteReason     = "vendor note that the Praetor engine writes; the link points into the engine's own repository"

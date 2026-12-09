@@ -5,20 +5,24 @@
 // Until the engine fix lands, the step is skipped only when the stage sets
 // PRAETOR_GATE_DECLARED_VERIFY and `node_modules` is absent, and it says so.
 // Outside the stage, or with dependencies installed, the npm script runs
-// unchanged. From the day after `expires` the skip fails instead.
+// unchanged. From the day after `expires` the skip fails instead. The end day
+// lives in scripts/dated-exceptions.json, where the fleet deadline scan reads
+// it (decision 0136).
 
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { DECLARED_VERIFY_LAST_DAY } from "./lib/engine-file-exceptions.mjs";
+
 export const DECLARED_VERIFY_EXCEPTION = Object.freeze({
   category: "B",
-  expires: "2026-10-25",
+  expires: DECLARED_VERIFY_LAST_DAY,
   issue: "cordanaLLM/praetor#1385",
   path: "Makefile",
   reason:
-    "the declared-verify gate stage runs make verify-all in a worktree without node_modules; category B renewal while cordanaLLM/praetor#1385 stays open; removed in the engine pin bump that carries the fix",
+    "the declared-verify gate stage runs make verify-all in a worktree without node_modules; category B renewal while cordanaLLM/praetor#1385 stays open (open on 2026-12-08); removed in the engine pin bump that carries the fix",
   rule: "declared-verify-deps",
 });
 

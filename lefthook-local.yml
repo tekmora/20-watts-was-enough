@@ -7,8 +7,9 @@ pre-commit:
     # reads LICENSES/ as a REUSE declaration; this repository keeps third-party
     # licence texts there and has no REUSE annotations yet, so the job fails on
     # every commit. Declining the reuse-gate step drops only the workflow
-    # (cordanaLLM/praetor#1244). scripts/validate-engineering-policy.mjs refuses
-    # this skip from 2026-12-18 on. Decisions 0095 and 0135.
+    # (cordanaLLM/praetor#1244). The end day lives in
+    # scripts/dated-exceptions.json; scripts/validate-engineering-policy.mjs
+    # refuses this skip from 2026-12-18 on. Decisions 0095, 0135 and 0136.
     reuse-lint:
       skip: true
     gofmt:
