@@ -28,6 +28,8 @@ import {
   azimuthDegrees,
   crossCorrelationLag,
   generateOperatorShiftEpisodes,
+  lagEvaluationCount,
+  seedCorrelationProducts,
   validateFixture009Config,
 } from "./generator.mjs";
 
@@ -47,6 +49,10 @@ const MAXIMUM_LEDGER_EVENTS = 65536;
 const MAXIMUM_LEDGER_LINE_BYTES = 2048;
 const MAXIMUM_LEDGER_BYTES = MAXIMUM_LEDGER_EVENTS * MAXIMUM_LEDGER_LINE_BYTES;
 const MAXIMUM_JSON_BYTES = 1048576;
+// The development run needs 58,724,352 correlation products (four seeds); the
+// run bound allows about eighteen times that. Each seed's own memory and
+// product bounds are checked by validateFixture009Config.
+const MAXIMUM_RUN_CORRELATION_PRODUCTS = 1_073_741_824;
 const RUN_AUTHORITY = Object.freeze({
   measurement_semantics: "synthetic-operator-shift-localization",
   measured_energy_present: false,
@@ -193,6 +199,14 @@ export function fixture009EventCount(seedCount, opportunitiesPerSeed) {
   return count;
 }
 
+export function fixture009RunProducts(seedCount, config) {
+  const products = seedCount * seedCorrelationProducts(config);
+  if (!Number.isSafeInteger(products) || products > MAXIMUM_RUN_CORRELATION_PRODUCTS) {
+    throw new Error("Fixture 009 profile exceeds its correlation bound.");
+  }
+  return products;
+}
+
 const isSeed = (seed) => Number.isSafeInteger(seed) && seed >= 0 && seed <= 0xffff_ffff;
 
 function validSeedDocument(document) {
@@ -214,6 +228,7 @@ async function profileInputs(profile) {
   if (!validSeedDocument(seedDocument)) throw new Error("Fixture 009 development seed pack is invalid.");
   const seeds = profile === "smoke" ? seedDocument.seeds.slice(0, 2) : seedDocument.seeds;
   const events = fixture009EventCount(seeds.length, config.opportunities_per_seed);
+  fixture009RunProducts(seeds.length, config);
   return { config, configPath, seeds, seedsPath, events };
 }
 
@@ -541,10 +556,29 @@ export async function executeFixture009({
   return Object.freeze({ directory, run });
 }
 
+// Yields what text.split(/\r?\n/u).filter(Boolean) would, one line at a time,
+// and refuses a line beyond the event bound before it is kept, so a ledger of
+// line breaks never builds an array of its empty lines. Each pass moves start
+// forward by at least one character, so the loop ends within text.length passes.
+export function fixture009LedgerLines(text) {
+  const lines = [];
+  let start = 0;
+  while (start < text.length) {
+    const newline = text.indexOf("\n", start);
+    const end = newline === -1 ? text.length : newline;
+    const stop = newline !== -1 && end > start && text.charCodeAt(end - 1) === 13 ? end - 1 : end;
+    if (stop > start) {
+      if (lines.length === MAXIMUM_LEDGER_EVENTS) throw new Error("Fixture 009 raw ledger exceeds its event bound.");
+      lines.push(text.slice(start, stop));
+    }
+    start = end + 1;
+  }
+  return lines;
+}
+
 async function readValidatedEvents(directory) {
   const text = await readBoundedText(path.join(directory, "raw-events.jsonl"), MAXIMUM_LEDGER_BYTES);
-  const lines = text.split(/\r?\n/u).filter(Boolean);
-  if (lines.length > MAXIMUM_LEDGER_EVENTS) throw new Error("Fixture 009 raw ledger exceeds its event bound.");
+  const lines = fixture009LedgerLines(text);
   const events = [];
   let previousHash = null;
   for (let sequence = 0; sequence < lines.length; sequence += 1) {
@@ -586,6 +620,7 @@ function assertFrozenPopulation(run, events) {
     throw new Error("Fixture 009 run identity names an invalid seed list or arm list.");
   }
   validateFixture009Config(run.config);
+  fixture009RunProducts(run.seeds.length, run.config);
   const armCount = FIXTURE_009_ARMS.length;
   const perSeed = run.config.opportunities_per_seed * armCount;
   if (events.length !== fixture009EventCount(run.seeds.length, run.config.opportunities_per_seed)) {
@@ -597,6 +632,19 @@ function assertFrozenPopulation(run, events) {
     || event.arm !== FIXTURE_009_ARMS[index % armCount]
   ));
   if (misplaced !== -1) throw new Error(`Fixture 009 raw event ${misplaced} breaks the frozen episode order.`);
+  assertFrozenResources(run.config, events);
+}
+
+// Every arm must have spent exactly the frozen configuration's resources, so
+// equal recorded totals cannot hide counters that disagree with the run.
+function assertFrozenResources(config, events) {
+  const evaluations = lagEvaluationCount(config.samples_per_channel, config.max_lag_samples);
+  const drifted = events.findIndex((event) => (
+    event.samples_per_channel !== config.samples_per_channel
+    || event.sample_rate_hz !== config.sample_rate_hz
+    || event.lag_evaluations !== evaluations
+  ));
+  if (drifted !== -1) throw new Error(`Fixture 009 raw event ${drifted} breaks the frozen resource counters.`);
 }
 
 function sumOf(rows, value) {
@@ -714,13 +762,18 @@ export async function computeFixture009Analysis(
 
 export async function analyzeFixture009(output, executionIdentity = {}) {
   const directory = await safeOutputPath(output);
+  // The run directory analysed must still be the one published into: its
+  // anchor is taken before the analysis and checked before and after the write.
+  const runAnchor = await anchorDirectory(directory);
   const summary = await computeFixture009Analysis(directory, executionIdentity);
+  await assertAnchored(directory, runAnchor);
   const analysisDirectory = await safeOutputPath(path.join(directory, "analysis"));
   await createOutputDirectory(analysisDirectory, { fresh: false });
   const anchor = await anchorDirectory(analysisDirectory);
   const summaryPath = path.join(analysisDirectory, "summary.json");
   const identity = await writeJsonStable(summaryPath, summary);
   await assertAnchored(analysisDirectory, anchor, [{ file: summaryPath, identity }]);
+  await assertAnchored(directory, runAnchor);
   if (summary.decision !== "diagnostic-pass") throw new Error("Fixture 009 diagnostic rejection checks failed.");
   return summary;
 }

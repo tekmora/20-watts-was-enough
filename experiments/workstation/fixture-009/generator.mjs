@@ -29,6 +29,16 @@ const CONFIG_KEYS = Object.freeze([
   "late_record_delay_s",
 ]);
 
+// Joint resource bounds: each field's own range admits combinations far beyond
+// the run's budget. One seed's episodes keep both channels of every episode
+// alive, so their bytes may use at most half of the smoke memory budget in
+// experiments/workstation/manifests/fixture-009.json (134,217,728 bytes; a test
+// binds the two), leaving the rest to the runtime and the ledger writer. The
+// development seed (192 episodes, 76,464 products each) needs 14,681,088
+// correlation products; the bound allows about nine times that.
+export const MAXIMUM_RETAINED_CHANNEL_BYTES = 67_108_864;
+export const MAXIMUM_SEED_CORRELATION_PRODUCTS = 134_217_728;
+
 function integerIn(minimum, maximum) {
   return (value) => Number.isSafeInteger(value) && value >= minimum && value <= maximum;
 }
@@ -99,7 +109,7 @@ export function crossCorrelationLag({ left, right, maxLagSamples }) {
   }
   return Object.freeze({
     lag: bestLag,
-    evaluations: (2 * maxLagSamples + 1) * (left.length - 2 * maxLagSamples),
+    evaluations: lagEvaluationCount(left.length, maxLagSamples),
   });
 }
 
@@ -110,6 +120,20 @@ function apertureHoldsForEveryOperator(config) {
   ));
 }
 
+// Products one estimate sums: every candidate lag over the same fixed window.
+export function lagEvaluationCount(samplesPerChannel, maxLagSamples) {
+  return (2 * maxLagSamples + 1) * (samplesPerChannel - 2 * maxLagSamples);
+}
+
+// Bytes one seed's episodes keep alive: the left and right channel of each.
+export function retainedChannelBytes(config) {
+  return config.opportunities_per_seed * 2 * config.samples_per_channel * Float64Array.BYTES_PER_ELEMENT;
+}
+
+export function seedCorrelationProducts(config) {
+  return config.opportunities_per_seed * lagEvaluationCount(config.samples_per_channel, config.max_lag_samples);
+}
+
 export function validateFixture009Config(config) {
   if (
     !exactKeys(config, CONFIG_KEYS)
@@ -118,6 +142,10 @@ export function validateFixture009Config(config) {
     || config.samples_per_channel < 2 * config.max_lag_samples + 256
     || !apertureHoldsForEveryOperator(config)
   ) throw new Error("Fixture 009 configuration is invalid.");
+  if (
+    retainedChannelBytes(config) > MAXIMUM_RETAINED_CHANNEL_BYTES
+    || seedCorrelationProducts(config) > MAXIMUM_SEED_CORRELATION_PRODUCTS
+  ) throw new Error("Fixture 009 configuration exceeds its resource budget.");
   return config;
 }
 

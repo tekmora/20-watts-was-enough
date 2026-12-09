@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { cpSync, renameSync } from "node:fs";
 import { access, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
 import { createAjv } from "../lib/ajv.mjs";
+import { buildFixture009Event } from "./contract.mjs";
 import {
   analyzeFixture009,
   anchorDirectory,
@@ -12,6 +14,8 @@ import {
   assertUnchangedFile,
   executeFixture009,
   fixture009EventCount,
+  fixture009LedgerLines,
+  fixture009RunProducts,
   main,
   prepareFixture009,
   validateFixture009Output,
@@ -77,7 +81,7 @@ test("preparation declares the exact bounded event count of each profile", async
   assert.equal((await prepareFixture009("development")).events, 4 * 192 * 3);
 });
 
-test("a profile above the ledger event bound is refused before any output exists", () => {
+test("the event count helper enforces the ledger event bound", () => {
   assert.equal(fixture009EventCount(4, 192), 2304);
   assert.equal(fixture009EventCount(113, 192), 65088);
   assert.throws(() => fixture009EventCount(115, 192), /exceeds its event bound/);
@@ -167,6 +171,59 @@ test("analysis refuses a consistently truncated ledger that misses frozen episod
     terminal_record_sha256: last.record_sha256,
   }));
   await assert.rejects(() => analyzeFixture009(fixture.output), /frozen episode population/);
+});
+
+test("a profile above the run's correlation bound is refused", async () => {
+  const development = JSON.parse(await readFile(new URL("./configs/development.json", import.meta.url), "utf8"));
+  assert.equal(fixture009RunProducts(4, development), 58724352);
+  assert.equal(fixture009RunProducts(73, development), 73 * 14681088);
+  assert.throws(() => fixture009RunProducts(74, development), /exceeds its correlation bound/);
+});
+
+test("ledger lines split like split-and-filter, and a line beyond the event bound is refused", () => {
+  for (const text of ["", "a", "a\nb", "a\r\nb\r\n", "\r\n\r\n", "\r\r\n", "x\r", "\n\n\na\n\n", "a\rb\n"]) {
+    assert.deepEqual(fixture009LedgerLines(text), text.split(/\r?\n/u).filter(Boolean), JSON.stringify(text));
+  }
+  assert.equal(fixture009LedgerLines("\n".repeat(1_000_000)).length, 0);
+  assert.equal(fixture009LedgerLines("x\n".repeat(65536)).length, 65536);
+  assert.throws(() => fixture009LedgerLines("x\n".repeat(65537)), /exceeds its event bound/);
+});
+
+test("analysis refuses events whose resource counters disagree with the frozen configuration", async (t) => {
+  const { fixture } = await smokeRun(t, "fixture-009-counters-");
+  let previousHash = null;
+  const forged = (await readRows(fixture.output)).map((row) => {
+    const body = JSON.parse(row);
+    delete body.record_sha256;
+    const event = buildFixture009Event({ ...body, lag_evaluations: 1, previous_hash: previousHash });
+    previousHash = event.record_sha256;
+    return JSON.stringify(event);
+  });
+  await writeRows(fixture.output, forged);
+  await rewriteRun(fixture.output, (run) => ({ ...run, terminal_record_sha256: previousHash }));
+  await assert.rejects(() => analyzeFixture009(fixture.output), /raw event 0 breaks the frozen resource counters/);
+});
+
+test("analysis publishes nothing when its run directory is replaced during the analysis", async (t) => {
+  const { fixture } = await smokeRun(t, "fixture-009-replaced-run-");
+  const moved = path.join(fixture.parent, "moved");
+  let swapped = false;
+  // The receipt check reads the environment after the analysis has read and
+  // checked the ledger: the first read swaps in an identical copy of the run.
+  const executionEnvironment = new Proxy(process.env, {
+    get(target, key) {
+      if (!swapped) {
+        swapped = true;
+        renameSync(fixture.output, moved);
+        cpSync(moved, fixture.output, { recursive: true });
+      }
+      return Reflect.get(target, key);
+    },
+  });
+  await assert.rejects(() => analyzeFixture009(fixture.output, { executionEnvironment }), /changed during the run/);
+  assert.equal(swapped, true);
+  await assert.rejects(() => access(path.join(fixture.output, "analysis")), { code: "ENOENT" });
+  await assert.rejects(() => access(path.join(moved, "analysis")), { code: "ENOENT" });
 });
 
 test("analysis refuses a run record that claims result authority", async (t) => {

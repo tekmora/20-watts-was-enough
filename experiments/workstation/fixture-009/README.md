@@ -6,9 +6,10 @@ track T4 (audit experiment E-ACOUSTIC-04), localization under an observation-
 operator shift. It is **smoke-ready**, not a workstation result.
 
 The generator renders a free-field, far-field scene for a two-microphone pair.
-A white Gaussian source reaches the left microphone an integer number of
-samples before the right one (the true lag), and each channel adds independent
-sensor noise. Each episode belongs to one of three operator families:
+A white Gaussian source reaches the two microphones a signed whole number of
+samples apart (the true lag): positive when it reaches the left microphone
+first, negative when it reaches the right one first, and zero when it reaches
+both at once. Each channel adds independent sensor noise. Each episode belongs to one of three operator families:
 
 | Family | True operator | Calibration record |
 | --- | --- | --- |
@@ -33,9 +34,12 @@ depend on its accuracy for real air.
 2. `calibrated-cross-correlation` is the mature null for this track. It
    converts with the episode's calibration record when that record was
    received before the decision, and abstains otherwise.
-3. `operator-qualified` stands where the proposed composition would sit. It
-   receives exactly the same evidence and must match the mature null, not
-   outperform it.
+3. `operator-qualified` stands where the proposed composition would sit, but
+   it is a smoke control, not that composition: it applies the calibrated
+   null's decision rule to the same lag estimate, so it must match the mature
+   null exactly. That equality checks the harness for leakage and accounting
+   errors; it says nothing about an independent proposed composition, which
+   this track does not implement.
 
 The event contract (`contract.mjs`) refuses a decision that used a
 calibration record received after the decision, a calibrated decision that
@@ -46,11 +50,16 @@ length (`samples_per_channel / sample_rate_hz`). Raw events form an exact
 SHA-256 chain; analysis is rebuilt from that ledger and refuses altered
 records, a run record that disagrees with the ledger or claims result
 authority, a ledger that misses or reorders any episode of the frozen seeds,
-configuration and arms, and an edited summary.
+configuration and arms, an event whose sample rate, sample count or lag
+evaluations differ from the frozen configuration, and an edited summary.
 
 The runner bounds its inputs and outputs. A profile above 65,536 events is
-refused before any file is written. Ledger lines are limited to 2,048 bytes
-and JSON inputs to 1 MiB. Each input is opened without following a symbolic
+refused before any file is written. So is a configuration whose seed would
+keep more than 64 MiB of channel samples alive, half the smoke memory budget
+in `../manifests/fixture-009.json`, or sum more than 134,217,728 correlation
+products, and a run above 1,073,741,824 products. Ledger lines are limited to
+2,048 bytes, counted without building an array of empty lines, and JSON
+inputs to 1 MiB. Each input is opened without following a symbolic
 link, then checked through the open descriptor: it must be a regular file,
 still named by its path, and unchanged in size, inode and times while it is
 read. An output path that passes through a symbolic link or resolves outside
@@ -61,11 +70,13 @@ so the runner cannot hold a directory across later path operations. Instead it
 creates output directories one component at a time, refuses a link or
 non-directory at each, and records the run directory's inode once its real
 path equals its own path. After writing, it checks that record again and
-requires every written file to be the inode it wrote. Files are created
-exclusively, so an existing file is never replaced. The summary is written
-under a private name, synced and then linked into place, so an interrupted
-analysis never leaves a partial `summary.json`; the private name is removed on
-every path, failure included.
+requires every written file to be the inode it wrote. Analysis anchors the run
+directory before reading it and checks that anchor again before and after it
+publishes the summary, so a replaced run directory receives nothing. Files are
+created exclusively, so an existing file is never replaced. The summary is
+written under a private name, synced and then linked into place, so an
+interrupted analysis never leaves a partial `summary.json`; the private name
+is removed on every path, failure included.
 
 The diagnostic passes only when all six checks in `runner.mjs` hold:
 
@@ -75,7 +86,7 @@ The diagnostic passes only when all six checks in `runner.mjs` hold:
 | `negative_control_exposes_operator_shift` | stale arm: mean absolute azimuth error on `shifted-recorded` at least 2°, maximum on `nominal` at most 0.5° |
 | `calibrated_null_localizes_receipted_operators` | calibrated arm: no abstention and maximum error at most 0.5° on `nominal` and `shifted-recorded` |
 | `late_calibration_forces_abstention` | both calibrated arms abstain on every `shifted-late-record` episode |
-| `complete_mature_null_matches_proposed_composition` | operator-qualified metrics equal the calibrated null's exactly: **zero artificial advantage** |
+| `complete_mature_null_matches_proposed_composition` | operator-qualified metrics equal the calibrated null's exactly: **zero artificial advantage**; a smoke control for leakage and accounting, since both arms share one decision rule |
 | `equal_evidence_accounting` | equal sample and correlation counts in all three arms, equal calibration-record use in the two calibrated arms |
 
 The `smoke` profile runs the first two development seeds with 48 episodes

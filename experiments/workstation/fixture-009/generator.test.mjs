@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import {
+  MAXIMUM_RETAINED_CHANNEL_BYTES,
   OPERATOR_FAMILIES,
   azimuthDegrees,
   crossCorrelationLag,
   generateOperatorShiftEpisodes,
+  lagEvaluationCount,
+  retainedChannelBytes,
+  seedCorrelationProducts,
   speedOfSoundMps,
   validateFixture009Config,
 } from "./generator.mjs";
@@ -106,6 +111,32 @@ test("validateFixture009Config accepts both checked-in profiles at their bounds"
   assert.equal(validateFixture009Config({ ...config }).profile, "smoke");
   assert.equal(validateFixture009Config({ ...config, profile: "development", opportunities_per_seed: 192 }).opportunities_per_seed, 192);
   assert.equal(validateFixture009Config({ ...config, samples_per_channel: 336 }).samples_per_channel, 336);
+});
+
+test("validateFixture009Config bounds the joint memory and correlation work of one seed", () => {
+  assert.equal(lagEvaluationCount(1024, 40), 76464);
+  assert.equal(retainedChannelBytes(config), 786432);
+  assert.equal(seedCorrelationProducts({ ...config, opportunities_per_seed: 192 }), 14681088);
+  // 4,096 episodes of 16,384 samples would keep 1 GiB of channels alive.
+  assert.throws(
+    () => validateFixture009Config({ ...config, opportunities_per_seed: 4096, samples_per_channel: 16384, max_lag_samples: 4096 }),
+    /exceeds its resource budget/,
+  );
+  // Exactly at the memory bound passes; one more sample per channel does not.
+  const atBound = { ...config, opportunities_per_seed: 512, samples_per_channel: 8192, max_lag_samples: 12 };
+  assert.equal(retainedChannelBytes(atBound), MAXIMUM_RETAINED_CHANNEL_BYTES);
+  assert.equal(validateFixture009Config(atBound), atBound);
+  assert.throws(() => validateFixture009Config({ ...atBound, samples_per_channel: 8193 }), /exceeds its resource budget/);
+  // Small memory, but 198 million correlation products for one seed.
+  assert.throws(
+    () => validateFixture009Config({ ...config, samples_per_channel: 16384, max_lag_samples: 8064 }),
+    /exceeds its resource budget/,
+  );
+});
+
+test("the retained-channel bound is half the manifest's smoke memory budget", async () => {
+  const manifest = JSON.parse(await readFile(new URL("../manifests/fixture-009.json", import.meta.url), "utf8"));
+  assert.equal(manifest.hardware.smoke.memory_bytes, 2 * MAXIMUM_RETAINED_CHANNEL_BYTES);
 });
 
 test("validateFixture009Config rejects invalid configs", () => {
