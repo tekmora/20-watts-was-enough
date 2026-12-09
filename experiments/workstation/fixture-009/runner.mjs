@@ -2,7 +2,8 @@
 // one shared cross-correlation delay estimate per episode through three arms,
 // writes a hash-chained raw ledger, and recomputes every diagnostic check from
 // that ledger. Source execution only; every output carries NO_RESULT.
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { constants } from "node:fs";
 import { link, lstat, mkdir, open, realpath, unlink } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -119,17 +120,51 @@ function parseOptions(argv) {
   return { action, options };
 }
 
+// O_NOFOLLOW refuses a symbolic link as the last component; O_NONBLOCK keeps a
+// FIFO from blocking the open, so the descriptor check below can refuse it.
+// Where a platform lacks either flag, the descriptor check still decides.
+const READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+const CHANGE_FIELDS = Object.freeze(["dev", "ino", "size", "mtimeMs", "ctimeMs"]);
+
+const sameFile = (left, right) => left.dev === right.dev && left.ino === right.ino;
+
+// A same-size rewrite still moves mtime or ctime, so equal sizes alone do not
+// pass: the descriptor's identity and times must not move during the read.
+export function assertUnchangedFile(before, after, name) {
+  if (CHANGE_FIELDS.some((field) => before[field] !== after[field])) {
+    throw new Error(`Fixture 009 ${name} changed while it was read.`);
+  }
+}
+
+// Opens first and checks the opened descriptor, so no check can go stale
+// before the use: the path must still name that same regular file.
+async function openRegularFile(file, name) {
+  const refusal = (cause) => new Error(`Fixture 009 refuses non-regular file ${name}.`, { cause });
+  let handle;
+  try {
+    handle = await open(file, READ_FLAGS);
+  } catch (error) {
+    if (error.code === "ELOOP") throw refusal(error);
+    throw error;
+  }
+  try {
+    const information = await handle.stat();
+    const entry = await lstat(file);
+    if (!information.isFile() || entry.isSymbolicLink() || !sameFile(information, entry)) throw refusal();
+    return { handle, information };
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
+}
+
 // Reads a regular file of at most maximumBytes; the loop ends after at most
 // size + 1 reads because every read either adds a byte or ends the file.
 async function readBoundedText(file, maximumBytes) {
   const name = path.basename(file);
-  const information = await lstat(file);
-  if (information.isSymbolicLink() || !information.isFile()) {
-    throw new Error(`Fixture 009 refuses non-regular file ${name}.`);
-  }
-  const handle = await open(file, "r");
+  const { handle, information } = await openRegularFile(file, name);
   try {
-    const { size } = await handle.stat();
+    const { size } = information;
     if (size > maximumBytes) throw new Error(`Fixture 009 ${name} exceeds its ${maximumBytes}-byte bound.`);
     const buffer = Buffer.alloc(size + 1);
     let total = 0;
@@ -139,6 +174,7 @@ async function readBoundedText(file, maximumBytes) {
       total += bytesRead;
     }
     if (total !== size) throw new Error(`Fixture 009 ${name} changed while it was read.`);
+    assertUnchangedFile(information, await handle.stat(), name);
     return buffer.toString("utf8", 0, total);
   } finally {
     await handle.close();
@@ -223,6 +259,60 @@ async function safeOutputPath(value) {
   return resolved;
 }
 
+async function assertDirectoryEntry(current) {
+  const information = await lstat(current);
+  if (information.isSymbolicLink() || !information.isDirectory()) {
+    throw new Error("Fixture 009 output refuses symbolic-link traversal and non-directory components.");
+  }
+}
+
+async function ensureDirectory(current) {
+  try {
+    await mkdir(current);
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+  }
+}
+
+// Creates the missing components one at a time, as fixture-020's
+// outputDirectory does, and refuses a link or non-directory at each. With
+// fresh, the last component must be new: mkdir refuses an existing one.
+async function createOutputDirectory(target, { fresh }) {
+  const components = path.relative(repositoryRoot, target).split(path.sep).filter(Boolean);
+  let current = repositoryRoot;
+  for (const [index, component] of components.entries()) {
+    current = path.join(current, component);
+    if (fresh && index === components.length - 1) await mkdir(current);
+    else await ensureDirectory(current);
+    await assertDirectoryEntry(current);
+  }
+}
+
+// Node has no openat-style call, so a directory cannot be held across later
+// path operations. The anchor binds a verified directory to its inode instead:
+// its real path must equal its own path below the repository's real path, so
+// no component is a link. assertAnchored repeats that test after the work and
+// requires every file written there to still be the inode that was written.
+export async function anchorDirectory(directory) {
+  const relative = path.relative(repositoryRoot, directory);
+  const [actual, repositoryReal] = await Promise.all([realpath(directory), realpath(repositoryRoot)]);
+  if (actual !== path.join(repositoryReal, relative)) {
+    throw new Error("Fixture 009 output does not resolve to its own path.");
+  }
+  const { dev, ino } = await lstat(directory);
+  return Object.freeze({ dev, ino });
+}
+
+export async function assertAnchored(directory, anchor, written = []) {
+  const changed = () => new Error("Fixture 009 output path changed during the run.");
+  if (!sameFile(await anchorDirectory(directory), anchor)) throw changed();
+  for (const { file, identity } of written) {
+    if (identity === null) continue;
+    const information = await lstat(file);
+    if (!information.isFile() || !sameFile(information, identity)) throw changed();
+  }
+}
+
 // Writes the whole buffer; each pass writes at least one byte, so the loop
 // runs at most buffer.length times.
 export async function writeFully(handle, text) {
@@ -235,26 +325,48 @@ export async function writeFully(handle, text) {
   }
 }
 
-// Publishes complete JSON only: the body is written and synced under a private
-// name, then hard-linked to the final name, which never replaces a file.
-async function writeJsonStable(file, value) {
-  const temporary = `${file}.${process.pid}.tmp`;
-  const handle = await open(temporary, "wx", 0o600);
+async function removeTemporary(file) {
+  try {
+    await unlink(file);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+}
+
+// Serializes inside the try, so a value that cannot be written still closes
+// the handle; returns the written inode for assertAnchored.
+async function writeSynced(handle, value) {
   try {
     await writeFully(handle, `${JSON.stringify(value, null, 2)}\n`);
     await handle.sync();
+    const { dev, ino } = await handle.stat();
+    return Object.freeze({ dev, ino });
   } finally {
     await handle.close();
   }
+}
+
+// Publishes complete JSON only: the body is written and synced under a private
+// name, then hard-linked to the final name, which never replaces a file. The
+// private name is removed on every path, failure included. Returns the
+// published inode, or null when an identical file already stood there.
+export async function writeJsonStable(file, value) {
+  const temporary = `${file}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+  const handle = await open(temporary, "wx", 0o600);
   try {
-    await link(temporary, file);
-  } catch (error) {
-    if (error.code !== "EEXIST") throw error;
-    if (canonical(await loadJson(file)) !== canonical(value)) {
-      throw new Error(`Refusing to replace non-identical ${path.basename(file)}.`, { cause: error });
+    const identity = await writeSynced(handle, value);
+    try {
+      await link(temporary, file);
+      return identity;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      if (canonical(await loadJson(file)) !== canonical(value)) {
+        throw new Error(`Refusing to replace non-identical ${path.basename(file)}.`, { cause: error });
+      }
+      return null;
     }
   } finally {
-    await unlink(temporary);
+    await removeTemporary(temporary);
   }
 }
 
@@ -361,10 +473,11 @@ async function writeLedger(rawPath, inputs, runId) {
       }
     }
     await handle.sync();
+    const { dev, ino } = await handle.stat();
+    return { chain, identity: Object.freeze({ dev, ino }) };
   } finally {
     await handle.close();
   }
-  return chain;
 }
 
 function runIdentity(source) {
@@ -392,8 +505,8 @@ export async function executeFixture009({
     runtime: executionRuntime,
   });
   const directory = await safeOutputPath(output);
-  await mkdir(path.dirname(directory), { recursive: true });
-  await mkdir(directory);
+  await createOutputDirectory(directory, { fresh: true });
+  const anchor = await anchorDirectory(directory);
   const identity = runIdentity({
     schema: 1,
     artifact: ARTIFACT,
@@ -407,18 +520,24 @@ export async function executeFixture009({
     arms: FIXTURE_009_ARMS,
   });
   const runId = sha256Hex(canonical(identity));
-  const chain = await writeLedger(path.join(directory, "raw-events.jsonl"), inputs, runId);
+  const ledgerPath = path.join(directory, "raw-events.jsonl");
+  const runPath = path.join(directory, "run.json");
+  const ledger = await writeLedger(ledgerPath, inputs, runId);
   const run = {
     ...identity,
     run_id: runId,
     execution_receipt: executionReceipt,
     config_path: repositoryRelative(inputs.configPath),
     seeds_path: repositoryRelative(inputs.seedsPath),
-    total_events: chain.sequence,
-    terminal_record_sha256: chain.previousHash,
+    total_events: ledger.chain.sequence,
+    terminal_record_sha256: ledger.chain.previousHash,
     ...RUN_AUTHORITY,
   };
-  await writeJsonStable(path.join(directory, "run.json"), run);
+  const runFile = await writeJsonStable(runPath, run);
+  await assertAnchored(directory, anchor, [
+    { file: ledgerPath, identity: ledger.identity },
+    { file: runPath, identity: runFile },
+  ]);
   return Object.freeze({ directory, run });
 }
 
@@ -557,10 +676,12 @@ export async function computeFixture009Analysis(
   { executionEnvironment = process.env, executionRuntime = process } = {},
 ) {
   const directory = await safeOutputPath(output);
+  const anchor = await anchorDirectory(directory);
   const [run, raw] = await Promise.all([
     loadJson(path.join(directory, "run.json")),
     readValidatedEvents(directory),
   ]);
+  await assertAnchored(directory, anchor);
   assertRunAuthority(run);
   assertRunMatchesLedger(run, raw);
   assertFrozenPopulation(run, raw.events);
@@ -595,8 +716,11 @@ export async function analyzeFixture009(output, executionIdentity = {}) {
   const directory = await safeOutputPath(output);
   const summary = await computeFixture009Analysis(directory, executionIdentity);
   const analysisDirectory = await safeOutputPath(path.join(directory, "analysis"));
-  await mkdir(analysisDirectory, { recursive: true });
-  await writeJsonStable(path.join(analysisDirectory, "summary.json"), summary);
+  await createOutputDirectory(analysisDirectory, { fresh: false });
+  const anchor = await anchorDirectory(analysisDirectory);
+  const summaryPath = path.join(analysisDirectory, "summary.json");
+  const identity = await writeJsonStable(summaryPath, summary);
+  await assertAnchored(analysisDirectory, anchor, [{ file: summaryPath, identity }]);
   if (summary.decision !== "diagnostic-pass") throw new Error("Fixture 009 diagnostic rejection checks failed.");
   return summary;
 }
@@ -604,10 +728,12 @@ export async function analyzeFixture009(output, executionIdentity = {}) {
 export async function validateFixture009Output(output, executionIdentity = {}) {
   const directory = await safeOutputPath(output);
   const analysisDirectory = await safeOutputPath(path.join(directory, "analysis"));
+  const anchor = await anchorDirectory(analysisDirectory);
   const [expected, stored] = await Promise.all([
     computeFixture009Analysis(directory, executionIdentity),
     loadJson(path.join(analysisDirectory, "summary.json")),
   ]);
+  await assertAnchored(analysisDirectory, anchor);
   if (canonical(expected) !== canonical(stored)) {
     throw new Error("Fixture 009 stored analysis is not reproducible from raw events.");
   }

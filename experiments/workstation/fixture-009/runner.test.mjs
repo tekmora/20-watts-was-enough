@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { access, mkdtemp, readdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -7,12 +7,16 @@ import test from "node:test";
 import { createAjv } from "../lib/ajv.mjs";
 import {
   analyzeFixture009,
+  anchorDirectory,
+  assertAnchored,
+  assertUnchangedFile,
   executeFixture009,
   fixture009EventCount,
   main,
   prepareFixture009,
   validateFixture009Output,
   writeFully,
+  writeJsonStable,
 } from "./runner.mjs";
 import {
   assertCliOptionRejections,
@@ -192,6 +196,66 @@ test("ledger writes repeat short writes and refuse a write without progress", as
   assert.equal(Buffer.from(written).toString("utf8"), "réseau\n");
   const stalled = { write: async () => ({ bytesWritten: 0 }) };
   await assert.rejects(() => writeFully(stalled, "x"), /made no progress/);
+});
+
+test("the bounded read refuses a file whose identity or times move while it is read", () => {
+  const before = { dev: 1, ino: 2, size: 3, mtimeMs: 4, ctimeMs: 5 };
+  assert.doesNotThrow(() => assertUnchangedFile(before, { ...before }, "run.json"));
+  for (const field of ["dev", "ino", "size", "mtimeMs", "ctimeMs"]) {
+    assert.throws(
+      () => assertUnchangedFile(before, { ...before, [field]: before[field] + 1 }, "run.json"),
+      /run\.json changed while it was read/,
+    );
+  }
+});
+
+test("analysis refuses a run record that is a symbolic link, even to identical bytes", async (t) => {
+  const { fixture } = await smokeRun(t, "fixture-009-linked-run-");
+  const outside = await mkdtemp(path.join(os.tmpdir(), "fixture-009-run-copy-"));
+  t.after(() => cleanupSymlinkFixture({ outside }));
+  const runPath = path.join(fixture.output, "run.json");
+  const copy = path.join(outside, "run.json");
+  await writeFile(copy, await readFile(runPath));
+  await unlink(runPath);
+  await symlink(copy, runPath);
+  await assert.rejects(() => analyzeFixture009(fixture.output), /refuses non-regular file run\.json/);
+});
+
+test("a JSON write that fails leaves no temporary file, and a retry publishes", async (t) => {
+  const fixture = await scratchOutput(t, "fixture-009-temporary-");
+  const file = path.join(fixture.parent, "summary.json");
+  await assert.rejects(() => writeJsonStable(file, { value: 1n }), TypeError);
+  assert.deepEqual(await readdir(fixture.parent), []);
+  assert.notEqual(await writeJsonStable(file, { value: 1 }), null);
+  assert.equal(await writeJsonStable(file, { value: 1 }), null);
+  await assert.rejects(() => writeJsonStable(file, { value: 2 }), /non-identical summary\.json/);
+  assert.deepEqual(await readdir(fixture.parent), ["summary.json"]);
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")), { value: 1 });
+});
+
+test("an anchored output refuses a replaced file, a replaced directory, and a link", async (t) => {
+  const fixture = await scratchOutput(t, "fixture-009-anchor-");
+  const outside = await mkdtemp(path.join(os.tmpdir(), "fixture-009-anchor-outside-"));
+  t.after(() => cleanupSymlinkFixture({ outside }));
+  const directory = path.join(fixture.parent, "anchored");
+  const file = path.join(directory, "kept.json");
+  await mkdir(directory);
+  const anchor = await anchorDirectory(directory);
+  const written = [{ file, identity: await writeJsonStable(file, { kept: true }) }];
+  await assertAnchored(directory, anchor, written);
+  // The replacement exists before the original goes, so the file system
+  // cannot hand it the original's freed inode number.
+  const sibling = path.join(directory, "replacement.json");
+  await writeFile(sibling, await readFile(file));
+  await rename(sibling, file);
+  await assert.rejects(() => assertAnchored(directory, anchor, written), /changed during the run/);
+  await rename(directory, path.join(fixture.parent, "moved"));
+  await mkdir(directory);
+  await assert.rejects(() => assertAnchored(directory, anchor), /changed during the run/);
+  await rm(directory, { recursive: true });
+  await symlink(outside, directory, "junction");
+  await assert.rejects(() => assertAnchored(directory, anchor), /does not resolve to its own path/);
+  assert.deepEqual(await readdir(outside), []);
 });
 
 test("run and analysis refuse output reached through a symbolic link", async (t) => {

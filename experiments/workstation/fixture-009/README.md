@@ -50,10 +50,22 @@ configuration and arms, and an edited summary.
 
 The runner bounds its inputs and outputs. A profile above 65,536 events is
 refused before any file is written. Ledger lines are limited to 2,048 bytes
-and JSON inputs to 1 MiB. An output path that passes through a symbolic link
-or resolves outside the repository is refused. The summary is written under a
-private name, synced and then linked into place, so an interrupted analysis
-never leaves a partial `summary.json`.
+and JSON inputs to 1 MiB. Each input is opened without following a symbolic
+link, then checked through the open descriptor: it must be a regular file,
+still named by its path, and unchanged in size, inode and times while it is
+read. An output path that passes through a symbolic link or resolves outside
+the repository is refused.
+
+Node has no call that creates or opens a file relative to an open directory,
+so the runner cannot hold a directory across later path operations. Instead it
+creates output directories one component at a time, refuses a link or
+non-directory at each, and records the run directory's inode once its real
+path equals its own path. After writing, it checks that record again and
+requires every written file to be the inode it wrote. Files are created
+exclusively, so an existing file is never replaced. The summary is written
+under a private name, synced and then linked into place, so an interrupted
+analysis never leaves a partial `summary.json`; the private name is removed on
+every path, failure included.
 
 The diagnostic passes only when all six checks in `runner.mjs` hold:
 
