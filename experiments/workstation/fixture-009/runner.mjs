@@ -4,7 +4,7 @@
 // that ledger. Source execution only; every output carries NO_RESULT.
 import { createHash, randomBytes } from "node:crypto";
 import { constants } from "node:fs";
-import { link, lstat, mkdir, open, stat, unlink } from "node:fs/promises";
+import { link, lstat, mkdir, open, opendir, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -143,7 +143,7 @@ const sameFile = (left, right) => left.dev === right.dev && left.ino === right.i
 // /proc/self/fd is absent, run and analysis are refused, never done by path.
 const descriptorEntry = (handle, name) => `${DESCRIPTORS}/${handle.fd}/${name}`;
 const NO_DESCRIPTOR_BINDING = "Fixture 009 binds every file to a verified directory descriptor through "
-  + "/proc/self/fd, which this platform lacks; run and analysis are refused.";
+  + "/proc/self/fd, which this platform lacks; every Fixture 009 command is refused.";
 
 async function assertDescriptorBinding(handle) {
   const refusal = (cause) => new Error(NO_DESCRIPTOR_BINDING, { cause });
@@ -182,19 +182,54 @@ function directoryRefusal(error) {
   return new Error("Fixture 009 refuses symbolic-link traversal and non-directory components.", { cause: error });
 }
 
+// POSIX has no call that creates a directory and returns its descriptor, so
+// another directory can be put in its place between mkdir and open. A fresh
+// run directory must therefore be empty, owned by this process's user and
+// closed to group and others, as mkdir(0o700) leaves it: a directory planted
+// by any other user is refused. A process of the same user can plant a
+// matching one; such a process can also edit this runner, so the runner does
+// not claim to stop it.
+export function assertFreshDirectory(information, firstEntry, uid) {
+  if (information.uid !== uid || (information.mode & 0o077) !== 0 || firstEntry !== null) {
+    throw new Error("Fixture 009 refuses a run directory it did not create.");
+  }
+}
+
+// Reads at most one entry, so a planted directory of any size costs one read.
+async function firstEntryOf(directory) {
+  const listing = await opendir(descriptorEntry(directory.handle, "."));
+  try {
+    return await listing.read();
+  } finally {
+    await listing.close();
+  }
+}
+
+async function assertFresh(bound) {
+  try {
+    assertFreshDirectory(await bound.handle.stat(), await firstEntryOf(bound), process.getuid());
+  } catch (error) {
+    await bound.handle.close();
+    throw error;
+  }
+}
+
 // Opens component inside parent through parent's descriptor. With create, a
-// missing component is made there first; with fresh, it must not exist yet.
+// missing component is made there first; with fresh, it must not exist yet
+// and the directory opened must be the one this call made.
 async function bindChild(parent, component, { create = false, fresh = false } = {}) {
   const entry = descriptorEntry(parent.handle, component);
   let handle;
   try {
-    if (create && fresh) await mkdir(entry);
+    if (create && fresh) await mkdir(entry, 0o700);
     else if (create) await ensureDirectory(entry);
     handle = await open(entry, DIRECTORY_FLAGS);
   } catch (error) {
     throw directoryRefusal(error);
   }
-  return boundDirectory(handle, path.join(parent.target, component));
+  const bound = await boundDirectory(handle, path.join(parent.target, component));
+  if (fresh) await assertFresh(bound);
+  return bound;
 }
 
 // Binds target below the repository root: the root is opened by path and
@@ -768,15 +803,19 @@ function computeChecks(metrics, thresholds) {
 
 // Reads the run record and the ledger through the bound run directory and
 // requires that directory to still stand at its path once both are read.
+// When the caller published the run itself, the record read must be that run.
 async function analyseBound(
   directory,
-  { executionEnvironment = process.env, executionRuntime = process } = {},
+  { executionEnvironment = process.env, executionRuntime = process, published = null } = {},
 ) {
   const [run, raw] = await Promise.all([
     loadJson(directory, "run.json"),
     readValidatedEvents(directory),
   ]);
   await assertBound(directory);
+  if (published !== null && canonical(run) !== canonical(published)) {
+    throw new Error("Fixture 009 analysed run is not the run this command published.");
+  }
   assertRunAuthority(run);
   assertRunMatchesLedger(run, raw);
   assertFrozenPopulation(run, raw.events);
@@ -880,12 +919,15 @@ export async function main(argv = process.argv, executionEnvironment = process.e
   };
   if (action === "prepare") return prepareFixture009(options.profile);
   if (action === "run") return executeFixture009(execution);
+  let checked = executionIdentity;
   if (action === "smoke") {
-    await executeFixture009(execution);
-    await analyzeFixture009(options.output, executionIdentity);
+    // Analysis and validation must read the very run this command published.
+    const { run } = await executeFixture009(execution);
+    checked = { ...executionIdentity, published: run };
+    await analyzeFixture009(options.output, checked);
   }
-  if (action === "analyze") return analyzeFixture009(options.output, executionIdentity);
-  return validateFixture009Output(options.output, executionIdentity);
+  if (action === "analyze") return analyzeFixture009(options.output, checked);
+  return validateFixture009Output(options.output, checked);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -15,7 +15,7 @@
     "validate": "node experiments/workstation/fixture-009/runner.mjs validate --output <run-directory>"
   },
   "environment": {
-    "runtime": "Node.js 26.13.0 on a little-endian CPU; binary64 arithmetic only",
+    "runtime": "Node.js 26.13.0 on Linux with procfs mounted (every command binds its files through /proc/self/fd and refuses to start without it), on a little-endian CPU; binary64 arithmetic only",
     "lockfiles": ["package-lock.json"]
   },
   "hardware": {

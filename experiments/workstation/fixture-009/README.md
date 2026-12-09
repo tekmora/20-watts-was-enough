@@ -71,15 +71,31 @@ repository root, then each directory below it through its parent's
 descriptor, one component at a time, refusing a link or non-directory at each.
 Every later read, create, link and removal names its file through
 `/proc/self/fd/<descriptor>/<name>`, which Linux resolves inside the directory
-that descriptor holds, so a parent replaced during the run cannot redirect a
-file outside the repository. Where `/proc/self/fd` is absent, run and analysis
-are refused by name. After writing, the runner walks the path again and
-requires the same directory and every written file to be the inode it wrote,
-so a directory renamed away during the run fails the run. Analysis creates its
-`analysis` directory through the run directory's descriptor and checks the
-run directory again before and after publishing the summary, so a replaced
-run directory receives nothing. Files are created exclusively, so an existing
-file is never replaced. The summary is
+that descriptor holds, so a parent replaced by a link or another directory
+during the run cannot redirect a file. Every command, `prepare` included,
+needs Linux procfs: where `/proc/self/fd` is absent, the runner refuses by name
+and never falls back to path operations. After writing, the runner walks the
+path again and requires the same directory and every written file to be the
+inode it wrote, so a directory renamed away during the run fails the run.
+
+Two limits remain, because no system call can close them. A descriptor
+follows its directory: if the run directory or one of its ancestors is renamed
+out of the repository during the run, the ledger and run record written
+before the final walk land there and are not removed, though the run fails.
+And no call creates a directory and returns its descriptor, so another
+directory can take a new run directory's place between its creation and its
+opening. The runner creates the run directory with mode `0o700` and requires
+the directory it opens to be empty, owned by its own user and closed to group
+and others, which refuses a directory planted by any other user. A process of
+the same user can plant a matching one; such a process can also edit the
+runner itself.
+
+Analysis creates its `analysis` directory through the run directory's
+descriptor and checks the run directory again before and after publishing the
+summary, so a replaced run directory receives nothing. `smoke` passes the run
+record it published to its analysis and validation, which refuse any other
+record before writing. Files are created exclusively, so an existing file is
+never replaced. The summary is
 written under a private name, synced and then linked into place, so an
 interrupted analysis never leaves a partial `summary.json`; the private name
 is removed on every path, failure included.

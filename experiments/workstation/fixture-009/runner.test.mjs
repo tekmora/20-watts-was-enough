@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, renameSync, symlinkSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { access, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import os from "node:os";
@@ -11,6 +11,7 @@ import { buildFixture009Event } from "./contract.mjs";
 import {
   analyzeFixture009,
   assertBound,
+  assertFreshDirectory,
   assertUnchangedFile,
   bindDirectory,
   executeFixture009,
@@ -272,6 +273,86 @@ test("a parent swapped to a link during the ledger write leaves no file outside 
   await access(path.join(moved, "run", "raw-events.jsonl"));
 });
 
+test("a fresh run directory replaced between its creation and its opening is refused", async (t) => {
+  const fixture = await scratchOutput(t, "fixture-009-fresh-swap-");
+  const moved = path.join(fixture.parent, "moved");
+  let swapped = false;
+  // POSIX opens a new directory only by name: the planted directory takes the
+  // created one's place in that instant and must be refused before any write.
+  const plantThenOpen = (open) => (file, ...rest) => {
+    if (!swapped && String(file).endsWith("/run")) {
+      swapped = true;
+      renameSync(fixture.output, moved);
+      mkdirSync(fixture.output);
+      writeFileSync(path.join(fixture.output, "planted.json"), "{}\n");
+    }
+    return open(file, ...rest);
+  };
+  await withHooked("open", plantThenOpen, () => assert.rejects(
+    () => executeFixture009({ profile: "smoke", output: fixture.output }),
+    /refuses a run directory it did not create/,
+  ));
+  assert.equal(swapped, true);
+  assert.deepEqual(await readdir(fixture.output), ["planted.json"]);
+  assert.deepEqual(await readdir(moved), []);
+});
+
+test("a fresh run directory must be empty, owned by this user and closed to others", () => {
+  const own = { uid: 1000, mode: 0o40700 };
+  assert.doesNotThrow(() => assertFreshDirectory(own, null, 1000));
+  assert.throws(() => assertFreshDirectory(own, null, 1001), /did not create/);
+  assert.throws(() => assertFreshDirectory({ ...own, mode: 0o40750 }, null, 1000), /did not create/);
+  assert.throws(() => assertFreshDirectory({ ...own, mode: 0o40702 }, null, 1000), /did not create/);
+  assert.throws(() => assertFreshDirectory(own, { name: "planted.json" }, 1000), /did not create/);
+});
+
+test("analysis and validation refuse a run other than the one the command published", async (t) => {
+  const { fixture, execution } = await smokeRun(t, "fixture-009-published-");
+  const receipt = { ...execution.run.execution_receipt, command: "run" };
+  const other = { ...execution.run, execution_receipt: receipt };
+  await assert.rejects(
+    () => analyzeFixture009(fixture.output, { published: other }),
+    /not the run this command published/,
+  );
+  await assert.rejects(() => access(path.join(fixture.output, "analysis")), { code: "ENOENT" });
+  await analyzeFixture009(fixture.output, { published: execution.run });
+  await assert.rejects(
+    () => validateFixture009Output(fixture.output, { published: other }),
+    /not the run this command published/,
+  );
+  assert.equal((await validateFixture009Output(fixture.output, { published: execution.run })).valid, true);
+});
+
+test("smoke refuses to analyse a run record other than the one it published", async (t) => {
+  const fixture = await scratchOutput(t, "fixture-009-smoke-swap-");
+  const runPath = path.join(fixture.output, "run.json");
+  let swapped = false;
+  // The first open of run.json itself is the analysis read: the record is
+  // replaced there by one that matches the ledger but not the published run.
+  const swapRecord = (open) => (file, ...rest) => {
+    if (!swapped && String(file).endsWith("/run.json")) {
+      swapped = true;
+      const run = JSON.parse(readFileSync(runPath, "utf8"));
+      run.execution_receipt.command = "run";
+      writeFileSync(`${runPath}.swap`, `${JSON.stringify(run, null, 2)}\n`);
+      renameSync(`${runPath}.swap`, runPath);
+    }
+    return open(file, ...rest);
+  };
+  const argv = ["node", "runner.mjs", "smoke", "--profile", "smoke", "--output", fixture.output];
+  await withHooked("open", swapRecord, () => assert.rejects(() => main(argv, {}), /not the run this command published/));
+  assert.equal(swapped, true);
+  await assert.rejects(() => access(path.join(fixture.output, "analysis")), { code: "ENOENT" });
+});
+
+test("smoke analyses and validates the run it published", async (t) => {
+  const fixture = await scratchOutput(t, "fixture-009-main-smoke-");
+  const argv = ["node", "runner.mjs", "smoke", "--profile", "smoke", "--output", fixture.output];
+  const result = await main(argv, {});
+  assert.equal(result.valid, true);
+  assert.equal(result.decision, "diagnostic-pass");
+});
+
 test("run and analysis refuse by name where /proc/self/fd is absent", async (t) => {
   const { fixture } = await smokeRun(t, "fixture-009-no-descriptors-");
   const other = await scratchOutput(t, "fixture-009-no-descriptors-run-");
@@ -287,6 +368,7 @@ test("run and analysis refuse by name where /proc/self/fd is absent", async (t) 
       /through \/proc\/self\/fd, which this platform lacks/,
     );
     await assert.rejects(() => analyzeFixture009(fixture.output), /through \/proc\/self\/fd, which this platform lacks/);
+    await assert.rejects(() => prepareFixture009("smoke"), /through \/proc\/self\/fd, which this platform lacks/);
   });
   await assert.rejects(() => access(other.output), { code: "ENOENT" });
   await assert.rejects(() => access(path.join(fixture.output, "analysis")), { code: "ENOENT" });
