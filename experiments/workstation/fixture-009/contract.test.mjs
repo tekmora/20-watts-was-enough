@@ -83,6 +83,12 @@ test("raw events bind exact content, sequence, and previous hash", () => {
   assert.equal(Object.keys(first).join(","), FIXTURE_009_EVENT_KEYS.join(","));
 });
 
+test("an explicit null predecessor is compared, so a genesis event cannot name one", () => {
+  const forged = event({ previous_hash: "c".repeat(64) });
+  assert.throws(() => assertFixture009Event(forged, { previousHash: null, sequence: 0 }), /hash chain/);
+  assert.equal(assertFixture009Event(forged), forged);
+});
+
 test("altered content, unknown fields, and invalid field values are refused", () => {
   const original = event();
   assert.throws(() => assertFixture009Event({ ...original, estimated_lag_samples: 8 }), /hash does not match/);

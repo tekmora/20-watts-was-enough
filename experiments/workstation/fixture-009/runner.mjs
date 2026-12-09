@@ -3,7 +3,7 @@
 // writes a hash-chained raw ledger, and recomputes every diagnostic check from
 // that ledger. Source execution only; every output carries NO_RESULT.
 import { createHash } from "node:crypto";
-import { mkdir, open, readFile, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, open, realpath, unlink } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -41,6 +41,17 @@ export const FIXTURE_009_THRESHOLDS = Object.freeze({
 const ARTIFACT = "fixture-009";
 const TRACK = "T4";
 const MAXIMUM_LEDGER_EVENTS = 65536;
+// The longest smoke ledger line is 928 bytes; the line bound leaves room for
+// wider numbers and binds the whole ledger read with the event bound.
+const MAXIMUM_LEDGER_LINE_BYTES = 2048;
+const MAXIMUM_LEDGER_BYTES = MAXIMUM_LEDGER_EVENTS * MAXIMUM_LEDGER_LINE_BYTES;
+const MAXIMUM_JSON_BYTES = 1048576;
+const RUN_AUTHORITY = Object.freeze({
+  measurement_semantics: "synthetic-operator-shift-localization",
+  measured_energy_present: false,
+  claim_eligible: false,
+  scientific_result: false,
+});
 const fixtureRoot = path.dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = path.resolve(fixtureRoot, "../../..");
 const ACTIONS = Object.freeze({
@@ -108,8 +119,42 @@ function parseOptions(argv) {
   return { action, options };
 }
 
+// Reads a regular file of at most maximumBytes; the loop ends after at most
+// size + 1 reads because every read either adds a byte or ends the file.
+async function readBoundedText(file, maximumBytes) {
+  const name = path.basename(file);
+  const information = await lstat(file);
+  if (information.isSymbolicLink() || !information.isFile()) {
+    throw new Error(`Fixture 009 refuses non-regular file ${name}.`);
+  }
+  const handle = await open(file, "r");
+  try {
+    const { size } = await handle.stat();
+    if (size > maximumBytes) throw new Error(`Fixture 009 ${name} exceeds its ${maximumBytes}-byte bound.`);
+    const buffer = Buffer.alloc(size + 1);
+    let total = 0;
+    while (total < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, total, buffer.length - total, total);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+    }
+    if (total !== size) throw new Error(`Fixture 009 ${name} changed while it was read.`);
+    return buffer.toString("utf8", 0, total);
+  } finally {
+    await handle.close();
+  }
+}
+
 async function loadJson(file) {
-  return JSON.parse(await readFile(file, "utf8"));
+  return JSON.parse(await readBoundedText(file, MAXIMUM_JSON_BYTES));
+}
+
+export function fixture009EventCount(seedCount, opportunitiesPerSeed) {
+  const count = seedCount * opportunitiesPerSeed * FIXTURE_009_ARMS.length;
+  if (!Number.isSafeInteger(count) || count < 1 || count > MAXIMUM_LEDGER_EVENTS) {
+    throw new Error("Fixture 009 profile exceeds its event bound.");
+  }
+  return count;
 }
 
 const isSeed = (seed) => Number.isSafeInteger(seed) && seed >= 0 && seed <= 0xffff_ffff;
@@ -132,27 +177,84 @@ async function profileInputs(profile) {
   if (config.profile !== profile) throw new Error("Fixture 009 configuration profile disagrees with the request.");
   if (!validSeedDocument(seedDocument)) throw new Error("Fixture 009 development seed pack is invalid.");
   const seeds = profile === "smoke" ? seedDocument.seeds.slice(0, 2) : seedDocument.seeds;
-  return { config, configPath, seeds, seedsPath };
+  const events = fixture009EventCount(seeds.length, config.opportunities_per_seed);
+  return { config, configPath, seeds, seedsPath, events };
+}
+
+function isInside(root, target) {
+  const relative = path.relative(root, target);
+  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
 
 function outputPath(value) {
   const resolved = path.resolve(repositoryRoot, value);
-  const relative = path.relative(repositoryRoot, resolved);
-  if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) {
+  if (resolved === repositoryRoot || !isInside(repositoryRoot, resolved)) {
     throw new Error("Fixture 009 output must stay inside the repository.");
   }
   return resolved;
 }
 
+// Walks the existing components below the repository root: none may be a
+// symbolic link, and each must resolve inside the repository. Missing trailing
+// components are allowed; the runner creates them beneath verified parents.
+async function assertSafeOutputPath(target) {
+  const repositoryReal = await realpath(repositoryRoot);
+  const components = path.relative(repositoryRoot, target).split(path.sep).filter(Boolean);
+  let current = repositoryRoot;
+  for (const component of components) {
+    current = path.join(current, component);
+    let information;
+    try {
+      information = await lstat(current);
+    } catch (error) {
+      if (error.code === "ENOENT") return;
+      throw error;
+    }
+    if (information.isSymbolicLink()) throw new Error("Fixture 009 output refuses symbolic-link traversal.");
+    if (!isInside(repositoryReal, await realpath(current))) {
+      throw new Error("Fixture 009 output resolves outside the repository.");
+    }
+  }
+}
+
+async function safeOutputPath(value) {
+  const resolved = outputPath(value);
+  await assertSafeOutputPath(resolved);
+  return resolved;
+}
+
+// Writes the whole buffer; each pass writes at least one byte, so the loop
+// runs at most buffer.length times.
+export async function writeFully(handle, text) {
+  const buffer = Buffer.from(text, "utf8");
+  let offset = 0;
+  while (offset < buffer.length) {
+    const { bytesWritten } = await handle.write(buffer, offset, buffer.length - offset);
+    if (!(bytesWritten > 0)) throw new Error("Fixture 009 file write made no progress.");
+    offset += bytesWritten;
+  }
+}
+
+// Publishes complete JSON only: the body is written and synced under a private
+// name, then hard-linked to the final name, which never replaces a file.
 async function writeJsonStable(file, value) {
+  const temporary = `${file}.${process.pid}.tmp`;
+  const handle = await open(temporary, "wx", 0o600);
   try {
-    await writeFile(file, `${JSON.stringify(value, null, 2)}\n`, { flag: "wx" });
+    await writeFully(handle, `${JSON.stringify(value, null, 2)}\n`);
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+  try {
+    await link(temporary, file);
   } catch (error) {
     if (error.code !== "EEXIST") throw error;
-    const existing = JSON.parse(await readFile(file, "utf8"));
-    if (canonical(existing) !== canonical(value)) {
+    if (canonical(await loadJson(file)) !== canonical(value)) {
       throw new Error(`Refusing to replace non-identical ${path.basename(file)}.`, { cause: error });
     }
+  } finally {
+    await unlink(temporary);
   }
 }
 
@@ -255,7 +357,7 @@ async function writeLedger(rawPath, inputs, runId) {
     for (const seed of inputs.seeds) {
       const episodes = generateOperatorShiftEpisodes({ seed, config: inputs.config });
       for (const episode of episodes) {
-        await handle.write(episodeLines({ runId, chain, episode, config: inputs.config }));
+        await writeFully(handle, episodeLines({ runId, chain, episode, config: inputs.config }));
       }
     }
     await handle.sync();
@@ -276,6 +378,7 @@ function repositoryRelative(file) {
 export async function executeFixture009({
   profile,
   output,
+  command = profile === "smoke" ? "smoke" : "run",
   executionEnvironment = process.env,
   executionRuntime = process,
 }) {
@@ -283,12 +386,12 @@ export async function executeFixture009({
   const inputs = await profileInputs(profile);
   const executionReceipt = createExperimentExecutionReceipt({
     artifact: ARTIFACT,
-    command: profile === "smoke" ? "smoke" : "run",
+    command,
     profile,
     environment: executionEnvironment,
     runtime: executionRuntime,
   });
-  const directory = outputPath(output);
+  const directory = await safeOutputPath(output);
   await mkdir(path.dirname(directory), { recursive: true });
   await mkdir(directory);
   const identity = runIdentity({
@@ -313,29 +416,35 @@ export async function executeFixture009({
     seeds_path: repositoryRelative(inputs.seedsPath),
     total_events: chain.sequence,
     terminal_record_sha256: chain.previousHash,
-    measurement_semantics: "synthetic-operator-shift-localization",
-    measured_energy_present: false,
-    claim_eligible: false,
-    scientific_result: false,
+    ...RUN_AUTHORITY,
   };
   await writeJsonStable(path.join(directory, "run.json"), run);
   return Object.freeze({ directory, run });
 }
 
 async function readValidatedEvents(directory) {
-  const text = await readFile(path.join(directory, "raw-events.jsonl"), "utf8");
+  const text = await readBoundedText(path.join(directory, "raw-events.jsonl"), MAXIMUM_LEDGER_BYTES);
   const lines = text.split(/\r?\n/u).filter(Boolean);
   if (lines.length > MAXIMUM_LEDGER_EVENTS) throw new Error("Fixture 009 raw ledger exceeds its event bound.");
   const events = [];
   let previousHash = null;
   for (let sequence = 0; sequence < lines.length; sequence += 1) {
+    if (Buffer.byteLength(lines[sequence], "utf8") > MAXIMUM_LEDGER_LINE_BYTES) {
+      throw new Error("Fixture 009 raw ledger line exceeds its byte bound.");
+    }
     const event = JSON.parse(lines[sequence]);
     assertFixture009Event(event, { previousHash, sequence });
-    if (event.previous_hash !== previousHash) throw new Error("Fixture 009 hash chain is broken.");
     previousHash = event.record_sha256;
     events.push(event);
   }
   return { events, previousHash, rawSha256: sha256Hex(text) };
+}
+
+function assertRunAuthority(run) {
+  const contradicted = Object.keys(RUN_AUTHORITY).find((key) => run[key] !== RUN_AUTHORITY[key]);
+  if (contradicted !== undefined) {
+    throw new Error(`Fixture 009 run record field ${contradicted} contradicts its non-result authority.`);
+  }
 }
 
 function assertRunMatchesLedger(run, raw) {
@@ -348,6 +457,27 @@ function assertRunMatchesLedger(run, raw) {
     || run.terminal_record_sha256 !== raw.previousHash
     || raw.events.some((event) => event.run_id !== run.run_id)
   ) throw new Error("Fixture 009 run metadata disagree with the raw event ledger.");
+}
+
+// Event i must be seed i / (opportunities x arms), episode (i / arms) within
+// that seed, arm i mod arms: the order writeLedger produces, derived from the
+// frozen seeds, configuration and arm list of the run identity.
+function assertFrozenPopulation(run, events) {
+  if (!Array.isArray(run.seeds) || !run.seeds.every(isSeed) || canonical(run.arms) !== canonical(FIXTURE_009_ARMS)) {
+    throw new Error("Fixture 009 run identity names an invalid seed list or arm list.");
+  }
+  validateFixture009Config(run.config);
+  const armCount = FIXTURE_009_ARMS.length;
+  const perSeed = run.config.opportunities_per_seed * armCount;
+  if (events.length !== fixture009EventCount(run.seeds.length, run.config.opportunities_per_seed)) {
+    throw new Error("Fixture 009 raw ledger does not cover the frozen episode population.");
+  }
+  const misplaced = events.findIndex((event, index) => (
+    event.seed !== run.seeds[Math.floor(index / perSeed)]
+    || event.episode !== Math.floor((index % perSeed) / armCount)
+    || event.arm !== FIXTURE_009_ARMS[index % armCount]
+  ));
+  if (misplaced !== -1) throw new Error(`Fixture 009 raw event ${misplaced} breaks the frozen episode order.`);
 }
 
 function sumOf(rows, value) {
@@ -426,12 +556,14 @@ export async function computeFixture009Analysis(
   output,
   { executionEnvironment = process.env, executionRuntime = process } = {},
 ) {
-  const directory = outputPath(output);
+  const directory = await safeOutputPath(output);
   const [run, raw] = await Promise.all([
     loadJson(path.join(directory, "run.json")),
     readValidatedEvents(directory),
   ]);
+  assertRunAuthority(run);
   assertRunMatchesLedger(run, raw);
+  assertFrozenPopulation(run, raw.events);
   assertCurrentExperimentExecutionIdentity(run.execution_receipt, {
     artifact: ARTIFACT,
     profile: run.profile,
@@ -460,19 +592,21 @@ export async function computeFixture009Analysis(
 }
 
 export async function analyzeFixture009(output, executionIdentity = {}) {
-  const directory = outputPath(output);
+  const directory = await safeOutputPath(output);
   const summary = await computeFixture009Analysis(directory, executionIdentity);
-  await mkdir(path.join(directory, "analysis"), { recursive: true });
-  await writeJsonStable(path.join(directory, "analysis", "summary.json"), summary);
+  const analysisDirectory = await safeOutputPath(path.join(directory, "analysis"));
+  await mkdir(analysisDirectory, { recursive: true });
+  await writeJsonStable(path.join(analysisDirectory, "summary.json"), summary);
   if (summary.decision !== "diagnostic-pass") throw new Error("Fixture 009 diagnostic rejection checks failed.");
   return summary;
 }
 
 export async function validateFixture009Output(output, executionIdentity = {}) {
-  const directory = outputPath(output);
+  const directory = await safeOutputPath(output);
+  const analysisDirectory = await safeOutputPath(path.join(directory, "analysis"));
   const [expected, stored] = await Promise.all([
     computeFixture009Analysis(directory, executionIdentity),
-    loadJson(path.join(directory, "analysis", "summary.json")),
+    loadJson(path.join(analysisDirectory, "summary.json")),
   ]);
   if (canonical(expected) !== canonical(stored)) {
     throw new Error("Fixture 009 stored analysis is not reproducible from raw events.");
@@ -489,7 +623,7 @@ export async function prepareFixture009(profile) {
     profile,
     seeds: inputs.seeds.length,
     opportunities_per_seed: inputs.config.opportunities_per_seed,
-    events: inputs.seeds.length * inputs.config.opportunities_per_seed * FIXTURE_009_ARMS.length,
+    events: inputs.events,
     measured_energy_required: false,
     claim_eligible: false,
   });
@@ -499,7 +633,13 @@ export async function main(argv = process.argv, executionEnvironment = process.e
   const { action, options } = parseOptions(argv);
   assertSourceExecution(executionEnvironment);
   const executionIdentity = { executionEnvironment, executionRuntime };
-  const execution = { profile: options.profile, output: options.output, executionEnvironment, executionRuntime };
+  const execution = {
+    profile: options.profile,
+    output: options.output,
+    command: action,
+    executionEnvironment,
+    executionRuntime,
+  };
   if (action === "prepare") return prepareFixture009(options.profile);
   if (action === "run") return executeFixture009(execution);
   if (action === "smoke") {

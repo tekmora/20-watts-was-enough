@@ -174,16 +174,18 @@ export function buildFixture009Event(body) {
   return Object.freeze({ ...body, record_sha256: fixture009RecordHash(body) });
 }
 
+// An omitted (undefined) position skips its check; null is a value: it names
+// the genesis predecessor and is compared like any hash.
 function assertChainPosition(record, previousHash, sequence) {
-  if (sequence !== null && record.sequence !== sequence) {
+  if (sequence !== undefined && record.sequence !== sequence) {
     throw new Error("Fixture 009 event sequence is not contiguous.");
   }
-  if (previousHash !== null && record.previous_hash !== previousHash) {
+  if (previousHash !== undefined && record.previous_hash !== previousHash) {
     throw new Error("Fixture 009 hash chain is broken.");
   }
 }
 
-export function assertFixture009Event(record, { previousHash = null, sequence = null } = {}) {
+export function assertFixture009Event(record, { previousHash, sequence } = {}) {
   if (!exactKeys(record, FIXTURE_009_EVENT_KEYS)) {
     throw new Error("Fixture 009 event has missing or unknown fields.");
   }

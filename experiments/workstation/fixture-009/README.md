@@ -44,7 +44,16 @@ follow exactly from the stated lag and operator, an assumed operator that
 disagrees with the registry, and a decision time other than the capture
 length (`samples_per_channel / sample_rate_hz`). Raw events form an exact
 SHA-256 chain; analysis is rebuilt from that ledger and refuses altered
-records, a run record that disagrees with the ledger, and an edited summary.
+records, a run record that disagrees with the ledger or claims result
+authority, a ledger that misses or reorders any episode of the frozen seeds,
+configuration and arms, and an edited summary.
+
+The runner bounds its inputs and outputs. A profile above 65,536 events is
+refused before any file is written. Ledger lines are limited to 2,048 bytes
+and JSON inputs to 1 MiB. An output path that passes through a symbolic link
+or resolves outside the repository is refused. The summary is written under a
+private name, synced and then linked into place, so an interrupted analysis
+never leaves a partial `summary.json`.
 
 The diagnostic passes only when all six checks in `runner.mjs` hold:
 

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { access, readFile, writeFile } from "node:fs/promises";
+import { access, mkdtemp, readdir, readFile, symlink, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
@@ -7,30 +8,54 @@ import { createAjv } from "../lib/ajv.mjs";
 import {
   analyzeFixture009,
   executeFixture009,
+  fixture009EventCount,
   main,
   prepareFixture009,
   validateFixture009Output,
+  writeFully,
 } from "./runner.mjs";
 import {
   assertCliOptionRejections,
   cleanup,
+  cleanupSymlinkFixture,
   releaseEnvironment,
   temporaryOutput,
 } from "../lib/runner-test-helpers.mjs";
 
-async function smokeRun(prefix) {
+// Cleanup is registered before any run starts, so a throw during setup, or a
+// later failed setup in the same test, still removes every scratch output.
+async function scratchOutput(t, prefix) {
   const fixture = await temporaryOutput(prefix);
+  t.after(() => cleanup(fixture));
+  return fixture;
+}
+
+async function smokeRun(t, prefix) {
+  const fixture = await scratchOutput(t, prefix);
   const execution = await executeFixture009({ profile: "smoke", output: fixture.output });
   return { fixture, execution };
 }
 
+async function readRows(output) {
+  return (await readFile(path.join(output, "raw-events.jsonl"), "utf8")).trimEnd().split("\n");
+}
+
+async function writeRows(output, rows) {
+  await writeFile(path.join(output, "raw-events.jsonl"), `${rows.join("\n")}\n`);
+}
+
 async function rewriteFirstEvent(output, change) {
-  const rawPath = path.join(output, "raw-events.jsonl");
-  const rows = (await readFile(rawPath, "utf8")).trimEnd().split("\n");
+  const rows = await readRows(output);
   const first = JSON.parse(rows[0]);
   change(first);
   rows[0] = JSON.stringify(first);
-  await writeFile(rawPath, `${rows.join("\n")}\n`);
+  await writeRows(output, rows);
+}
+
+async function rewriteRun(output, change) {
+  const runPath = path.join(output, "run.json");
+  const run = JSON.parse(await readFile(runPath, "utf8"));
+  await writeFile(runPath, `${JSON.stringify(change(run), null, 2)}\n`);
 }
 
 test("preparation declares the exact bounded event count of each profile", async () => {
@@ -48,119 +73,168 @@ test("preparation declares the exact bounded event count of each profile", async
   assert.equal((await prepareFixture009("development")).events, 4 * 192 * 3);
 });
 
-test("smoke run exposes the stale operator and forces abstention on late calibration", async () => {
-  const { fixture, execution } = await smokeRun("fixture-009-run-");
-  try {
-    assert.equal(execution.run.total_events, 288);
-    assert.equal(execution.run.execution_receipt.execution_mode, "source");
-    assert.equal(execution.run.execution_receipt.result_authority, "NO_RESULT");
-    const summary = await analyzeFixture009(fixture.output);
-    assert.equal(summary.decision, "diagnostic-pass");
-    assert.ok(Object.values(summary.checks).every(Boolean));
-    assert.equal(summary.claim_eligible, false);
-    assert.equal(summary.scientific_result, false);
-    const stale = summary.metrics["stale-operator-point"];
-    const calibrated = summary.metrics["calibrated-cross-correlation"];
-    assert.ok(stale.by_family["shifted-recorded"].mean_abs_azimuth_error_deg >= 2);
-    assert.equal(stale.all.abstentions, 0);
-    assert.equal(calibrated.by_family["shifted-late-record"].abstention_rate, 1);
-    assert.equal(calibrated.by_family["shifted-recorded"].max_abs_azimuth_error_deg, 0);
-    assert.deepEqual(calibrated, summary.metrics["operator-qualified"]);
-    const schema = JSON.parse(await readFile(new URL("./output.schema.json", import.meta.url), "utf8"));
-    delete schema.$schema;
-    const validateEvent = createAjv().compile(schema);
-    const rows = (await readFile(path.join(fixture.output, "raw-events.jsonl"), "utf8")).trimEnd().split("\n");
-    assert.equal(rows.length, 288);
-    assert.ok(rows.every((row) => validateEvent(JSON.parse(row))), JSON.stringify(validateEvent.errors));
-    assert.deepEqual(await validateFixture009Output(fixture.output), {
-      valid: true,
-      run_id: summary.run_id,
-      decision: "diagnostic-pass",
-    });
-  } finally {
-    await cleanup(fixture);
-  }
+test("a profile above the ledger event bound is refused before any output exists", () => {
+  assert.equal(fixture009EventCount(4, 192), 2304);
+  assert.equal(fixture009EventCount(113, 192), 65088);
+  assert.throws(() => fixture009EventCount(115, 192), /exceeds its event bound/);
+  assert.throws(() => fixture009EventCount(0, 192), /exceeds its event bound/);
 });
 
-test("identical profile and seeds reproduce byte-identical raw ledgers", async () => {
-  const left = await smokeRun("fixture-009-left-");
-  const right = await smokeRun("fixture-009-right-");
-  try {
-    assert.equal(left.execution.run.run_id, right.execution.run.run_id);
-    assert.equal(
-      await readFile(path.join(left.fixture.output, "raw-events.jsonl"), "utf8"),
-      await readFile(path.join(right.fixture.output, "raw-events.jsonl"), "utf8"),
-    );
-    assert.deepEqual(await analyzeFixture009(left.fixture.output), await analyzeFixture009(right.fixture.output));
-  } finally {
-    await cleanup(left.fixture, right.fixture);
-  }
+test("smoke run exposes the stale operator and forces abstention on late calibration", async (t) => {
+  const { fixture, execution } = await smokeRun(t, "fixture-009-run-");
+  assert.equal(execution.run.total_events, 288);
+  assert.equal(execution.run.execution_receipt.execution_mode, "source");
+  assert.equal(execution.run.execution_receipt.result_authority, "NO_RESULT");
+  const summary = await analyzeFixture009(fixture.output);
+  assert.equal(summary.decision, "diagnostic-pass");
+  assert.ok(Object.values(summary.checks).every(Boolean));
+  assert.equal(summary.claim_eligible, false);
+  assert.equal(summary.scientific_result, false);
+  const stale = summary.metrics["stale-operator-point"];
+  const calibrated = summary.metrics["calibrated-cross-correlation"];
+  assert.ok(stale.by_family["shifted-recorded"].mean_abs_azimuth_error_deg >= 2);
+  assert.equal(stale.all.abstentions, 0);
+  assert.equal(calibrated.by_family["shifted-late-record"].abstention_rate, 1);
+  assert.equal(calibrated.by_family["shifted-recorded"].max_abs_azimuth_error_deg, 0);
+  assert.deepEqual(calibrated, summary.metrics["operator-qualified"]);
+  const schema = JSON.parse(await readFile(new URL("./output.schema.json", import.meta.url), "utf8"));
+  delete schema.$schema;
+  const validateEvent = createAjv().compile(schema);
+  const rows = await readRows(fixture.output);
+  assert.equal(rows.length, 288);
+  assert.ok(rows.every((row) => validateEvent(JSON.parse(row))), JSON.stringify(validateEvent.errors));
+  assert.deepEqual(await validateFixture009Output(fixture.output), {
+    valid: true,
+    run_id: summary.run_id,
+    decision: "diagnostic-pass",
+  });
+  assert.deepEqual(await readdir(path.join(fixture.output, "analysis")), ["summary.json"]);
+  assert.deepEqual(await analyzeFixture009(fixture.output), summary);
 });
 
-test("full development profile executes every frozen seed and passes every check", async () => {
-  const fixture = await temporaryOutput("fixture-009-development-");
-  try {
-    const execution = await executeFixture009({ profile: "development", output: fixture.output });
-    assert.equal(execution.run.seeds.length, 4);
-    assert.equal(execution.run.total_events, 4 * 192 * 3);
-    const summary = await analyzeFixture009(fixture.output);
-    assert.equal(summary.profile, "development");
-    assert.equal(summary.decision, "diagnostic-pass");
-    for (const family of ["nominal", "shifted-recorded", "shifted-late-record"]) {
-      assert.ok(summary.metrics["operator-qualified"].by_family[family].episodes > 0, family);
-    }
-    assert.equal((await validateFixture009Output(fixture.output)).valid, true);
-  } finally {
-    await cleanup(fixture);
-  }
+test("identical profile and seeds reproduce byte-identical raw ledgers", async (t) => {
+  const left = await smokeRun(t, "fixture-009-left-");
+  const right = await smokeRun(t, "fixture-009-right-");
+  assert.equal(left.execution.run.run_id, right.execution.run.run_id);
+  assert.equal(
+    await readFile(path.join(left.fixture.output, "raw-events.jsonl"), "utf8"),
+    await readFile(path.join(right.fixture.output, "raw-events.jsonl"), "utf8"),
+  );
+  assert.deepEqual(await analyzeFixture009(left.fixture.output), await analyzeFixture009(right.fixture.output));
 });
 
-test("analysis refuses an altered event, a broken run record, and an edited summary", async () => {
-  const altered = await smokeRun("fixture-009-altered-");
-  const metadata = await smokeRun("fixture-009-metadata-");
-  const edited = await smokeRun("fixture-009-edited-");
-  try {
-    await rewriteFirstEvent(altered.fixture.output, (event) => { event.estimated_lag_samples += 1; });
-    await assert.rejects(() => analyzeFixture009(altered.fixture.output), /hash does not match/);
-    const runPath = path.join(metadata.fixture.output, "run.json");
-    const run = JSON.parse(await readFile(runPath, "utf8"));
-    await writeFile(runPath, `${JSON.stringify({ ...run, total_events: run.total_events - 1 }, null, 2)}\n`);
-    await assert.rejects(() => analyzeFixture009(metadata.fixture.output), /disagree with the raw event ledger/);
-    await analyzeFixture009(edited.fixture.output);
-    const summaryPath = path.join(edited.fixture.output, "analysis", "summary.json");
-    const summary = JSON.parse(await readFile(summaryPath, "utf8"));
-    await writeFile(summaryPath, `${JSON.stringify({ ...summary, decision: "diagnostic-fail" }, null, 2)}\n`);
-    await assert.rejects(() => validateFixture009Output(edited.fixture.output), /not reproducible/);
-  } finally {
-    await cleanup(altered.fixture, metadata.fixture, edited.fixture);
+test("full development profile executes every frozen seed and passes every check", async (t) => {
+  const fixture = await scratchOutput(t, "fixture-009-development-");
+  const execution = await executeFixture009({ profile: "development", output: fixture.output });
+  assert.equal(execution.run.seeds.length, 4);
+  assert.equal(execution.run.total_events, 4 * 192 * 3);
+  const summary = await analyzeFixture009(fixture.output);
+  assert.equal(summary.profile, "development");
+  assert.equal(summary.decision, "diagnostic-pass");
+  for (const family of ["nominal", "shifted-recorded", "shifted-late-record"]) {
+    assert.ok(summary.metrics["operator-qualified"].by_family[family].episodes > 0, family);
   }
+  assert.equal((await validateFixture009Output(fixture.output)).valid, true);
 });
 
-test("an existing output directory is never overwritten", async () => {
-  const { fixture } = await smokeRun("fixture-009-existing-");
-  try {
-    await assert.rejects(() => executeFixture009({ profile: "smoke", output: fixture.output }), /EEXIST/);
-  } finally {
-    await cleanup(fixture);
-  }
+test("analysis refuses an altered event, a broken run record, and an edited summary", async (t) => {
+  const altered = await smokeRun(t, "fixture-009-altered-");
+  const metadata = await smokeRun(t, "fixture-009-metadata-");
+  const edited = await smokeRun(t, "fixture-009-edited-");
+  await rewriteFirstEvent(altered.fixture.output, (event) => { event.estimated_lag_samples += 1; });
+  await assert.rejects(() => analyzeFixture009(altered.fixture.output), /hash does not match/);
+  await rewriteRun(metadata.fixture.output, (run) => ({ ...run, total_events: run.total_events - 1 }));
+  await assert.rejects(() => analyzeFixture009(metadata.fixture.output), /disagree with the raw event ledger/);
+  await analyzeFixture009(edited.fixture.output);
+  const summaryPath = path.join(edited.fixture.output, "analysis", "summary.json");
+  const summary = JSON.parse(await readFile(summaryPath, "utf8"));
+  await writeFile(summaryPath, `${JSON.stringify({ ...summary, decision: "diagnostic-fail" }, null, 2)}\n`);
+  await assert.rejects(() => validateFixture009Output(edited.fixture.output), /not reproducible/);
 });
 
-test("source-only fixture refuses container execution before writing output", async () => {
-  const fixture = await temporaryOutput("fixture-009-container-");
+test("analysis refuses a consistently truncated ledger that misses frozen episodes", async (t) => {
+  const { fixture } = await smokeRun(t, "fixture-009-truncated-");
+  const rows = (await readRows(fixture.output)).slice(0, -3);
+  await writeRows(fixture.output, rows);
+  const last = JSON.parse(rows.at(-1));
+  await rewriteRun(fixture.output, (run) => ({
+    ...run,
+    total_events: rows.length,
+    terminal_record_sha256: last.record_sha256,
+  }));
+  await assert.rejects(() => analyzeFixture009(fixture.output), /frozen episode population/);
+});
+
+test("analysis refuses a run record that claims result authority", async (t) => {
+  const { fixture } = await smokeRun(t, "fixture-009-authority-");
+  await rewriteRun(fixture.output, (run) => ({ ...run, claim_eligible: true }));
+  await assert.rejects(() => analyzeFixture009(fixture.output), /claim_eligible contradicts its non-result authority/);
+  await assert.rejects(() => access(path.join(fixture.output, "analysis")), /ENOENT/);
+});
+
+test("analysis refuses a ledger line above its byte bound before parsing it", async (t) => {
+  const { fixture } = await smokeRun(t, "fixture-009-long-line-");
+  const rows = await readRows(fixture.output);
+  rows[0] = `${rows[0]}${" ".repeat(2048)}`;
+  await writeRows(fixture.output, rows);
+  await assert.rejects(() => analyzeFixture009(fixture.output), /line exceeds its byte bound/);
+});
+
+test("ledger writes repeat short writes and refuse a write without progress", async () => {
+  const written = [];
+  const oneByte = {
+    write: async (buffer, offset) => {
+      written.push(buffer[offset]);
+      return { bytesWritten: 1 };
+    },
+  };
+  await writeFully(oneByte, "réseau\n");
+  assert.equal(Buffer.from(written).toString("utf8"), "réseau\n");
+  const stalled = { write: async () => ({ bytesWritten: 0 }) };
+  await assert.rejects(() => writeFully(stalled, "x"), /made no progress/);
+});
+
+test("run and analysis refuse output reached through a symbolic link", async (t) => {
+  const fixture = await scratchOutput(t, "fixture-009-redirect-");
+  const outside = await mkdtemp(path.join(os.tmpdir(), "fixture-009-outside-"));
+  const junction = path.join(fixture.parent, "redirected");
+  t.after(() => cleanupSymlinkFixture({ junction, outside }));
+  await symlink(outside, junction, "junction");
+  await assert.rejects(
+    () => executeFixture009({ profile: "smoke", output: path.join(junction, "run") }),
+    /symbolic-link|outside the repository/,
+  );
+  assert.deepEqual(await readdir(outside), []);
+  await executeFixture009({ profile: "smoke", output: fixture.output });
+  await symlink(outside, path.join(fixture.output, "analysis"), "junction");
+  await assert.rejects(() => analyzeFixture009(fixture.output), /symbolic-link|outside the repository/);
+  assert.deepEqual(await readdir(outside), []);
+});
+
+test("an existing output directory is never overwritten", async (t) => {
+  const { fixture } = await smokeRun(t, "fixture-009-existing-");
+  await assert.rejects(() => executeFixture009({ profile: "smoke", output: fixture.output }), /EEXIST/);
+});
+
+test("the receipt records the action the caller invoked", async (t) => {
+  const fixture = await scratchOutput(t, "fixture-009-command-");
+  const execution = await main(["node", "runner.mjs", "run", "--profile", "smoke", "--output", fixture.output], {});
+  assert.equal(execution.run.execution_receipt.command, "run");
+  assert.equal(execution.run.profile, "smoke");
+});
+
+test("source-only fixture refuses container execution before writing output", async (t) => {
+  const fixture = await scratchOutput(t, "fixture-009-container-");
   const environment = releaseEnvironment("fixture-009");
-  try {
-    await assert.rejects(
-      () => executeFixture009({ profile: "smoke", output: fixture.output, executionEnvironment: environment }),
-      /source only/,
-    );
-    await assert.rejects(() => access(fixture.output), /ENOENT/);
-    await assert.rejects(
-      () => main(["node", "runner.mjs", "prepare", "--profile", "smoke"], environment),
-      /source only/,
-    );
-  } finally {
-    await cleanup(fixture);
-  }
+  await assert.rejects(
+    () => executeFixture009({ profile: "smoke", output: fixture.output, executionEnvironment: environment }),
+    /source only/,
+  );
+  await assert.rejects(() => access(fixture.output), /ENOENT/);
+  await assert.rejects(
+    () => main(["node", "runner.mjs", "prepare", "--profile", "smoke"], environment),
+    /source only/,
+  );
 });
 
 test("CLI parsing refuses implicit outputs, unknown options, and misplaced flags", async () => {
