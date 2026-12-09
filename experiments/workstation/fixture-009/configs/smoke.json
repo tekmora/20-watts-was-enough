@@ -6,7 +6,7 @@
   "sample_rate_hz": 48000,
   "samples_per_channel": 1024,
   "max_true_lag_samples": 12,
-  "max_lag_samples": 40,
+  "max_lag_samples": 17,
   "sensor_noise_std": 0.1,
   "late_record_delay_s": 1
 }

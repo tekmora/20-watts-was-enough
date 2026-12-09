@@ -23,7 +23,7 @@ const config = {
   sample_rate_hz: 48000,
   samples_per_channel: 1024,
   max_true_lag_samples: 12,
-  max_lag_samples: 40,
+  max_lag_samples: 17,
   sensor_noise_std: 0.1,
   late_record_delay_s: 1,
 };
@@ -60,9 +60,9 @@ test("crossCorrelationLag recovers true lag for seeds 1709 and 2713", () => {
   for (const seed of [1709, 2713]) {
     const episodes = generateOperatorShiftEpisodes({ seed, config });
     for (const ep of episodes) {
-      const result = crossCorrelationLag({ left: ep.left, right: ep.right, maxLagSamples: 40 });
+      const result = crossCorrelationLag({ left: ep.left, right: ep.right, maxLagSamples: config.max_lag_samples });
       assert.equal(result.lag, ep.true_lag_samples, `seed ${seed} episode ${ep.episode}`);
-      assert.equal(result.evaluations, 81 * 944);
+      assert.equal(result.evaluations, 35 * 990);
     }
   }
 });
@@ -110,16 +110,16 @@ test("generation refuses seeds outside the unsigned 32-bit range", () => {
 test("validateFixture009Config accepts both checked-in profiles at their bounds", () => {
   assert.equal(validateFixture009Config({ ...config }).profile, "smoke");
   assert.equal(validateFixture009Config({ ...config, profile: "development", opportunities_per_seed: 192 }).opportunities_per_seed, 192);
-  assert.equal(validateFixture009Config({ ...config, samples_per_channel: 336 }).samples_per_channel, 336);
+  assert.equal(validateFixture009Config({ ...config, samples_per_channel: 290 }).samples_per_channel, 290);
 });
 
 test("validateFixture009Config bounds the joint memory and correlation work of one seed", () => {
   assert.equal(lagEvaluationCount(1024, 40), 76464);
   assert.equal(retainedChannelBytes(config), 786432);
-  assert.equal(seedCorrelationProducts({ ...config, opportunities_per_seed: 192 }), 14681088);
+  assert.equal(seedCorrelationProducts({ ...config, opportunities_per_seed: 192 }), 6652800);
   // 4,096 episodes of 16,384 samples would keep 1 GiB of channels alive.
   assert.throws(
-    () => validateFixture009Config({ ...config, opportunities_per_seed: 4096, samples_per_channel: 16384, max_lag_samples: 4096 }),
+    () => validateFixture009Config({ ...config, opportunities_per_seed: 4096, samples_per_channel: 16384, max_lag_samples: 17 }),
     /exceeds its resource budget/,
   );
   // Exactly at the memory bound passes; one more sample per channel does not.
@@ -127,9 +127,9 @@ test("validateFixture009Config bounds the joint memory and correlation work of o
   assert.equal(retainedChannelBytes(atBound), MAXIMUM_RETAINED_CHANNEL_BYTES);
   assert.equal(validateFixture009Config(atBound), atBound);
   assert.throws(() => validateFixture009Config({ ...atBound, samples_per_channel: 8193 }), /exceeds its resource budget/);
-  // Small memory, but 198 million correlation products for one seed.
+  // Memory at its bound, but 146 million correlation products for one seed.
   assert.throws(
-    () => validateFixture009Config({ ...config, samples_per_channel: 16384, max_lag_samples: 8064 }),
+    () => validateFixture009Config({ ...config, opportunities_per_seed: 256, samples_per_channel: 16384, max_lag_samples: 17 }),
     /exceeds its resource budget/,
   );
 });
@@ -144,9 +144,20 @@ test("validateFixture009Config rejects invalid configs", () => {
   assert.throws(() => validateFixture009Config({ ...config, opportunities_per_seed: 11 }), /configuration is invalid/);
   assert.throws(() => validateFixture009Config({ ...config, extra_key: 1 }), /configuration is invalid/);
   assert.throws(() => validateFixture009Config({ ...config, max_lag_samples: 11 }), /configuration is invalid/);
-  assert.throws(() => validateFixture009Config({ ...config, samples_per_channel: 300 }), /configuration is invalid/);
+  assert.throws(() => validateFixture009Config({ ...config, samples_per_channel: 289 }), /configuration is invalid/);
   assert.throws(() => validateFixture009Config({ ...config, max_true_lag_samples: 20 }), /configuration is invalid/);
   assert.throws(() => validateFixture009Config({ ...config, profile: "confirmation" }), /configuration is invalid/);
+});
+
+test("validateFixture009Config keeps the correlation search inside every registered aperture", () => {
+  // 0.12 m at 10 degrees C spans 17.08 samples at 48 kHz and 68.3 at 192 kHz.
+  assert.equal(validateFixture009Config({ ...config }).max_lag_samples, 17);
+  assert.throws(() => validateFixture009Config({ ...config, max_lag_samples: 18 }), /configuration is invalid/);
+  assert.equal(validateFixture009Config({ ...config, sample_rate_hz: 192000, max_lag_samples: 68 }).max_lag_samples, 68);
+  assert.throws(
+    () => validateFixture009Config({ ...config, sample_rate_hz: 192000, max_lag_samples: 69 }),
+    /configuration is invalid/,
+  );
 });
 
 test("crossCorrelationLag throws for invalid inputs", () => {

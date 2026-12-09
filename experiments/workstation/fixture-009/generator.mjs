@@ -34,8 +34,8 @@ const CONFIG_KEYS = Object.freeze([
 // alive, so their bytes may use at most half of the smoke memory budget in
 // experiments/workstation/manifests/fixture-009.json (134,217,728 bytes; a test
 // binds the two), leaving the rest to the runtime and the ledger writer. The
-// development seed (192 episodes, 76,464 products each) needs 14,681,088
-// correlation products; the bound allows about nine times that.
+// development seed (192 episodes, 34,650 products each) needs 6,652,800
+// correlation products; the bound allows about twenty times that.
 export const MAXIMUM_RETAINED_CHANNEL_BYTES = 67_108_864;
 export const MAXIMUM_SEED_CORRELATION_PRODUCTS = 134_217_728;
 
@@ -120,6 +120,27 @@ function apertureHoldsForEveryOperator(config) {
   ));
 }
 
+// The correlation search must stay inside every registered operator's
+// aperture, or an estimate at its edge would have no azimuth for some arm and
+// stop the run while its ledger is written. azimuthDegrees decides it, so the
+// check and the decision share one formula.
+function searchStaysInsideEveryAperture(config) {
+  return FIXTURE_009_OPERATORS.every((operator) => {
+    try {
+      azimuthDegrees({
+        lagSamples: config.max_lag_samples,
+        sampleRateHz: config.sample_rate_hz,
+        spacingM: operator.spacing_m,
+        temperatureC: operator.temperature_c,
+      });
+      return true;
+    } catch (error) {
+      if (error instanceof RangeError) return false;
+      throw error;
+    }
+  });
+}
+
 // Products one estimate sums: every candidate lag over the same fixed window.
 export function lagEvaluationCount(samplesPerChannel, maxLagSamples) {
   return (2 * maxLagSamples + 1) * (samplesPerChannel - 2 * maxLagSamples);
@@ -141,6 +162,7 @@ export function validateFixture009Config(config) {
     || config.max_true_lag_samples > config.max_lag_samples
     || config.samples_per_channel < 2 * config.max_lag_samples + 256
     || !apertureHoldsForEveryOperator(config)
+    || !searchStaysInsideEveryAperture(config)
   ) throw new Error("Fixture 009 configuration is invalid.");
   if (
     retainedChannelBytes(config) > MAXIMUM_RETAINED_CHANNEL_BYTES

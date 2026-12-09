@@ -14,9 +14,11 @@ import {
   assertFreshDirectory,
   assertUnchangedFile,
   bindDirectory,
+  createFixture009LineSplitter,
   executeFixture009,
   fixture009EventCount,
   fixture009LedgerLines,
+  fixture009RunId,
   fixture009RunProducts,
   main,
   prepareFixture009,
@@ -192,11 +194,32 @@ test("analysis refuses a consistently truncated ledger that misses frozen episod
   await assert.rejects(() => analyzeFixture009(fixture.output), /frozen episode population/);
 });
 
+test("analysis refuses a run record that names one seed twice", async (t) => {
+  const { fixture } = await smokeRun(t, "fixture-009-duplicate-seed-");
+  const rows = (await readRows(fixture.output)).map((row) => JSON.parse(row));
+  const run = JSON.parse(await readFile(path.join(fixture.output, "run.json"), "utf8"));
+  const forgedRun = { ...run, seeds: [run.seeds[0], run.seeds[0]] };
+  forgedRun.run_id = fixture009RunId(forgedRun);
+  const block = rows.filter((row) => row.seed === run.seeds[0]);
+  assert.equal(block.length * 2, rows.length);
+  let previousHash = null;
+  const forged = [...block, ...block].map((row, sequence) => {
+    const body = { ...row, run_id: forgedRun.run_id, sequence, previous_hash: previousHash };
+    delete body.record_sha256;
+    const event = buildFixture009Event(body);
+    previousHash = event.record_sha256;
+    return JSON.stringify(event);
+  });
+  await writeRows(fixture.output, forged);
+  await rewriteRun(fixture.output, () => ({ ...forgedRun, terminal_record_sha256: previousHash }));
+  await assert.rejects(() => analyzeFixture009(fixture.output), /invalid seed list or arm list/);
+});
+
 test("a profile above the run's correlation bound is refused", async () => {
   const development = JSON.parse(await readFile(new URL("./configs/development.json", import.meta.url), "utf8"));
-  assert.equal(fixture009RunProducts(4, development), 58724352);
-  assert.equal(fixture009RunProducts(73, development), 73 * 14681088);
-  assert.throws(() => fixture009RunProducts(74, development), /exceeds its correlation bound/);
+  assert.equal(fixture009RunProducts(4, development), 26611200);
+  assert.equal(fixture009RunProducts(161, development), 161 * 6652800);
+  assert.throws(() => fixture009RunProducts(162, development), /exceeds its correlation bound/);
 });
 
 test("ledger lines split like split-and-filter, and a line beyond the event bound is refused", () => {
@@ -206,6 +229,45 @@ test("ledger lines split like split-and-filter, and a line beyond the event boun
   assert.equal(fixture009LedgerLines("\n".repeat(1_000_000)).length, 0);
   assert.equal(fixture009LedgerLines("x\n".repeat(65536)).length, 65536);
   assert.throws(() => fixture009LedgerLines("x\n".repeat(65537)), /exceeds its event bound/);
+});
+
+test("the ledger splitter gives the same lines whatever the chunk boundaries", () => {
+  const text = "a\r\nbb\n\n\r\nccc\r\r\n\nd\re\nf\r";
+  const expected = text.split(/\r?\n/u).filter(Boolean);
+  const bytes = Buffer.from(text, "utf8");
+  for (let size = 1; size <= bytes.length; size += 1) {
+    const lines = [];
+    const splitter = createFixture009LineSplitter({ maximumLines: 10, maximumLineBytes: 8, onLine: (line) => lines.push(line) });
+    for (let start = 0; start < bytes.length; start += size) splitter.push(bytes.subarray(start, start + size));
+    splitter.end();
+    assert.deepEqual(lines, expected, `chunk size ${size}`);
+  }
+  const bounded = () => createFixture009LineSplitter({ maximumLines: 1, maximumLineBytes: 3, onLine: () => {} });
+  assert.throws(() => bounded().push(Buffer.from("abcde")), /line exceeds its byte bound/);
+  const two = bounded();
+  two.push(Buffer.from("abc\n"));
+  assert.throws(() => two.push(Buffer.from("d\n")), /exceeds its event bound/);
+  // Three bytes and a dropped carriage return fit the bound exactly.
+  const accepted = bounded();
+  accepted.push(Buffer.from("abc\r\n"));
+  accepted.end();
+  assert.throws(() => bounded().push(Buffer.from([0xff, 0x0a])), TypeError);
+});
+
+test("analysis refuses a ledger padded past its run's byte bound before reading it", async (t) => {
+  const { fixture } = await smokeRun(t, "fixture-009-padded-");
+  const rows = await readRows(fixture.output);
+  // 288 smoke events x (2,048 + 2) bytes is the bound; blank lines past it are refused by size.
+  await writeFile(path.join(fixture.output, "raw-events.jsonl"), `${rows.join("\n")}\n${"\n".repeat(288 * 2050)}`);
+  await assert.rejects(() => analyzeFixture009(fixture.output), /raw-events\.jsonl exceeds its 590400-byte bound/);
+  await assert.rejects(() => access(path.join(fixture.output, "analysis")), { code: "ENOENT" });
+});
+
+test("analysis keeps blank lines out of the ledger it checks", async (t) => {
+  const { fixture } = await smokeRun(t, "fixture-009-blank-lines-");
+  const rows = await readRows(fixture.output);
+  await writeFile(path.join(fixture.output, "raw-events.jsonl"), `\n\n${rows.join("\n\n")}\n\n`);
+  assert.equal((await analyzeFixture009(fixture.output)).decision, "diagnostic-pass");
 });
 
 test("analysis refuses events whose resource counters disagree with the frozen configuration", async (t) => {
@@ -221,6 +283,36 @@ test("analysis refuses events whose resource counters disagree with the frozen c
   await writeRows(fixture.output, forged);
   await rewriteRun(fixture.output, (run) => ({ ...run, terminal_record_sha256: previousHash }));
   await assert.rejects(() => analyzeFixture009(fixture.output), /raw event 0 breaks the frozen resource counters/);
+});
+
+test("analysis refuses arms of one episode that evaluated different observations", async (t) => {
+  const { fixture } = await smokeRun(t, "fixture-009-shared-observation-");
+  const rows = (await readRows(fixture.output)).map((row) => JSON.parse(row));
+  const qualified = rows.filter((row) => row.arm === "operator-qualified" && row.operator_family === "nominal");
+  const first = qualified[0];
+  const second = qualified.find((row) => row.estimated_lag_samples !== first.estimated_lag_samples);
+  assert.ok(second, "two nominal qualified episodes with different lags");
+  // Exchange the observation and its azimuth between the two qualified rows
+  // only; both assume the nominal operator, so each row stays valid on its own.
+  // The pairs copy from snapshots taken before either row changes.
+  for (const [target, source] of [[first, { ...second }], [second, { ...first }]]) {
+    target.estimated_lag_samples = source.estimated_lag_samples;
+    target.estimated_azimuth_deg = source.estimated_azimuth_deg;
+  }
+  let previousHash = null;
+  const forged = rows.map((row) => {
+    const body = { ...row, previous_hash: previousHash };
+    delete body.record_sha256;
+    const event = buildFixture009Event(body);
+    previousHash = event.record_sha256;
+    return JSON.stringify(event);
+  });
+  await writeRows(fixture.output, forged);
+  await rewriteRun(fixture.output, (run) => ({ ...run, terminal_record_sha256: previousHash }));
+  await assert.rejects(
+    () => analyzeFixture009(fixture.output),
+    /disagrees with its episode's shared observation/,
+  );
 });
 
 test("analysis publishes nothing when its run directory is replaced during the analysis", async (t) => {

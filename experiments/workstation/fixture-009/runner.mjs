@@ -45,12 +45,14 @@ const ARTIFACT = "fixture-009";
 const TRACK = "T4";
 const MAXIMUM_LEDGER_EVENTS = 65536;
 // The longest smoke ledger line is 928 bytes; the line bound leaves room for
-// wider numbers and binds the whole ledger read with the event bound.
+// wider numbers. With the run record's event count it also binds the ledger
+// read: that many lines of this bound, each with a carriage return and a line
+// feed. Analysis streams the ledger in chunks of LEDGER_CHUNK_BYTES.
 const MAXIMUM_LEDGER_LINE_BYTES = 2048;
-const MAXIMUM_LEDGER_BYTES = MAXIMUM_LEDGER_EVENTS * MAXIMUM_LEDGER_LINE_BYTES;
+const LEDGER_CHUNK_BYTES = 65536;
 const MAXIMUM_JSON_BYTES = 1048576;
-// The development run needs 58,724,352 correlation products (four seeds); the
-// run bound allows about eighteen times that. Each seed's own memory and
+// The development run needs 26,611,200 correlation products (four seeds); the
+// run bound allows about forty times that. Each seed's own memory and
 // product bounds are checked by validateFixture009Config.
 const MAXIMUM_RUN_CORRELATION_PRODUCTS = 1_073_741_824;
 const RUN_AUTHORITY = Object.freeze({
@@ -571,6 +573,12 @@ function runIdentity(source) {
   return Object.fromEntries(IDENTITY_KEYS.map((key) => [key, source[key]]));
 }
 
+// The run id hashes the identity fields only, so a record and its ledger agree
+// on it whatever else the record carries.
+export function fixture009RunId(record) {
+  return sha256Hex(canonical(runIdentity(record)));
+}
+
 function repositoryRelative(file) {
   return path.relative(repositoryRoot, file).replaceAll("\\", "/");
 }
@@ -593,7 +601,7 @@ function frozenRunIdentity(profile, inputs) {
 // Writes the ledger and the run record into the bound run directory, then
 // requires the directory and both files to still be the ones written.
 async function publishRun(directory, inputs, identity, executionReceipt) {
-  const runId = sha256Hex(canonical(identity));
+  const runId = fixture009RunId(identity);
   const ledger = await writeLedger(directory, inputs, runId);
   const run = {
     ...identity,
@@ -638,41 +646,116 @@ export async function executeFixture009({
   return Object.freeze({ directory, run });
 }
 
-// Yields what text.split(/\r?\n/u).filter(Boolean) would, one line at a time,
-// and refuses a line beyond the event bound before it is kept, so a ledger of
-// line breaks never builds an array of its empty lines. Each pass moves start
-// forward by at least one character, so the loop ends within text.length passes.
+// Splits ledger bytes into lines as text.split(/\r?\n/u).filter(Boolean)
+// would, one chunk at a time: a line may span chunks, a blank line is dropped
+// without being kept, a line whose bytes pass maximumLineBytes is refused
+// before it ends, and a line beyond maximumLines is refused before it is kept.
+// A line feed byte never occurs inside a multi-byte UTF-8 sequence, so each
+// line is split from the bytes first and then decoded as strict UTF-8. The
+// splitter copies what it keeps, so a caller may reuse its chunk buffer.
+export function createFixture009LineSplitter({ maximumLines, maximumLineBytes, onLine }) {
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let parts = [];
+  let pending = 0;
+  let emitted = 0;
+  const tooLong = () => new Error("Fixture 009 raw ledger line exceeds its byte bound.");
+  // One byte of room past the bound holds a carriage return that is dropped.
+  function keep(slice) {
+    if (slice.length === 0) return;
+    pending += slice.length;
+    if (pending > maximumLineBytes + 1) throw tooLong();
+    parts.push(Buffer.from(slice));
+  }
+  // A line ended by a line feed drops one carriage return, as /\r?\n/ does.
+  function close(ended) {
+    let bytes = Buffer.concat(parts, pending);
+    parts = [];
+    pending = 0;
+    if (ended && bytes.length > 0 && bytes[bytes.length - 1] === 0x0d) bytes = bytes.subarray(0, -1);
+    if (bytes.length === 0) return;
+    if (bytes.length > maximumLineBytes) throw tooLong();
+    if (emitted === maximumLines) throw new Error("Fixture 009 raw ledger exceeds its event bound.");
+    emitted += 1;
+    onLine(decoder.decode(bytes));
+  }
+  return Object.freeze({
+    // Each pass moves start past one line feed or ends the chunk, so the loop
+    // ends within chunk.length passes.
+    push(chunk) {
+      let start = 0;
+      while (start < chunk.length) {
+        const newline = chunk.indexOf(0x0a, start);
+        if (newline === -1) {
+          keep(chunk.subarray(start));
+          return;
+        }
+        keep(chunk.subarray(start, newline));
+        close(true);
+        start = newline + 1;
+      }
+    },
+    end() {
+      close(false);
+    },
+  });
+}
+
 export function fixture009LedgerLines(text) {
   const lines = [];
-  let start = 0;
-  while (start < text.length) {
-    const newline = text.indexOf("\n", start);
-    const end = newline === -1 ? text.length : newline;
-    const stop = newline !== -1 && end > start && text.charCodeAt(end - 1) === 13 ? end - 1 : end;
-    if (stop > start) {
-      if (lines.length === MAXIMUM_LEDGER_EVENTS) throw new Error("Fixture 009 raw ledger exceeds its event bound.");
-      lines.push(text.slice(start, stop));
-    }
-    start = end + 1;
-  }
+  const splitter = createFixture009LineSplitter({
+    maximumLines: MAXIMUM_LEDGER_EVENTS,
+    maximumLineBytes: Number.MAX_SAFE_INTEGER,
+    onLine: (line) => lines.push(line),
+  });
+  splitter.push(Buffer.from(text, "utf8"));
+  splitter.end();
   return lines;
 }
 
-async function readValidatedEvents(directory) {
-  const text = await readBoundedText(directory, "raw-events.jsonl", MAXIMUM_LEDGER_BYTES);
-  const lines = fixture009LedgerLines(text);
-  const events = [];
-  let previousHash = null;
-  for (let sequence = 0; sequence < lines.length; sequence += 1) {
-    if (Buffer.byteLength(lines[sequence], "utf8") > MAXIMUM_LEDGER_LINE_BYTES) {
-      throw new Error("Fixture 009 raw ledger line exceeds its byte bound.");
+// Streams the ledger: its hash and every line check run chunk by chunk, so
+// memory holds one chunk, one open line and the events kept, which the
+// splitter caps at maximumEvents. A file larger than maximumEvents lines of
+// the line bound is refused before any byte is read.
+async function readValidatedEvents(directory, maximumEvents) {
+  const name = "raw-events.jsonl";
+  const maximumBytes = maximumEvents * (MAXIMUM_LEDGER_LINE_BYTES + 2);
+  const changed = () => new Error(`Fixture 009 ${name} changed while it was read.`);
+  const { handle, information } = await openRegularFile(directory, name);
+  try {
+    if (information.size > maximumBytes) throw new Error(`Fixture 009 ${name} exceeds its ${maximumBytes}-byte bound.`);
+    const events = [];
+    let previousHash = null;
+    const splitter = createFixture009LineSplitter({
+      maximumLines: maximumEvents,
+      maximumLineBytes: MAXIMUM_LEDGER_LINE_BYTES,
+      onLine: (line) => {
+        const event = JSON.parse(line);
+        assertFixture009Event(event, { previousHash, sequence: events.length });
+        previousHash = event.record_sha256;
+        events.push(event);
+      },
+    });
+    const hash = createHash("sha256");
+    const buffer = Buffer.alloc(LEDGER_CHUNK_BYTES);
+    // Every read either adds a byte or ends the file, and a read past the size
+    // the file had when opened is refused, so the loop ends within size + 1 reads.
+    let total = 0;
+    while (total <= information.size) {
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, total);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > information.size) throw changed();
+      const chunk = buffer.subarray(0, bytesRead);
+      hash.update(chunk);
+      splitter.push(chunk);
     }
-    const event = JSON.parse(lines[sequence]);
-    assertFixture009Event(event, { previousHash, sequence });
-    previousHash = event.record_sha256;
-    events.push(event);
+    splitter.end();
+    if (total !== information.size) throw changed();
+    assertUnchangedFile(information, await handle.stat(), name);
+    return { events, previousHash, rawSha256: hash.digest("hex") };
+  } finally {
+    await handle.close();
   }
-  return { events, previousHash, rawSha256: sha256Hex(text) };
 }
 
 function assertRunAuthority(run) {
@@ -686,7 +769,7 @@ function assertRunMatchesLedger(run, raw) {
   if (
     run.artifact !== ARTIFACT
     || run.track !== TRACK
-    || run.run_id !== sha256Hex(canonical(runIdentity(run)))
+    || run.run_id !== fixture009RunId(run)
     || run.run_id !== raw.events[0]?.run_id
     || run.total_events !== raw.events.length
     || run.terminal_record_sha256 !== raw.previousHash
@@ -696,9 +779,16 @@ function assertRunMatchesLedger(run, raw) {
 
 // Event i must be seed i / (opportunities x arms), episode (i / arms) within
 // that seed, arm i mod arms: the order writeLedger produces, derived from the
-// frozen seeds, configuration and arm list of the run identity.
+// frozen seeds, configuration and arm list of the run identity. The seed list
+// must be free of repeats, as execution requires, or the same deterministic
+// episodes would be counted twice.
 function assertFrozenPopulation(run, events) {
-  if (!Array.isArray(run.seeds) || !run.seeds.every(isSeed) || canonical(run.arms) !== canonical(FIXTURE_009_ARMS)) {
+  if (
+    !Array.isArray(run.seeds)
+    || !run.seeds.every(isSeed)
+    || new Set(run.seeds).size !== run.seeds.length
+    || canonical(run.arms) !== canonical(FIXTURE_009_ARMS)
+  ) {
     throw new Error("Fixture 009 run identity names an invalid seed list or arm list.");
   }
   validateFixture009Config(run.config);
@@ -714,7 +804,40 @@ function assertFrozenPopulation(run, events) {
     || event.arm !== FIXTURE_009_ARMS[index % armCount]
   ));
   if (misplaced !== -1) throw new Error(`Fixture 009 raw event ${misplaced} breaks the frozen episode order.`);
+  assertSharedObservations(events);
   assertFrozenResources(run.config, events);
+}
+
+// The fields one episode's observation gives every arm; the decision fields
+// (calibration_used, assumed_*, estimated_azimuth_deg, abstained) stay
+// arm-specific. eventBody writes these once per episode for all arms.
+const SHARED_OBSERVATION_FIELDS = Object.freeze([
+  "operator_family",
+  "true_operator_version",
+  "true_lag_samples",
+  "true_azimuth_deg",
+  "estimated_lag_samples",
+  "sample_rate_hz",
+  "decision_s",
+  "calibration_receipt_s",
+  "samples_per_channel",
+  "channels",
+  "lag_evaluations",
+]);
+
+// Each arm of an episode must have evaluated the same observation, so no arm
+// can be scored on another episode's lag while every per-family metric stays
+// the same. The order check has already put the arms of one episode next to
+// each other, in FIXTURE_009_ARMS order.
+function assertSharedObservations(events) {
+  const armCount = FIXTURE_009_ARMS.length;
+  const differing = events.findIndex((event, index) => {
+    const first = events[index - (index % armCount)];
+    return SHARED_OBSERVATION_FIELDS.some((field) => event[field] !== first[field]);
+  });
+  if (differing !== -1) {
+    throw new Error(`Fixture 009 raw event ${differing} disagrees with its episode's shared observation.`);
+  }
 }
 
 // Every arm must have spent exactly the frozen configuration's resources, so
@@ -801,17 +924,28 @@ function computeChecks(metrics, thresholds) {
   };
 }
 
-// Reads the run record and the ledger through the bound run directory and
-// requires that directory to still stand at its path once both are read.
-// When the caller published the run itself, the record read must be that run.
+// The ledger may hold at most the events the run record's seeds and
+// configuration produce, so analysis keeps no more than that; a record too
+// damaged to name them bounds nothing and is refused before the ledger is
+// read. assertFrozenPopulation checks the seeds and the order afterwards.
+function ledgerEventBound(run) {
+  if (!Array.isArray(run?.seeds)) {
+    throw new Error("Fixture 009 run identity names an invalid seed list or arm list.");
+  }
+  validateFixture009Config(run.config);
+  return fixture009EventCount(run.seeds.length, run.config.opportunities_per_seed);
+}
+
+// Reads the run record, then the ledger it bounds, through the bound run
+// directory and requires that directory to still stand at its path once both
+// are read. When the caller published the run itself, the record read must be
+// that run.
 async function analyseBound(
   directory,
   { executionEnvironment = process.env, executionRuntime = process, published = null } = {},
 ) {
-  const [run, raw] = await Promise.all([
-    loadJson(directory, "run.json"),
-    readValidatedEvents(directory),
-  ]);
+  const run = await loadJson(directory, "run.json");
+  const raw = await readValidatedEvents(directory, ledgerEventBound(run));
   await assertBound(directory);
   if (published !== null && canonical(run) !== canonical(published)) {
     throw new Error("Fixture 009 analysed run is not the run this command published.");

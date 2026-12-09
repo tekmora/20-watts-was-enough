@@ -57,9 +57,15 @@ The runner bounds its inputs and outputs. A profile above 65,536 events is
 refused before any file is written. So is a configuration whose seed would
 keep more than 64 MiB of channel samples alive, half the smoke memory budget
 in `../manifests/fixture-009.json`, or sum more than 134,217,728 correlation
-products, and a run above 1,073,741,824 products. Ledger lines are limited to
-2,048 bytes, counted without building an array of empty lines, and JSON
-inputs to 1 MiB. Each input is opened without following a symbolic
+products, and a run above 1,073,741,824 products. So is a configuration whose
+correlation search reaches beyond the aperture of any registered operator, so
+every arm can turn every estimate into an azimuth. Analysis reads the run
+record first and keeps at most the events its seeds and configuration
+produce: it refuses a ledger larger than that many lines of 2,048 bytes with
+their line breaks, then streams the ledger in 64 KiB chunks, hashing and
+checking each line as it arrives, so blank lines cost no memory and a longer
+line or an event beyond that count is refused before it is kept. JSON inputs
+are limited to 1 MiB. Each input is opened without following a symbolic
 link, then checked through the open descriptor: it must be a regular file,
 still named by its path, and unchanged in size, inode and times while it is
 read. An output path that passes through a symbolic link or resolves outside
@@ -97,8 +103,11 @@ record it published to its analysis and validation, which refuse any other
 record before writing. Files are created exclusively, so an existing file is
 never replaced. The summary is
 written under a private name, synced and then linked into place, so an
-interrupted analysis never leaves a partial `summary.json`; the private name
-is removed on every path, failure included.
+interrupted analysis never leaves a partial `summary.json`: it is either
+absent or complete. The private name is removed on every path the process
+survives, failure included; a process killed between creating and removing
+it leaves that private file in `analysis/`, and a retry writes under a new
+private name.
 
 The diagnostic passes only when all six checks in `runner.mjs` hold:
 
@@ -114,9 +123,11 @@ The diagnostic passes only when all six checks in `runner.mjs` hold:
 The `smoke` profile runs the first two development seeds with 48 episodes
 each (288 events); the `development` profile runs all four seeds with 192
 episodes each (2,304 events). Both render 1,024 samples per channel at
-48 kHz, true lags within ±12 samples, a correlation search over ±40 samples,
-sensor noise of standard deviation 0.1 against a unit-variance source, and a
-late calibration record 1 s after the decision.
+48 kHz, true lags within ±12 samples, a correlation search over ±17 samples
+(the widest lag every registered operator's aperture admits: 0.12 m at 10 °C
+spans 17.08 samples at 48 kHz), sensor noise of standard deviation 0.1
+against a unit-variance source, and a late calibration record 1 s after the
+decision.
 
 ## Run from source
 
@@ -130,9 +141,14 @@ npm run workstation:fixture-009 -- analyze --output experiments/workstation/runs
 npm run workstation:fixture-009 -- validate --output experiments/workstation/runs/fixture-009-development
 ```
 
-Every output is `NO_RESULT` and `claim_eligible: false`. The fixture is
-distributed as source only: the runner refuses to start inside an experiment
-container image.
+Every run is `NO_RESULT`. `run.json` and `analysis/summary.json` record
+`claim_eligible: false` and `scientific_result: false`, and `prepare`, `run`
+and `analyze` print records that carry `claim_eligible: false`. `smoke` and
+`validate` print only `valid`, `run_id` and `decision`. `validate` checks that
+the stored summary is reproduced from the raw events, so `valid: true` does
+not mean `decision: "diagnostic-pass"`; `analyze` and `smoke` fail on
+`diagnostic-fail`. The fixture is distributed as source only: the runner
+refuses to start inside an experiment container image.
 
 ## Limits
 
