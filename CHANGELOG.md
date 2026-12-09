@@ -118,6 +118,15 @@ the exact diff; this file records why the project changed.
   carries the fix. Decision 0137 records the renewal and supersedes the end
   day of decision 0136 item 5.
 
+- Drop the declared-verify npm skip instead of renewing it a fifth time:
+  `make verify-all` runs `npm run check`, `npm run test` and `npm run build`
+  directly again, and `scripts/declared-verify-npm.mjs` and the
+  `declaredVerify` entry of `scripts/dated-exceptions.json` are gone. The
+  pinned engine reports the gate's declared-verify stage not applicable here
+  because the repository tracks a `go.mod`, and nothing sets the stage
+  variable the script read, so the skip changed no outcome
+  ([Decision 0138](decisions/0138-drop-the-declared-verify-skip.md)).
+
 ### Security
 
 - Update three npm packages. cross-spawn 7.0.6 under eslint moves to 7.1.2
