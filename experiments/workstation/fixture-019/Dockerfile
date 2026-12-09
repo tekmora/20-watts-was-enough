@@ -33,12 +33,16 @@ COPY . /workspace/
 # trixie-security's 1.5.7+dfsg-1+deb13u1 until the base digest includes the fix.
 # It also ships libssl3t64 and openssl-provider-legacy 3.5.7-1~deb13u3 with CVE-2026-107494 and
 # CVE-2026-124709. Reject versions below trixie-security's 3.5.10-1~deb13u1 the same way.
+# The pinned base also ships libc6 and libc-bin 2.41-12+deb13u4 with CVE-2026-136270;
+# reject versions below trixie-security's 2.41-12+deb13u6 the same way.
 RUN set -eu; \
     apt-get update -qq; \
-    apt-get install -y --no-install-recommends zlib1g libzstd1 libssl3t64 openssl-provider-legacy; \
+    apt-get install -y --no-install-recommends zlib1g libzstd1 libssl3t64 openssl-provider-legacy libc6 libc-bin; \
     dpkg --compare-versions "$(dpkg-query --show --showformat='${Version}' libzstd1)" ge '1.5.7+dfsg-1+deb13u1'; \
     dpkg --compare-versions "$(dpkg-query --show --showformat='${Version}' libssl3t64)" ge '3.5.10-1~deb13u1'; \
     dpkg --compare-versions "$(dpkg-query --show --showformat='${Version}' openssl-provider-legacy)" ge '3.5.10-1~deb13u1'; \
+    dpkg --compare-versions "$(dpkg-query --show --showformat='${Version}' libc6)" ge '2.41-12+deb13u6'; \
+    dpkg --compare-versions "$(dpkg-query --show --showformat='${Version}' libc-bin)" ge '2.41-12+deb13u6'; \
     rm -rf /var/lib/apt/lists/*; \
     test "$(cat .experiment-artifact)" = "fixture-019"; \
     test "$(cat .experiment-runner)" = "experiments/workstation/fixture-019/runner.mjs"; \
