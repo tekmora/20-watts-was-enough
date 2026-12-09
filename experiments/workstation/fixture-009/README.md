@@ -1,0 +1,98 @@
+# Fixture 009 workstation harness
+
+This is the first executable track of
+[Fixture F-009](../../fixtures/009-operator-qualified-active-acoustic-inference.md):
+track T4 (audit experiment E-ACOUSTIC-04), localization under an observation-
+operator shift. It is **smoke-ready**, not a workstation result.
+
+The generator renders a free-field, far-field scene for a two-microphone pair.
+A white Gaussian source reaches the left microphone an integer number of
+samples before the right one (the true lag), and each channel adds independent
+sensor noise. Each episode belongs to one of three operator families:
+
+| Family | True operator | Calibration record |
+| --- | --- | --- |
+| `nominal` | the development pair: 0.200 m spacing, 20 °C air | received before the decision |
+| `shifted-recorded` | one of three registered shifted pairs (0.150 m at 35 °C, 0.250 m at 0 °C, 0.120 m at 10 °C) | received before the decision |
+| `shifted-late-record` | one of the same shifted pairs | received after the decision |
+
+Every arm receives the same delay estimate: the lag in samples that maximizes
+the unweighted cross-correlation of the two channels over ±`max_lag_samples`,
+the identity-weighted case of generalized cross-correlation
+([C-1086](../../../research/claims.md#c-1086)). The arms differ only in which
+operator converts that lag to an azimuth,
+$\theta = \arcsin\!\bigl(\ell\,c(T)/(d\,f_s)\bigr)$, with lag $\ell$ in
+samples, spacing $d$ in metres, sample rate $f_s$ in hertz and the dry-air
+speed of sound $c(T) = 331.3\sqrt{1 + T/273.15}$ m/s at air temperature $T$ in
+°C. The generator and every arm use this one law, so the diagnostic does not
+depend on its accuracy for real air.
+
+1. `stale-operator-point` converts with the nominal operator and never reads
+   the calibration record. It is the required negative control: its azimuth
+   error must appear on shifted episodes and vanish on nominal ones.
+2. `calibrated-cross-correlation` is the mature null for this track. It
+   converts with the episode's calibration record when that record was
+   received before the decision, and abstains otherwise.
+3. `operator-qualified` stands where the proposed composition would sit. It
+   receives exactly the same evidence and must match the mature null, not
+   outperform it.
+
+The event contract (`contract.mjs`) refuses a decision that used a
+calibration record received after the decision, a calibrated decision that
+assumes any operator other than the recorded one, an azimuth that does not
+follow exactly from the stated lag and operator, an assumed operator that
+disagrees with the registry, and a decision time other than the capture
+length (`samples_per_channel / sample_rate_hz`). Raw events form an exact
+SHA-256 chain; analysis is rebuilt from that ledger and refuses altered
+records, a run record that disagrees with the ledger, and an edited summary.
+
+The diagnostic passes only when all six checks in `runner.mjs` hold:
+
+| Check | Condition |
+| --- | --- |
+| `delay_estimator_recovers_true_lag` | at least 99 % of episodes in every arm have estimated lag equal to true lag |
+| `negative_control_exposes_operator_shift` | stale arm: mean absolute azimuth error on `shifted-recorded` at least 2°, maximum on `nominal` at most 0.5° |
+| `calibrated_null_localizes_receipted_operators` | calibrated arm: no abstention and maximum error at most 0.5° on `nominal` and `shifted-recorded` |
+| `late_calibration_forces_abstention` | both calibrated arms abstain on every `shifted-late-record` episode |
+| `complete_mature_null_matches_proposed_composition` | operator-qualified metrics equal the calibrated null's exactly: **zero artificial advantage** |
+| `equal_evidence_accounting` | equal sample and correlation counts in all three arms, equal calibration-record use in the two calibrated arms |
+
+The `smoke` profile runs the first two development seeds with 48 episodes
+each (288 events); the `development` profile runs all four seeds with 192
+episodes each (2,304 events). Both render 1,024 samples per channel at
+48 kHz, true lags within ±12 samples, a correlation search over ±40 samples,
+sensor noise of standard deviation 0.1 against a unit-variance source, and a
+late calibration record 1 s after the decision.
+
+## Run from source
+
+Run from the repository root:
+
+```bash
+npm run workstation:fixture-009 -- prepare --profile smoke
+npm run workstation:fixture-009 -- smoke --profile smoke --output experiments/workstation/runs/fixture-009-smoke
+npm run workstation:fixture-009 -- run --profile development --output experiments/workstation/runs/fixture-009-development
+npm run workstation:fixture-009 -- analyze --output experiments/workstation/runs/fixture-009-development
+npm run workstation:fixture-009 -- validate --output experiments/workstation/runs/fixture-009-development
+```
+
+Every output is `NO_RESULT` and `claim_eligible: false`. The fixture is
+distributed as source only: the runner refuses to start inside an experiment
+container image.
+
+## Limits
+
+The renderer is deliberately minimal: integer-sample delays only, one source,
+no reverberation, room, HRTF, head motion, front/back ambiguity, clock drift or
+microphone fault, and Gaussian noise at one level. Only the unweighted
+cross-correlation estimator is implemented; PHAT weighting, SRP,
+delay-and-sum, MVDR, MUSIC/ESPRIT and tracking (the rest of null stack B2) are
+absent. The development seeds and the three shifted operators are visible, no
+confirmation or held-out pack is sealed, and there is no physical capture or
+calibration chain. No energy is measured or modeled. No output can promote
+C-1086 or C-1098.
+
+Tracks T1–T3 and T5–T9 have no harness yet. T1, T2, T5, T6 and T7 need a
+calibrated front end, rendered rooms or masker corpora beyond this renderer;
+T3 and T8 need an emission and receiver-action simulator with exposure
+accounting; T9 depends on the other eight tracks.

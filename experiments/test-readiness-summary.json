@@ -56,7 +56,7 @@
   "artifacts": {
     "total": 49,
     "protocolComplete": 49,
-    "smokeReady": 12,
+    "smokeReady": 13,
     "workstationReady": 0,
     "items": [
       {
@@ -545,11 +545,69 @@
         "linkedClaims": 46,
         "protocolComplete": true,
         "missingFacets": [],
-        "executionReadiness": "absent",
+        "executionReadiness": "smoke-ready",
         "executionReady": false,
-        "executionManifest": null,
-        "executionClaims": [],
-        "promotionChecks": []
+        "executionManifest": "experiments/workstation/manifests/fixture-009.json",
+        "executionClaims": [
+          "C-1086",
+          "C-1098"
+        ],
+        "promotionChecks": [
+          {
+            "id": "execution-claim-scope",
+            "label": "Explicit execution-track claim scope",
+            "passed": true,
+            "detail": "execution track is limited to C-1086, C-1098"
+          },
+          {
+            "id": "full-profile",
+            "label": "Frozen full profile",
+            "passed": true,
+            "detail": "data.full_profile schema 1, development identity, opportunities_per_seed workload cardinality, direct SHA-256, and any declared embedded seed/config hashes match repository files"
+          },
+          {
+            "id": "full-tests",
+            "label": "Full experiment-path tests",
+            "passed": true,
+            "detail": "implementation.full_tests is part of the workstation suite executed by npm test"
+          },
+          {
+            "id": "hash-chain",
+            "label": "Corruption-evident output ledger",
+            "passed": false,
+            "detail": "outputs.hash_chain must be wired through a tested ledger implementation"
+          },
+          {
+            "id": "resume",
+            "label": "Deterministic resume",
+            "passed": false,
+            "detail": "resume must declare an existing module/test and be integrated by the runner"
+          },
+          {
+            "id": "energy-provider",
+            "label": "Measured-energy or explicit non-energy boundary",
+            "passed": false,
+            "detail": "energy provider config/module/test and frozen hash must enforce measured energy, or a non-energy claim must explicitly forbid energy conclusions"
+          },
+          {
+            "id": "confirmation-seeds",
+            "label": "Frozen confirmation seeds",
+            "passed": false,
+            "detail": "seeds.confirmation is explicitly pending the implementation/pilot freeze and has no sealed reveal"
+          },
+          {
+            "id": "held_out-seeds",
+            "label": "Frozen held-out seeds",
+            "passed": false,
+            "detail": "seeds.held_out is explicitly pending the implementation/pilot freeze and has no sealed reveal"
+          },
+          {
+            "id": "promotion-evidence",
+            "label": "Strict recomputed promotion evidence",
+            "passed": false,
+            "detail": "strict promotion evidence is pending and no claim-eligible bundle exists"
+          }
+        ]
       },
       {
         "id": "fixture-010",

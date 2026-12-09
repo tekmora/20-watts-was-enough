@@ -1,0 +1,100 @@
+{
+  "schema": 1,
+  "artifact": "fixture-009",
+  "readiness": "smoke-ready",
+  "distribution": {
+    "state": "source-only",
+    "runtime_class": "node-source",
+    "authority": "NO_RESULT"
+  },
+  "command": {
+    "prepare": "node experiments/workstation/fixture-009/runner.mjs prepare --profile smoke",
+    "smoke": "node experiments/workstation/fixture-009/runner.mjs smoke --profile smoke --output <run-directory>",
+    "run": "node experiments/workstation/fixture-009/runner.mjs run --profile development --output <run-directory>",
+    "analyze": "node experiments/workstation/fixture-009/runner.mjs analyze --output <run-directory>",
+    "validate": "node experiments/workstation/fixture-009/runner.mjs validate --output <run-directory>"
+  },
+  "environment": {
+    "runtime": "Node.js 26.13.0 on a little-endian CPU; binary64 arithmetic only",
+    "lockfiles": ["package-lock.json"]
+  },
+  "hardware": {
+    "smoke": {
+      "cpu": "one ordinary CPU thread or more",
+      "memory_bytes": 134217728,
+      "disk_bytes": 52428800,
+      "energy": "not measured or modeled; energy conclusions forbidden"
+    },
+    "workstation": {
+      "cpu": "ordinary CPU plus calibrated two-or-more-channel acoustic capture with a shared sample clock; no workstation claim is registered",
+      "memory_bytes": 1073741824,
+      "disk_bytes": 1073741824,
+      "energy": "not applicable to this development smoke slice; energy conclusions forbidden"
+    }
+  },
+  "seeds": {
+    "development": "experiments/workstation/fixture-009/seeds/development.json",
+    "confirmation": "experiments/workstation/fixture-009/seeds/confirmation.commit.json",
+    "held_out": "experiments/workstation/fixture-009/seeds/held-out.commit.json"
+  },
+  "data": {
+    "generator": "experiments/workstation/fixture-009/generator.mjs",
+    "full_profile": "experiments/workstation/fixture-009/configs/development.json",
+    "full_profile_sha256": "903def0c0a1e7b4746617a7a85c30e1855ad6fe820d7cf6553c6a118c46dff95",
+    "external": []
+  },
+  "outputs": {
+    "directory": "experiments/workstation/runs/fixture-009-*",
+    "schema": "experiments/workstation/fixture-009/output.schema.json",
+    "execution_receipt": "run.json#execution_receipt (experiment.execution-receipt.v1; NO_RESULT; source execution only)",
+    "append_only": true,
+    "hash_chain": true
+  },
+  "implementation": {
+    "entrypoint": "experiments/workstation/fixture-009/runner.mjs",
+    "tests": [
+      "experiments/workstation/fixture-009/contract.test.mjs",
+      "experiments/workstation/fixture-009/generator.test.mjs",
+      "experiments/workstation/fixture-009/runner.test.mjs"
+    ],
+    "full_tests": [
+      "experiments/workstation/fixture-009/contract.test.mjs",
+      "experiments/workstation/fixture-009/generator.test.mjs",
+      "experiments/workstation/fixture-009/runner.test.mjs"
+    ],
+    "execution_claims": ["C-1086", "C-1098"]
+  },
+  "energy": {
+    "mode": "not-measured",
+    "required": false,
+    "applicability": "not-applicable-to-scoped-claim",
+    "energy_conclusion_allowed": false,
+    "scope_binding": "fixture-009.c-1086.c-1098.t4-development-smoke.non-energy.v1",
+    "not_applicable_reason": "T4 smoke validation records synthetic lag, azimuth error, abstention and deterministic sample and correlation counters only; it has no joule, watt, carbon, or energy-efficiency endpoint."
+  },
+  "resume": {
+    "supported": false
+  },
+  "promotion_evidence": {
+    "status": "pending",
+    "evidence_path": "experiments/workstation/promotion/fixture-009/evidence.json",
+    "promotion_validation_receipt_path": "experiments/workstation/promotion/fixture-009/promotion-validation.launch-receipt.json",
+    "run_directory": "experiments/workstation/runs/fixture-009-confirmation",
+    "release_root": "experiments/workstation/releases/fixture-009",
+    "release_path": "experiments/workstation/releases/fixture-009/confirmation.release.json",
+    "energy_assignments_path": "experiments/workstation/runs/fixture-009-confirmation/non-energy-boundary.json",
+    "disjoint_seed_pack_paths": [
+      "experiments/workstation/fixture-009/seeds/held-out.commit.json"
+    ],
+    "protocol_eligibility": {
+      "status": "blocked",
+      "protocol_version": "F-009/T4-development-smoke-v1",
+      "claim_scope": ["C-1086", "C-1098"],
+      "blockers": [
+        "Only a free-field, integer-lag, two-microphone renderer and an unweighted cross-correlation delay estimator are implemented; PHAT and the other B2 nulls, HRTFs, rooms, motion and fractional delays are absent.",
+        "The operator-qualified arm uses the calibrated null's decision rule and is a leakage and accounting check, not an F9 composition.",
+        "No confirmation or held-out seed, commitment, release, statistical adjudication, physical capture, or promotion evidence exists."
+      ]
+    }
+  }
+}

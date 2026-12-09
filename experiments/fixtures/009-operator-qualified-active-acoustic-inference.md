@@ -2,6 +2,8 @@
 
 - **Status:** hostile cross-candidate benchmark fixture; no new principle or
   candidate
+- **Executable slice:**
+  [T4 operator-shift localization smoke harness](../workstation/fixture-009/README.md)
 - **Primary owners:** [Candidate 002](../candidates/002-multiscale-context-broadcast.md),
   [Candidate 006](../candidates/006-reversible-physical-skill.md),
   [Candidate 007](../candidates/007-endogenous-observation-surveillance.md),
@@ -332,8 +334,14 @@ when any relevant condition fires:
 A pass refines only the owner candidates on the literal tracks passed. It does
 not create another principle or candidate.
 
-## Harness status
+## Executable slice
 
-Blocked by: not-built.
-
-The Sealed scene and operator generator section specifies the source and scene families, which a deterministic renderer can produce for a smoke harness; no generator, runner or tests exist yet. Confirmatory runs also need physical sites and calibrated acoustic front ends.
+The [T4 operator-shift localization smoke harness](../workstation/fixture-009/README.md)
+and its [smoke-ready manifest](../workstation/manifests/fixture-009.json)
+implement one deterministic development slice of T4: a free-field,
+integer-lag, two-microphone renderer with nominal, shifted and late-recorded
+operators, a stale-operator negative control, an unweighted cross-correlation
+null with receipt-time-qualified calibration, and an operator-qualified arm
+that must match that null. Every output stays `NO_RESULT`. Tracks T1–T3 and
+T5–T9, the remaining B0–B7 nulls, sealed packs, physical sites and calibrated
+acoustic front ends are not implemented.

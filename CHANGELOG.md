@@ -7,6 +7,14 @@ the exact diff; this file records why the project changed.
 
 ### Added
 
+- Add the F-009 T4 (E-ACOUSTIC-04) public-development smoke harness: a
+  free-field, integer-lag, two-microphone renderer with nominal, shifted and
+  late-recorded operators, a stale-operator negative control, an unweighted
+  cross-correlation null that abstains without a calibration record received
+  before the decision, and an operator-qualified arm that must match that null.
+  Every summary stays `NO_RESULT`; tracks T1–T3 and T5–T9 remain without a
+  harness (#235).
+
 - Add the generated [Stage-0 condition report](research/stage0-conditions.md):
   per adoption-matrix mechanism, the state of each of the seven Stage-0
   conditions of the research roadmap, with evidence links and inventory

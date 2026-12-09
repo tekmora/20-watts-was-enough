@@ -85,7 +85,7 @@ appear on the claim side, 1165 on the document side, and
 
 There are 49 experiment artifacts: 49
 pass the written-protocol gate, a validated smoke harness exists for
-12, and 0 pass the full execution gate.
+13, and 0 pass the full execution gate.
 Smoke readiness verifies deterministic plumbing but cannot promote a claim.
 
 | Artifact | Directly related claims | Protocol status | Execution status | Harness |
@@ -118,7 +118,7 @@ Smoke readiness verifies deterministic plumbing but cannot promote a claim.
 | [fixture-006](fixtures/006-representative-adaptive-performance.md) | 44 | complete description | not executable | none; not yet built |
 | [fixture-007](fixtures/007-operator-qualified-optical-inference.md) | 33 | complete description | smoke-ready; not executable | workstation harness |
 | [fixture-008](fixtures/008-mission-profile-qualified-device-reliability.md) | 52 | complete description | not executable | none; blocked by hardware |
-| [fixture-009](fixtures/009-operator-qualified-active-acoustic-inference.md) | 46 | complete description | not executable | none; not yet built |
+| [fixture-009](fixtures/009-operator-qualified-active-acoustic-inference.md) | 46 | complete description | smoke-ready; not executable | workstation harness |
 | [fixture-010](fixtures/010-boundary-qualified-physical-computation.md) | 56 | complete description | not executable | none; blocked by hardware |
 | [fixture-011](fixtures/011-operator-qualified-active-chemical-sensing.md) | 55 | complete description | not executable | none; blocked by hardware |
 | [fixture-012](fixtures/012-layout-randomized-performance-inference.md) | 3 | complete description | smoke-ready; not executable | workstation harness |
@@ -150,7 +150,7 @@ Smoke readiness verifies deterministic plumbing but cannot promote a claim.
   in an existing artifact but lack an exact traceability or test track.
 - 0 claims reach only a partial description.
   The missing facets are concentrated in no artifact.
-- 12 artifact(s) have a validated smoke manifest and
+- 13 artifact(s) have a validated smoke manifest and
   deterministic harness. They remain non-executable for claim coverage until
   confirmation seeds, held-out generators, complete analysis, resume and
   corruption checks, and measured-energy instrumentation satisfy the
