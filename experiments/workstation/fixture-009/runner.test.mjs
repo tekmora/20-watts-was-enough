@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { cpSync, renameSync } from "node:fs";
+import { cpSync, mkdirSync, renameSync, symlinkSync } from "node:fs";
 import { access, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -9,9 +10,9 @@ import { createAjv } from "../lib/ajv.mjs";
 import { buildFixture009Event } from "./contract.mjs";
 import {
   analyzeFixture009,
-  anchorDirectory,
-  assertAnchored,
+  assertBound,
   assertUnchangedFile,
+  bindDirectory,
   executeFixture009,
   fixture009EventCount,
   fixture009LedgerLines,
@@ -29,6 +30,23 @@ import {
   releaseEnvironment,
   temporaryOutput,
 } from "../lib/runner-test-helpers.mjs";
+
+const fsPromises = createRequire(import.meta.url)("node:fs/promises");
+
+// Replaces one node:fs/promises function for the duration of body;
+// syncBuiltinESMExports carries the change to the runner's static imports, and
+// the finally block restores the original for every later test.
+async function withHooked(name, wrap, body) {
+  const original = fsPromises[name];
+  fsPromises[name] = wrap(original);
+  syncBuiltinESMExports();
+  try {
+    return await body();
+  } finally {
+    fsPromises[name] = original;
+    syncBuiltinESMExports();
+  }
+}
 
 // Cleanup is registered before any run starts, so a throw during setup, or a
 // later failed setup in the same test, still removes every scratch output.
@@ -226,6 +244,54 @@ test("analysis publishes nothing when its run directory is replaced during the a
   await assert.rejects(() => access(path.join(moved, "analysis")), { code: "ENOENT" });
 });
 
+test("a parent swapped to a link during the ledger write leaves no file outside the repository", async (t) => {
+  const fixture = await scratchOutput(t, "fixture-009-parent-swap-");
+  const outside = await mkdtemp(path.join(os.tmpdir(), "fixture-009-swap-outside-"));
+  t.after(() => cleanupSymlinkFixture({ outside }));
+  const parent = path.join(fixture.parent, "a");
+  const moved = path.join(fixture.parent, "a-moved");
+  let swapped = false;
+  // The run directory exists and is verified when the ledger is opened: the
+  // swap happens between that check and the create, the window a path-based
+  // create would follow out of the repository.
+  const swapThenOpen = (open) => (file, ...rest) => {
+    if (!swapped && String(file).endsWith("raw-events.jsonl")) {
+      swapped = true;
+      renameSync(parent, moved);
+      mkdirSync(path.join(outside, "run"));
+      symlinkSync(outside, parent, "junction");
+    }
+    return open(file, ...rest);
+  };
+  await withHooked("open", swapThenOpen, () => assert.rejects(
+    () => executeFixture009({ profile: "smoke", output: path.join(parent, "run") }),
+    /changed during the run/,
+  ));
+  assert.equal(swapped, true);
+  assert.deepEqual(await readdir(path.join(outside, "run")), []);
+  await access(path.join(moved, "run", "raw-events.jsonl"));
+});
+
+test("run and analysis refuse by name where /proc/self/fd is absent", async (t) => {
+  const { fixture } = await smokeRun(t, "fixture-009-no-descriptors-");
+  const other = await scratchOutput(t, "fixture-009-no-descriptors-run-");
+  const absent = (stat) => (file, ...rest) => {
+    if (String(file).startsWith("/proc/self/fd/")) {
+      return Promise.reject(Object.assign(new Error(`ENOENT: ${file}`), { code: "ENOENT" }));
+    }
+    return stat(file, ...rest);
+  };
+  await withHooked("stat", absent, async () => {
+    await assert.rejects(
+      () => executeFixture009({ profile: "smoke", output: other.output }),
+      /through \/proc\/self\/fd, which this platform lacks/,
+    );
+    await assert.rejects(() => analyzeFixture009(fixture.output), /through \/proc\/self\/fd, which this platform lacks/);
+  });
+  await assert.rejects(() => access(other.output), { code: "ENOENT" });
+  await assert.rejects(() => access(path.join(fixture.output, "analysis")), { code: "ENOENT" });
+});
+
 test("analysis refuses a run record that claims result authority", async (t) => {
   const { fixture } = await smokeRun(t, "fixture-009-authority-");
   await rewriteRun(fixture.output, (run) => ({ ...run, claim_eligible: true }));
@@ -280,39 +346,46 @@ test("analysis refuses a run record that is a symbolic link, even to identical b
 
 test("a JSON write that fails leaves no temporary file, and a retry publishes", async (t) => {
   const fixture = await scratchOutput(t, "fixture-009-temporary-");
+  const bound = await bindDirectory(fixture.parent);
+  t.after(() => bound.handle.close());
   const file = path.join(fixture.parent, "summary.json");
-  await assert.rejects(() => writeJsonStable(file, { value: 1n }), TypeError);
+  await assert.rejects(() => writeJsonStable(bound, "summary.json", { value: 1n }), TypeError);
   assert.deepEqual(await readdir(fixture.parent), []);
-  assert.notEqual(await writeJsonStable(file, { value: 1 }), null);
-  assert.equal(await writeJsonStable(file, { value: 1 }), null);
-  await assert.rejects(() => writeJsonStable(file, { value: 2 }), /non-identical summary\.json/);
+  assert.notEqual(await writeJsonStable(bound, "summary.json", { value: 1 }), null);
+  assert.equal(await writeJsonStable(bound, "summary.json", { value: 1 }), null);
+  await assert.rejects(() => writeJsonStable(bound, "summary.json", { value: 2 }), /non-identical summary\.json/);
   assert.deepEqual(await readdir(fixture.parent), ["summary.json"]);
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")), { value: 1 });
 });
 
-test("an anchored output refuses a replaced file, a replaced directory, and a link", async (t) => {
-  const fixture = await scratchOutput(t, "fixture-009-anchor-");
-  const outside = await mkdtemp(path.join(os.tmpdir(), "fixture-009-anchor-outside-"));
+test("a bound output refuses a replaced file, a replaced directory, and a link", async (t) => {
+  const fixture = await scratchOutput(t, "fixture-009-bound-");
+  const outside = await mkdtemp(path.join(os.tmpdir(), "fixture-009-bound-outside-"));
   t.after(() => cleanupSymlinkFixture({ outside }));
-  const directory = path.join(fixture.parent, "anchored");
+  const directory = path.join(fixture.parent, "bound");
+  const moved = path.join(fixture.parent, "moved");
   const file = path.join(directory, "kept.json");
   await mkdir(directory);
-  const anchor = await anchorDirectory(directory);
-  const written = [{ file, identity: await writeJsonStable(file, { kept: true }) }];
-  await assertAnchored(directory, anchor, written);
+  const bound = await bindDirectory(directory);
+  t.after(() => bound.handle.close());
+  const written = [{ name: "kept.json", identity: await writeJsonStable(bound, "kept.json", { kept: true }) }];
+  await assertBound(bound, written);
   // The replacement exists before the original goes, so the file system
   // cannot hand it the original's freed inode number.
   const sibling = path.join(directory, "replacement.json");
   await writeFile(sibling, await readFile(file));
   await rename(sibling, file);
-  await assert.rejects(() => assertAnchored(directory, anchor, written), /changed during the run/);
-  await rename(directory, path.join(fixture.parent, "moved"));
+  await assert.rejects(() => assertBound(bound, written), /changed during the run/);
+  await rename(directory, moved);
   await mkdir(directory);
-  await assert.rejects(() => assertAnchored(directory, anchor), /changed during the run/);
+  await assert.rejects(() => assertBound(bound), /changed during the run/);
   await rm(directory, { recursive: true });
   await symlink(outside, directory, "junction");
-  await assert.rejects(() => assertAnchored(directory, anchor), /does not resolve to its own path/);
+  await assert.rejects(() => assertBound(bound), /changed during the run/);
+  // A write after the swap still lands in the directory that was bound.
+  await writeJsonStable(bound, "late.json", { late: true });
   assert.deepEqual(await readdir(outside), []);
+  await access(path.join(moved, "late.json"));
 });
 
 test("run and analysis refuse output reached through a symbolic link", async (t) => {

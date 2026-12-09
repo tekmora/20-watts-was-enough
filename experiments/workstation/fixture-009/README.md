@@ -66,14 +66,20 @@ read. An output path that passes through a symbolic link or resolves outside
 the repository is refused.
 
 Node has no call that creates or opens a file relative to an open directory,
-so the runner cannot hold a directory across later path operations. Instead it
-creates output directories one component at a time, refuses a link or
-non-directory at each, and records the run directory's inode once its real
-path equals its own path. After writing, it checks that record again and
-requires every written file to be the inode it wrote. Analysis anchors the run
-directory before reading it and checks that anchor again before and after it
-publishes the summary, so a replaced run directory receives nothing. Files are
-created exclusively, so an existing file is never replaced. The summary is
+so the runner binds every file to a directory descriptor instead. It opens the
+repository root, then each directory below it through its parent's
+descriptor, one component at a time, refusing a link or non-directory at each.
+Every later read, create, link and removal names its file through
+`/proc/self/fd/<descriptor>/<name>`, which Linux resolves inside the directory
+that descriptor holds, so a parent replaced during the run cannot redirect a
+file outside the repository. Where `/proc/self/fd` is absent, run and analysis
+are refused by name. After writing, the runner walks the path again and
+requires the same directory and every written file to be the inode it wrote,
+so a directory renamed away during the run fails the run. Analysis creates its
+`analysis` directory through the run directory's descriptor and checks the
+run directory again before and after publishing the summary, so a replaced
+run directory receives nothing. Files are created exclusively, so an existing
+file is never replaced. The summary is
 written under a private name, synced and then linked into place, so an
 interrupted analysis never leaves a partial `summary.json`; the private name
 is removed on every path, failure included.
