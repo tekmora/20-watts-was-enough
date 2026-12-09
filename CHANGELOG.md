@@ -115,7 +115,8 @@ the exact diff; this file records why the project changed.
   from 2026-12-09, fourth renewal): Praetor issue 1385 was still open on
   2026-12-09. The engine fix is now scheduled as a dated slice, so this is
   meant to be the last renewal; the skip leaves with the engine pin bump that
-  carries the fix.
+  carries the fix. Decision 0137 records the renewal and supersedes the end
+  day of decision 0136 item 5.
 
 ### Security
 
