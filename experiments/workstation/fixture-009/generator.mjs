@@ -145,8 +145,16 @@ function searchStaysInsideEveryAperture(config) {
 // to move the decision time in floating point would make it arrive exactly at
 // the decision, which the event contract treats as not received either.
 function lateRecordArrivesAfterDecision(config) {
+  return calibrationReceiptS(config, "shifted-late-record") > config.samples_per_channel / config.sample_rate_hz;
+}
+
+// When an episode's calibration record is received: the late-record family's
+// arrives late_record_delay_s after the decision at the end of the capture,
+// every other family's before the capture starts. Rendering and analysis
+// share this rule.
+export function calibrationReceiptS(config, family) {
   const decisionS = config.samples_per_channel / config.sample_rate_hz;
-  return decisionS + config.late_record_delay_s > decisionS;
+  return family === "shifted-late-record" ? decisionS + config.late_record_delay_s : -1;
 }
 
 // Products one estimate sums: every candidate lag over the same fixed window.
@@ -209,7 +217,7 @@ function renderEpisode(random, config, seed, episode) {
   const { left, right } = renderChannels(random, config, trueLag);
   const trueOperator = family === "nominal" ? NOMINAL_OPERATOR : SHIFTED_OPERATORS[shiftedIndex];
   const decisionS = config.samples_per_channel / config.sample_rate_hz;
-  const receiptS = family === "shifted-late-record" ? decisionS + config.late_record_delay_s : -1;
+  const receiptS = calibrationReceiptS(config, family);
   return Object.freeze({
     seed,
     episode,

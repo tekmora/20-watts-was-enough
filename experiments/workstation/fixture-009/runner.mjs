@@ -26,6 +26,7 @@ import {
   NOMINAL_OPERATOR,
   OPERATOR_FAMILIES,
   azimuthDegrees,
+  calibrationReceiptS,
   crossCorrelationLag,
   generateOperatorShiftEpisodes,
   lagEvaluationCount,
@@ -251,8 +252,14 @@ async function assertFresh(bound) {
 
 // Opens component inside parent through parent's descriptor. With create, a
 // missing component is made there first; with fresh, it must not exist yet
-// and the directory opened must be the one this call made.
+// and the directory opened must be the one this call made. Every binding goes
+// through here, so parent always passes the rename guard as the holder:
+// before anything is made in it, and again with its entry once that is open,
+// for the sticky case.
 async function bindChild(parent, component, { create = false, fresh = false } = {}) {
+  const uid = process.getuid();
+  const holder = await parent.handle.stat();
+  assertRenameGuarded(holder, null, uid);
   const entry = descriptorEntry(parent.handle, component);
   let handle;
   try {
@@ -263,14 +270,20 @@ async function bindChild(parent, component, { create = false, fresh = false } = 
     throw directoryRefusal(error);
   }
   const bound = await boundDirectory(handle, path.join(parent.target, component));
+  try {
+    assertRenameGuarded(holder, await bound.handle.stat(), uid);
+  } catch (error) {
+    await bound.handle.close();
+    throw error;
+  }
   if (fresh) await assertFresh(bound);
   return bound;
 }
 
 // Binds target below the repository root: the root is opened by path and
 // checked for descriptor binding, then each component through its parent's
-// descriptor, each holder passing the rename guard. Intermediate descriptors are closed; the caller closes the
-// returned one.
+// descriptor, each holder passing the rename guard in bindChild.
+// Intermediate descriptors are closed; the caller closes the returned one.
 export async function bindDirectory(target, { create = false, fresh = false } = {}) {
   if (!isInside(repositoryRoot, target)) throw new Error("Fixture 009 refuses a path outside the repository.");
   const components = path.relative(repositoryRoot, target).split(path.sep).filter(Boolean);
@@ -282,13 +295,8 @@ export async function bindDirectory(target, { create = false, fresh = false } = 
     for (const [index, component] of components.entries()) {
       const last = index === components.length - 1;
       const parent = current;
-      // The holder is checked before anything is made in it, and again with
-      // its entry once that is open, for the sticky case.
-      const holder = await parent.handle.stat();
-      assertRenameGuarded(holder, null, uid);
       current = await bindChild(parent, component, { create, fresh: fresh && last });
       await parent.handle.close();
-      assertRenameGuarded(holder, await current.handle.stat(), uid);
     }
     return current;
   } catch (error) {
@@ -477,15 +485,18 @@ async function writeSynced(handle, value) {
 // Publishes complete JSON only: the body is written and synced under a private
 // name, then hard-linked to the final name, which never replaces a file. The
 // private name is removed on every path, failure included. Every name lies in
-// the bound directory. Returns the published inode, or null when an identical
-// file already stood there.
-export async function writeJsonStable(directory, name, value) {
+// the bound directory. The published name is recorded in written as soon as
+// its link succeeds, so a refused step removes it even when the private name
+// cannot be removed. Returns the published inode, or null when an identical
+// file already stood there; that file is not this step's and is not recorded.
+export async function writeJsonStable(directory, name, value, written = []) {
   const temporary = descriptorEntry(directory.handle, `${name}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
   const handle = await open(temporary, "wx", 0o600);
   try {
     const identity = await writeSynced(handle, value);
     try {
       await link(temporary, descriptorEntry(directory.handle, name));
+      written.push({ name, identity });
       return identity;
     } catch (error) {
       if (error.code !== "EEXIST") throw error;
@@ -644,9 +655,11 @@ function frozenRunIdentity(profile, inputs) {
 // Removes the files a refused step created, through the directory's
 // descriptor and only while each name still holds the inode written, so a
 // directory moved out of the repository during the step keeps none of them
-// and a file planted under a written name is never removed. written holds at
-// most the two files one step publishes.
+// and a file planted under a written name is never removed. Every entry is
+// attempted, so one failed removal does not keep the others; the failures are
+// returned together. written holds at most the two files one step publishes.
 async function removeWritten(directory, written) {
+  const failures = [];
   for (const { name, identity } of written) {
     if (identity === null) continue;
     const entry = descriptorEntry(directory.handle, name);
@@ -654,22 +667,22 @@ async function removeWritten(directory, written) {
       const information = await lstat(entry);
       if (information.isFile() && sameFile(information, identity)) await unlink(entry);
     } catch (error) {
-      if (error.code !== "ENOENT") throw error;
+      if (error.code !== "ENOENT") failures.push(error);
     }
   }
+  return failures;
 }
 
 // Runs one publishing step; when it fails, the files it recorded in written
-// are removed before the failure is passed on.
+// are removed before the failure is passed on, with every removal failure.
 async function publishOrRemove(directory, publish) {
   const written = [];
   try {
     return await publish(written);
   } catch (error) {
-    try {
-      await removeWritten(directory, written);
-    } catch (cleanup) {
-      throw new AggregateError([error, cleanup], "Fixture 009 could not remove the files of a refused step.", { cause: cleanup });
+    const failures = await removeWritten(directory, written);
+    if (failures.length > 0) {
+      throw new AggregateError([error, ...failures], "Fixture 009 could not remove the files of a refused step.", { cause: error });
     }
     throw error;
   }
@@ -692,7 +705,7 @@ function publishRun(directory, inputs, identity, executionReceipt) {
       terminal_record_sha256: ledger.chain.previousHash,
       ...RUN_AUTHORITY,
     };
-    written.push({ name: "run.json", identity: await writeJsonStable(directory, "run.json", run) });
+    await writeJsonStable(directory, "run.json", run, written);
     await assertBound(directory, written);
     return run;
   });
@@ -936,6 +949,15 @@ function assertFrozenResources(config, events) {
     || Math.abs(event.estimated_lag_samples) > config.max_lag_samples
   ));
   if (outside !== -1) throw new Error(`Fixture 009 raw event ${outside} records a lag outside its frozen configuration.`);
+  // The contract only orders a receipt against the decision, so a late receipt
+  // that rounds back onto the decision passes it; the configuration and the
+  // episode's family give the one receipt time the renderer writes.
+  const mistimed = events.findIndex((event) => (
+    event.calibration_receipt_s !== calibrationReceiptS(config, event.operator_family)
+  ));
+  if (mistimed !== -1) {
+    throw new Error(`Fixture 009 raw event ${mistimed} records a calibration receipt time outside its frozen configuration.`);
+  }
 }
 
 function sumOf(rows, value) {
@@ -1076,7 +1098,7 @@ export function computeFixture009Analysis(output, executionIdentity = {}) {
 // removes the summary wherever the run directory went.
 async function publishSummary(run, summary) {
   await withBound(bindChild(run, "analysis", { create: true }), (analysis) => publishOrRemove(analysis, async (written) => {
-    written.push({ name: "summary.json", identity: await writeJsonStable(analysis, "summary.json", summary) });
+    await writeJsonStable(analysis, "summary.json", summary, written);
     await assertBound(analysis, written);
     await assertBound(run);
   }));
@@ -1123,6 +1145,11 @@ async function validateBound(run, executionIdentity) {
       throw new Error("Fixture 009 stored analysis is not reproducible from raw events.");
     }
     await assertFilesUnchanged(before, files);
+    // Descriptors keep reading a directory that moved, so both paths are
+    // walked again after the last file check: a run directory moved during
+    // validation is refused, as a fresh validation would refuse it.
+    await assertBound(analysis);
+    await assertBound(run);
     return Object.freeze({ valid: true, run_id: stored.run_id, decision: stored.decision });
   });
 }

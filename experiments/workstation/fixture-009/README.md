@@ -41,17 +41,18 @@ depend on its accuracy for real air.
    errors; it says nothing about an independent proposed composition, which
    this track does not implement.
 
-The event contract (`contract.mjs`) refuses a decision that used a
-calibration record received after the decision, a calibrated decision that
-assumes any operator other than the recorded one, an azimuth that does not
-follow exactly from the stated lag and operator, an assumed operator that
-disagrees with the registry, and a decision time other than the capture
-length (`samples_per_channel / sample_rate_hz`). Raw events form an exact
-SHA-256 chain; analysis is rebuilt from that ledger and refuses altered
-records, a run record that disagrees with the ledger or claims result
-authority, a ledger that misses or reorders any episode of the frozen seeds,
-configuration and arms, an event whose sample rate, sample count or lag
-evaluations differ from the frozen configuration, and an edited summary.
+The event contract (`contract.mjs`) refuses a decision that used a calibration
+record received after the decision, a calibrated decision that assumes any
+operator other than the recorded one, an azimuth that does not follow exactly
+from the stated lag and operator, an assumed operator that disagrees with the
+registry, and a decision time other than the capture length
+(`samples_per_channel / sample_rate_hz`). Raw events form an exact SHA-256
+chain; analysis is rebuilt from that ledger and refuses altered records, a run
+record that disagrees with the ledger or claims result authority, a ledger
+that misses or reorders any episode of the frozen seeds, configuration and
+arms, an event whose sample rate, sample count or lag evaluations differ from
+the frozen configuration, an event whose calibration receipt time is not the
+one the configuration gives its operator family, and an edited summary.
 
 The runner bounds its inputs and outputs. A profile above 65,536 events is
 refused before any file is written. So is a configuration whose seed would
@@ -84,13 +85,15 @@ and never falls back to path operations. After writing, the runner walks the
 path again and requires the same directory and every written file to be the
 inode it wrote, so a directory renamed away during the run fails the run.
 
-Only the runner's own user can move the run directory. Renaming an entry
-needs write permission on the directory that holds it, so every command
-refuses, before it writes, a path where any directory from the file-system
-root down to the run directory's parent is writable by a user other than the
-runner's user and root. A sticky directory such as `/tmp` passes when the
-entry in it belongs to one of them, because other users cannot rename an
-entry they do not own there. POSIX ACLs are not read.
+Only the runner's own user can move the run directory or its `analysis`
+directory. Renaming an entry needs write permission on the directory that
+holds it, so every command refuses, before it writes, a path where any
+directory from the file-system root down to the run directory's parent is
+writable by a user other than the runner's user and root. Analysis and
+validation refuse the same way a run directory that holds `analysis`, before
+they create or open it. A sticky directory such as `/tmp` passes when the
+entry in it belongs to one of them, because other users cannot rename an entry
+they do not own there. POSIX ACLs are not read.
 
 Two limits remain, because no system call can close them. A descriptor follows
 its directory, and no call stops a process of the runner's own user from
@@ -115,14 +118,16 @@ descriptor and checks the run directory again before and after publishing the
 summary, so a replaced run directory receives nothing. `smoke` passes the run
 record it published to its analysis and validation, which refuse any other
 record before writing. Files are created exclusively, so an existing file is
-never replaced. The summary is
-written under a private name, synced and then linked into place, so an
-interrupted analysis never leaves a partial `summary.json`: it is either
-absent or complete. The runner tries to remove the private name on every
-path the process survives, failure included. If that removal fails, analysis
-fails and the private file stays in `analysis/`, possibly beside a complete
-`summary.json`; a process killed between creating and removing it leaves the
-private file too. A retry writes under a new private name.
+never replaced. The run record and the summary are written under a private
+name, synced and then linked into place, so an interrupted step never leaves a
+partial `run.json` or `summary.json`: each is either absent or complete. Each
+published name is recorded as soon as its link succeeds, and a refused step
+tries to remove every file it recorded, reporting every removal failure
+together with the refusal. The runner tries to remove the private name on
+every path the process survives, failure included. If that removal fails, the
+step fails and removes the file it linked, and the private file stays; a
+process killed between creating and removing it leaves the private file too. A
+retry writes under a new private name.
 
 The diagnostic passes only when all six checks in `runner.mjs` hold:
 
@@ -162,8 +167,11 @@ and `analyze` print records that carry `claim_eligible: false`. `smoke` and
 `validate` print only `valid`, `run_id` and `decision`. `validate` checks that
 the stored summary is reproduced from the raw events, so `valid: true` does
 not mean `decision: "diagnostic-pass"`; `analyze` and `smoke` fail on
-`diagnostic-fail`. The fixture is distributed as source only: the runner
-refuses to start inside an experiment container image.
+`diagnostic-fail`. `validate` walks the run and analysis paths again after its
+last file check, so a run directory moved during validation is refused; its
+checks are separate observations, not one atomic snapshot. The fixture is
+distributed as source only: the runner refuses to start inside an experiment
+container image.
 
 ## Limits
 

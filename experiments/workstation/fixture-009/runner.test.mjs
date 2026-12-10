@@ -220,6 +220,29 @@ test("validation refuses a summary edited after it was read", async (t) => {
   assert.equal(edited, true);
 });
 
+test("validation refuses a run directory moved after its files were checked", async (t) => {
+  const { fixture } = await smokeRun(t, "fixture-009-validate-move-");
+  await analyzeFixture009(fixture.output);
+  const moved = path.join(fixture.parent, "moved");
+  let summaryStates = 0;
+  // The summary's state is read by the first file check, by its own read and
+  // by the final file check. The run directory leaves its path just before
+  // that third read, and the descriptors still read every file unchanged, so
+  // only a later walk can see the move.
+  const moveBeforeFinalCheck = (lstat) => (file, ...rest) => {
+    if (String(file).endsWith("/summary.json")) {
+      summaryStates += 1;
+      if (summaryStates === 3) renameSync(fixture.output, moved);
+    }
+    return lstat(file, ...rest);
+  };
+  await withHooked("lstat", moveBeforeFinalCheck, () => assert.rejects(
+    () => validateFixture009Output(fixture.output),
+    /changed during the run/,
+  ));
+  assert.equal(summaryStates, 3);
+});
+
 test("analysis refuses a consistently truncated ledger that misses frozen episodes", async (t) => {
   const { fixture } = await smokeRun(t, "fixture-009-truncated-");
   const rows = (await readRows(fixture.output)).slice(0, -3);
@@ -399,6 +422,31 @@ test("analysis refuses recorded lags outside the frozen configuration", async (t
   }
 });
 
+test("analysis refuses calibration receipt times its configuration does not give", async (t) => {
+  const { fixture } = await smokeRun(t, "fixture-009-receipt-time-");
+  const rows = (await readRows(fixture.output)).map((row) => JSON.parse(row));
+  assert.ok(rows.some((row) => row.operator_family === "shifted-late-record"));
+  assert.ok(rows.some((row) => row.operator_family === "nominal"));
+  // A late receipt rounded back onto the decision is still ordered as not
+  // received before it, so the contract and every other check accept it; a
+  // receipted family's record moved inside the capture stays receipted. Every
+  // arm of an episode records the same observation, so all rows of a family
+  // change together.
+  for (const [family, receipt] of [
+    ["shifted-late-record", (row) => row.decision_s],
+    ["nominal", () => -0.5],
+  ]) {
+    const forged = rows.map((row) => (
+      row.operator_family === family ? { ...row, calibration_receipt_s: receipt(row) } : row
+    ));
+    await writeRechained(fixture.output, forged);
+    await assert.rejects(
+      () => analyzeFixture009(fixture.output),
+      /records a calibration receipt time outside its frozen configuration/,
+    );
+  }
+});
+
 test("analysis publishes nothing when its run directory is replaced during the analysis", async (t) => {
   const { fixture } = await smokeRun(t, "fixture-009-replaced-run-");
   const moved = path.join(fixture.parent, "moved");
@@ -450,17 +498,102 @@ test("a parent swapped to a link during the ledger write leaves no file outside 
   assert.deepEqual(await readdir(path.join(moved, "run")), []);
 });
 
-// A rename cannot cross file systems, and the system temporary directory is
-// often another one, so the directory outside the repository is made beside
-// it. Returns null when even that lies on another file system.
-async function outsideOnSameFileSystem(t, fixture) {
+function defaultOutsideBases() {
   const repository = path.resolve(import.meta.dirname, "../../..");
-  const outside = await mkdtemp(path.join(path.dirname(repository), ".fixture-009-outside-"));
-  t.after(() => rm(outside, { recursive: true, force: true }));
-  if (statSync(outside).dev === statSync(fixture.parent).dev) return outside;
-  t.skip("the repository's parent lies on another file system, so no rename can move a run directory there");
+  return [path.dirname(repository), os.tmpdir(), os.homedir()];
+}
+
+// A rename cannot cross file systems, and the system temporary directory is
+// often another one. The directory outside the repository is made beside the
+// repository when its parent is writable, else in the system temporary or the
+// home directory; the first on the run directory's file system is used.
+// Returns null, after skipping the test, when none is.
+async function outsideOnSameFileSystem(t, fixture, bases = defaultOutsideBases()) {
+  const device = statSync(fixture.parent).dev;
+  for (const base of bases) {
+    let outside;
+    try {
+      outside = await mkdtemp(path.join(base, ".fixture-009-outside-"));
+    } catch (error) {
+      if (["EACCES", "EPERM", "EROFS"].includes(error.code)) continue;
+      throw error;
+    }
+    t.after(() => rm(outside, { recursive: true, force: true }));
+    if (statSync(outside).dev === device) return outside;
+  }
+  t.skip("no writable directory outside the repository lies on the run directory's file system, so no rename can move it out");
   return null;
 }
+
+test("the outside directory comes from the first writable base on the run's file system", async (t) => {
+  if (process.getuid() === 0) {
+    t.skip("root writes through directory modes");
+    return;
+  }
+  const fixture = await scratchOutput(t, "fixture-009-outside-bases-");
+  const closedBase = path.join(fixture.parent, "closed");
+  const openBase = path.join(fixture.parent, "open");
+  await mkdir(closedBase);
+  await mkdir(openBase);
+  await chmod(closedBase, 0o555);
+  let outside;
+  try {
+    outside = await outsideOnSameFileSystem(t, fixture, [closedBase, openBase]);
+  } finally {
+    await chmod(closedBase, 0o700);
+  }
+  assert.equal(path.dirname(outside), openBase);
+});
+
+test("a refused run tries to remove every file it wrote and reports each failure", async (t) => {
+  const fixture = await scratchOutput(t, "fixture-009-cleanup-all-");
+  const moved = path.join(fixture.parent, "moved");
+  let movedAway = false;
+  // The run directory leaves its path once run.json is linked, so the final
+  // walk refuses the run after both files exist.
+  const linkThenMove = (link) => async (existing, target) => {
+    await link(existing, target);
+    if (!movedAway && String(target).endsWith("/run.json")) {
+      movedAway = true;
+      renameSync(fixture.output, moved);
+    }
+  };
+  // Removing the ledger fails; the run record recorded after it must still go.
+  const ledgerStays = (unlink) => (file) => {
+    if (String(file).endsWith("/raw-events.jsonl")) {
+      return Promise.reject(Object.assign(new Error("injected ledger removal failure"), { code: "EIO" }));
+    }
+    return unlink(file);
+  };
+  await withHooked("link", linkThenMove, () => withHooked("unlink", ledgerStays, () => assert.rejects(
+    () => executeFixture009({ profile: "smoke", output: fixture.output }),
+    (error) => error instanceof AggregateError
+      && error.errors.length === 2
+      && /changed during the run/.test(error.errors[0].message)
+      && error.errors[1].code === "EIO",
+  )));
+  assert.equal(movedAway, true);
+  assert.deepEqual(await readdir(moved), ["raw-events.jsonl"]);
+});
+
+test("a run record whose private name cannot be removed goes with its refused run", async (t) => {
+  const fixture = await scratchOutput(t, "fixture-009-private-stays-");
+  const privateStays = (unlink) => (file) => {
+    if (/\/run\.json\.[^/]*\.tmp$/.test(String(file))) {
+      return Promise.reject(Object.assign(new Error("injected private-name removal failure"), { code: "EIO" }));
+    }
+    return unlink(file);
+  };
+  await withHooked("unlink", privateStays, () => assert.rejects(
+    () => executeFixture009({ profile: "smoke", output: fixture.output }),
+    { code: "EIO" },
+  ));
+  // run.json was linked before the private name failed to go, so the refused
+  // run removes it with the ledger; only the private file stays.
+  const names = await readdir(fixture.output);
+  assert.equal(names.length, 1);
+  assert.match(names[0], /^run\.json\.\d+\.[0-9a-f]{12}\.tmp$/);
+});
 
 test("a run directory moved out of the repository during the ledger write keeps no file there", async (t) => {
   const fixture = await scratchOutput(t, "fixture-009-move-out-");
@@ -538,6 +671,21 @@ test("a run below a directory other users can write is refused before it writes"
   await chmod(fixture.parent, 0o1777);
   await executeFixture009({ profile: "smoke", output: fixture.output });
   await access(path.join(fixture.output, "run.json"));
+});
+
+test("a run directory other users can write gets no analysis and fails validation", async (t) => {
+  const { fixture } = await smokeRun(t, "fixture-009-shared-run-");
+  // Any user could move an analysis directory made here, so analysis is
+  // refused before it creates one.
+  await chmod(fixture.output, 0o777);
+  await assert.rejects(() => analyzeFixture009(fixture.output), /another user could rename/);
+  assert.equal((await readdir(fixture.output)).includes("analysis"), false);
+  // An analysis made while the directory was closed is refused before it is
+  // opened once the directory opens to other users.
+  await chmod(fixture.output, 0o700);
+  await analyzeFixture009(fixture.output);
+  await chmod(fixture.output, 0o777);
+  await assert.rejects(() => validateFixture009Output(fixture.output), /another user could rename/);
 });
 
 // Moves the run directory out once the ledger is created and back before the
