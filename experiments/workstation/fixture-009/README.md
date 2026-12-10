@@ -128,11 +128,13 @@ on every path the process survives, failure included. If that removal fails,
 the step fails and the private file stays. A run also removes the run record
 it linked, because its ledger goes with the refused run; analysis keeps the
 complete summary, which another analysis of the same run may already have
-accepted. A process killed between creating and removing a private name leaves
-the private file too. A failed `run` or `smoke` leaves its run directory, so a
-retry needs a fresh output path; `analyze` can be retried on the same run and
-writes under a new private name. The command prints the refusal and every
-removal failure on stderr.
+accepted. A refused analysis keeps the summary for the same reason while a
+fresh walk finds the run and analysis directories still at their paths, and
+removes it when that walk shows a move or fails. A process killed between
+creating and removing a private name leaves the private file too. A failed
+`run` or `smoke` leaves its run directory, so a retry needs a fresh output
+path; `analyze` can be retried on the same run and writes under a new private
+name. The command prints the refusal and every removal failure on stderr.
 
 The diagnostic passes only when all six checks in `runner.mjs` hold:
 

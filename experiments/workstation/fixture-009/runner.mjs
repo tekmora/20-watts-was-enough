@@ -428,9 +428,16 @@ async function profileInputs(profile) {
   return { config, configPath, seeds, seedsPath, events };
 }
 
-function isInside(root, target) {
+// True when target is root or lies below it. Only ".." itself or a first
+// component ".." followed by a separator leaves root; a child whose name just
+// begins with two dots, such as "..scratch", stays inside.
+export function isInside(root, target) {
   const relative = path.relative(root, target);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  return relative === "" || (
+    relative !== ".."
+    && !relative.startsWith(`..${path.sep}`)
+    && !path.isAbsolute(relative)
+  );
 }
 
 function outputPath(value) {
@@ -675,11 +682,14 @@ async function removeWritten(directory, written) {
 
 // Runs one publishing step; when it fails, the files it recorded in written
 // are removed before the failure is passed on, with every removal failure.
-async function publishOrRemove(directory, publish) {
+// keep is asked first: when it answers true, the step's files stay and only
+// the failure is passed on.
+async function publishOrRemove(directory, publish, keep = async () => false) {
   const written = [];
   try {
     return await publish(written);
   } catch (error) {
+    if (await keep()) throw error;
     const failures = await removeWritten(directory, written);
     if (failures.length > 0) {
       throw new AggregateError([error, ...failures], "Fixture 009 could not remove the files of a refused step.", { cause: error });
@@ -1092,21 +1102,40 @@ export function computeFixture009Analysis(output, executionIdentity = {}) {
   return withBound(bindDirectory(outputPath(output)), (directory) => analyseBound(directory, executionIdentity));
 }
 
+// True while every binding still leads to the directory bound for it. A walk
+// that fails for any reason answers false, so a caller that keeps files only
+// on true still fails closed.
+async function stillBound(...bindings) {
+  try {
+    for (const binding of bindings) await assertBound(binding);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // The analysis directory is made through the run directory's descriptor, so it
 // can only lie inside the run directory that was read. The summary and then the
-// run directory are checked while the analysis directory is held, so a refusal
-// removes the summary wherever the run directory went.
+// run directory are checked while the analysis directory is held.
 async function publishSummary(run, summary) {
-  await withBound(bindChild(run, "analysis", { create: true }), (analysis) => publishOrRemove(analysis, async (written) => {
-    // The summary is recorded only once its private name is gone: an
-    // identical summary can be accepted by another analysis of the same run,
-    // so a complete summary stays when only the private name's removal fails.
-    // run.json is recorded as soon as it is linked, because a fresh run
-    // directory has a single writer and its ledger goes with a refused run.
-    written.push({ name: "summary.json", identity: await writeJsonStable(analysis, "summary.json", summary) });
-    await assertBound(analysis, written);
-    await assertBound(run);
-  }));
+  await withBound(bindChild(run, "analysis", { create: true }), (analysis) => publishOrRemove(
+    analysis,
+    async (written) => {
+      // The summary is recorded only once its private name is gone: an
+      // identical summary can be accepted by another analysis of the same run,
+      // so a complete summary stays when only the private name's removal fails.
+      // run.json is recorded as soon as it is linked, because a fresh run
+      // directory has a single writer and its ledger goes with a refused run.
+      written.push({ name: "summary.json", identity: await writeJsonStable(analysis, "summary.json", summary) });
+      await assertBound(analysis, written);
+      await assertBound(run);
+    },
+    // A refused step keeps a complete summary while the run and analysis paths
+    // still lead to the directories bound here: the summary lies inside the
+    // repository, and another analysis of the same run may already have
+    // accepted it. A move, or a walk that fails, removes it.
+    () => stillBound(analysis, run),
+  ));
 }
 
 export async function analyzeFixture009(output, executionIdentity = {}) {

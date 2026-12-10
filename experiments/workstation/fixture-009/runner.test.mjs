@@ -23,6 +23,7 @@ import {
   fixture009RunId,
   fixture009RunProducts,
   formatFixture009Error,
+  isInside,
   main,
   prepareFixture009,
   validateFixture009Output,
@@ -508,8 +509,7 @@ function defaultOutsideBases() {
 // True when directory resolves to the repository or a path inside it, so a
 // temporary directory configured inside the checkout never counts as outside.
 function resolvesInsideRepository(directory) {
-  const relative = path.relative(realpathSync(testRepository), realpathSync(directory));
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  return isInside(realpathSync(testRepository), realpathSync(directory));
 }
 
 // A rename cannot cross file systems, and the system temporary directory is
@@ -547,6 +547,17 @@ async function outsideOnSameFileSystem(t, fixture) {
   return null;
 }
 
+test("isInside keeps children whose names begin with two dots", () => {
+  const root = path.join(path.sep, "repository");
+  assert.equal(isInside(root, root), true);
+  assert.equal(isInside(root, path.join(root, "..scratch")), true);
+  assert.equal(isInside(root, path.join(root, "..scratch", "run")), true);
+  assert.equal(isInside(root, path.join(root, "...")), true);
+  assert.equal(isInside(root, path.dirname(root)), false);
+  assert.equal(isInside(root, path.join(path.dirname(root), "sibling")), false);
+  assert.equal(isInside(root, path.join(root, "..", "repository-other")), false);
+});
+
 test("the outside directory comes only from a writable base outside the repository", async (t) => {
   if (process.getuid() === 0) {
     t.skip("root writes through directory modes");
@@ -556,6 +567,11 @@ test("the outside directory comes only from a writable base outside the reposito
   // system, so a temporary directory set inside the checkout is passed over.
   const inside = await scratchOutput(t, "fixture-009-inside-base-");
   assert.equal(await makeOutsideDirectory([inside.parent], statSync(inside.parent).dev), null);
+  // A base directly below the repository root whose name begins with two
+  // dots is still inside the repository; only ".." itself leaves it.
+  const dotted = await mkdtemp(path.join(testRepository, "..fixture-009-base-"));
+  t.after(() => rm(dotted, { recursive: true, force: true }));
+  assert.equal(await makeOutsideDirectory([dotted], statSync(dotted).dev), null);
   const scratch = await mkdtemp(path.join(os.tmpdir(), "fixture-009-bases-"));
   t.after(() => rm(scratch, { recursive: true, force: true }));
   if (resolvesInsideRepository(scratch)) {
@@ -645,6 +661,34 @@ test("a summary whose private name cannot be removed stays for the analyses that
   assert.equal(names.length, 2);
   assert.equal(names[0], "summary.json");
   assert.match(names[1], /^summary\.json\.\d+\.[0-9a-f]{12}\.tmp$/);
+  assert.equal((await validateFixture009Output(fixture.output)).valid, true);
+});
+
+test("a summary stays when a final check fails while both paths still hold", async (t) => {
+  const { fixture } = await smokeRun(t, "fixture-009-summary-final-check-");
+  let linked = false;
+  let failed = false;
+  // The first open after the summary's link is the root open of the final
+  // walk; it fails once with EMFILE. The walk before rollback then finds both
+  // directories in place, so the summary another analysis may have accepted
+  // stays.
+  const linkThenMark = (link) => async (existing, target) => {
+    await link(existing, target);
+    if (String(target).endsWith("/summary.json")) linked = true;
+  };
+  const failOnceAfterLink = (open) => (file, ...rest) => {
+    if (linked && !failed) {
+      failed = true;
+      return Promise.reject(Object.assign(new Error("injected descriptor exhaustion"), { code: "EMFILE" }));
+    }
+    return open(file, ...rest);
+  };
+  await withHooked("link", linkThenMark, () => withHooked("open", failOnceAfterLink, () => assert.rejects(
+    () => analyzeFixture009(fixture.output),
+    (error) => /changed during the run/.test(error.message) && error.cause?.code === "EMFILE",
+  )));
+  assert.equal(failed, true);
+  assert.deepEqual(await readdir(path.join(fixture.output, "analysis")), ["summary.json"]);
   assert.equal((await validateFixture009Output(fixture.output)).valid, true);
 });
 
