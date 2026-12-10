@@ -1098,7 +1098,12 @@ export function computeFixture009Analysis(output, executionIdentity = {}) {
 // removes the summary wherever the run directory went.
 async function publishSummary(run, summary) {
   await withBound(bindChild(run, "analysis", { create: true }), (analysis) => publishOrRemove(analysis, async (written) => {
-    await writeJsonStable(analysis, "summary.json", summary, written);
+    // The summary is recorded only once its private name is gone: an
+    // identical summary can be accepted by another analysis of the same run,
+    // so a complete summary stays when only the private name's removal fails.
+    // run.json is recorded as soon as it is linked, because a fresh run
+    // directory has a single writer and its ledger goes with a refused run.
+    written.push({ name: "summary.json", identity: await writeJsonStable(analysis, "summary.json", summary) });
     await assertBound(analysis, written);
     await assertBound(run);
   }));
@@ -1173,6 +1178,22 @@ export async function prepareFixture009(profile) {
   });
 }
 
+// Formats a failure for stderr. An AggregateError from a refused step lists
+// the refusal and then every removal failure, each with its code and path
+// when the error carries them, so the operator sees why a file stayed.
+export function formatFixture009Error(error) {
+  const describe = (entry) => [
+    entry?.stack ?? String(entry?.message ?? entry),
+    ...(entry?.code ? [`code: ${entry.code}`] : []),
+    ...(entry?.path ? [`path: ${entry.path}`] : []),
+  ].join("\n");
+  if (!(error instanceof AggregateError)) return describe(error);
+  return [
+    describe(error),
+    ...error.errors.map((entry, index) => `error ${index + 1} of ${error.errors.length}:\n${describe(entry)}`),
+  ].join("\n");
+}
+
 export async function main(argv = process.argv, executionEnvironment = process.env, executionRuntime = process) {
   const { action, options } = parseOptions(argv);
   assertSourceExecution(executionEnvironment);
@@ -1201,7 +1222,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   main().then(
     (result) => process.stdout.write(`${JSON.stringify(result)}\n`),
     (error) => {
-      process.stderr.write(`${error.stack ?? error.message}\n`);
+      process.stderr.write(`${formatFixture009Error(error)}\n`);
       process.exitCode = 1;
     },
   );

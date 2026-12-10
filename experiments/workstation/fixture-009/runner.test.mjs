@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { access, chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import os from "node:os";
@@ -22,6 +22,7 @@ import {
   fixture009LedgerLines,
   fixture009RunId,
   fixture009RunProducts,
+  formatFixture009Error,
   main,
   prepareFixture009,
   validateFixture009Output,
@@ -498,47 +499,78 @@ test("a parent swapped to a link during the ledger write leaves no file outside 
   assert.deepEqual(await readdir(path.join(moved, "run")), []);
 });
 
+const testRepository = path.resolve(import.meta.dirname, "../../..");
+
 function defaultOutsideBases() {
-  const repository = path.resolve(import.meta.dirname, "../../..");
-  return [path.dirname(repository), os.tmpdir(), os.homedir()];
+  return [path.dirname(testRepository), os.tmpdir(), os.homedir()];
+}
+
+// True when directory resolves to the repository or a path inside it, so a
+// temporary directory configured inside the checkout never counts as outside.
+function resolvesInsideRepository(directory) {
+  const relative = path.relative(realpathSync(testRepository), realpathSync(directory));
+  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
 
 // A rename cannot cross file systems, and the system temporary directory is
-// often another one. The directory outside the repository is made beside the
-// repository when its parent is writable, else in the system temporary or the
-// home directory; the first on the run directory's file system is used.
-// Returns null, after skipping the test, when none is.
-async function outsideOnSameFileSystem(t, fixture, bases = defaultOutsideBases()) {
-  const device = statSync(fixture.parent).dev;
+// often another one. Makes the directory outside the repository in the first
+// base that resolves outside it, can be written and lies on device; a
+// directory made on another file system is removed at once. Returns null when
+// no base serves.
+async function makeOutsideDirectory(bases, device) {
   for (const base of bases) {
     let outside;
     try {
+      if (resolvesInsideRepository(base)) continue;
       outside = await mkdtemp(path.join(base, ".fixture-009-outside-"));
     } catch (error) {
-      if (["EACCES", "EPERM", "EROFS"].includes(error.code)) continue;
+      if (["EACCES", "ENOENT", "EPERM", "EROFS"].includes(error.code)) continue;
       throw error;
     }
-    t.after(() => rm(outside, { recursive: true, force: true }));
     if (statSync(outside).dev === device) return outside;
+    await rm(outside, { recursive: true, force: true });
+  }
+  return null;
+}
+
+// The relocation tests move the run directory into a directory beside the
+// repository, in the system temporary or in the home directory, whichever
+// comes first in makeOutsideDirectory; they skip, with the reason, when none
+// serves.
+async function outsideOnSameFileSystem(t, fixture) {
+  const outside = await makeOutsideDirectory(defaultOutsideBases(), statSync(fixture.parent).dev);
+  if (outside !== null) {
+    t.after(() => rm(outside, { recursive: true, force: true }));
+    return outside;
   }
   t.skip("no writable directory outside the repository lies on the run directory's file system, so no rename can move it out");
   return null;
 }
 
-test("the outside directory comes from the first writable base on the run's file system", async (t) => {
+test("the outside directory comes only from a writable base outside the repository", async (t) => {
   if (process.getuid() === 0) {
     t.skip("root writes through directory modes");
     return;
   }
-  const fixture = await scratchOutput(t, "fixture-009-outside-bases-");
-  const closedBase = path.join(fixture.parent, "closed");
-  const openBase = path.join(fixture.parent, "open");
+  // A base inside the repository never serves, even on the run's own file
+  // system, so a temporary directory set inside the checkout is passed over.
+  const inside = await scratchOutput(t, "fixture-009-inside-base-");
+  assert.equal(await makeOutsideDirectory([inside.parent], statSync(inside.parent).dev), null);
+  const scratch = await mkdtemp(path.join(os.tmpdir(), "fixture-009-bases-"));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  if (resolvesInsideRepository(scratch)) {
+    t.skip("the system temporary directory lies inside the repository");
+    return;
+  }
+  // A base that cannot be written is passed over for the next one.
+  const closedBase = path.join(scratch, "closed");
+  const openBase = path.join(scratch, "open");
   await mkdir(closedBase);
   await mkdir(openBase);
   await chmod(closedBase, 0o555);
   let outside;
   try {
-    outside = await outsideOnSameFileSystem(t, fixture, [closedBase, openBase]);
+    outside = await makeOutsideDirectory([closedBase, openBase], statSync(scratch).dev);
   } finally {
     await chmod(closedBase, 0o700);
   }
@@ -593,6 +625,27 @@ test("a run record whose private name cannot be removed goes with its refused ru
   const names = await readdir(fixture.output);
   assert.equal(names.length, 1);
   assert.match(names[0], /^run\.json\.\d+\.[0-9a-f]{12}\.tmp$/);
+});
+
+test("a summary whose private name cannot be removed stays for the analyses that accepted it", async (t) => {
+  const { fixture } = await smokeRun(t, "fixture-009-summary-private-stays-");
+  const privateStays = (unlink) => (file) => {
+    if (/\/summary\.json\.[^/]*\.tmp$/.test(String(file))) {
+      return Promise.reject(Object.assign(new Error("injected private-name removal failure"), { code: "EIO" }));
+    }
+    return unlink(file);
+  };
+  await withHooked("unlink", privateStays, () => assert.rejects(
+    () => analyzeFixture009(fixture.output),
+    { code: "EIO" },
+  ));
+  // The complete summary stays beside the private file, so an analysis that
+  // accepted it as identical still validates.
+  const names = (await readdir(path.join(fixture.output, "analysis"))).sort();
+  assert.equal(names.length, 2);
+  assert.equal(names[0], "summary.json");
+  assert.match(names[1], /^summary\.json\.\d+\.[0-9a-f]{12}\.tmp$/);
+  assert.equal((await validateFixture009Output(fixture.output)).valid, true);
 });
 
 test("a run directory moved out of the repository during the ledger write keeps no file there", async (t) => {
@@ -981,4 +1034,20 @@ test("CLI parsing refuses implicit outputs, unknown options, and misplaced flags
   await assert.rejects(() => main(["node", "runner.mjs", "run", "--profile"]), /explicit --name value pairs/);
   await assert.rejects(() => main(["node", "runner.mjs", "run", "--profile", "smoke", "--output", "/etc/x"]), /inside the repository/);
   assert.equal((await main(["node", "runner.mjs", "prepare", "--profile", "smoke"], {})).events, 288);
+});
+
+test("the CLI error text lists the refusal and every removal failure", () => {
+  const refusal = new Error("Fixture 009 output path changed during the run.");
+  const removal = Object.assign(new Error("injected ledger removal failure"), { code: "EIO", path: "/run/raw-events.jsonl" });
+  const text = formatFixture009Error(new AggregateError([refusal, removal], "Fixture 009 could not remove the files of a refused step."));
+  for (const part of [
+    "could not remove the files of a refused step",
+    "error 1 of 2:",
+    "changed during the run",
+    "error 2 of 2:",
+    "injected ledger removal failure",
+    "code: EIO",
+    "path: /run/raw-events.jsonl",
+  ]) assert.ok(text.includes(part), part);
+  assert.equal(formatFixture009Error(refusal), refusal.stack);
 });

@@ -99,19 +99,20 @@ Two limits remain, because no system call can close them. A descriptor follows
 its directory, and no call stops a process of the runner's own user from
 renaming it: if the run directory or one of its ancestors is renamed out of
 the repository during the run, the bytes written meanwhile land there. If it
-is still there at the final walk, the run fails and removes the ledger and run
-record through the directory's descriptor, so what was moved keeps at most the
-empty run directory; analysis removes its `summary.json` the same way and
-leaves at most an empty `analysis` directory. A file is removed only while its
-name still holds the inode the runner wrote, so a file put in its place is
-kept. If it is moved back first, no check sees the move, and every file ends
-inside the repository. And no call creates a directory and returns its
-descriptor, so another directory can take a new run directory's place between
-its creation and its opening. The runner creates the run directory with mode
-`0o700` and requires the directory it opens to be empty, owned by its own user
-and closed to group and others, which refuses a directory planted by any other
-user. A process of the same user can plant a matching one; such a process can
-also edit the runner itself.
+is still there at the final walk, the run fails and tries to remove the ledger
+and run record through the directory's descriptor; when every removal
+succeeds, what was moved keeps no file the runner wrote, and a removal that
+fails is reported with the refusal and leaves that file there. Analysis treats
+its `summary.json` the same way. A file is removed only while its name still
+holds the inode the runner wrote, so a file put in its place is kept. If it is
+moved back first, no check sees the move, and every file ends inside the
+repository. And no call creates a directory and returns its descriptor, so
+another directory can take a new run directory's place between its creation
+and its opening. The runner creates the run directory with mode `0o700` and
+requires the directory it opens to be empty, owned by its own user and closed
+to group and others, which refuses a directory planted by any other user. A
+process of the same user can plant a matching one; such a process can also
+edit the runner itself.
 
 Analysis creates its `analysis` directory through the run directory's
 descriptor and checks the run directory again before and after publishing the
@@ -120,14 +121,18 @@ record it published to its analysis and validation, which refuse any other
 record before writing. Files are created exclusively, so an existing file is
 never replaced. The run record and the summary are written under a private
 name, synced and then linked into place, so an interrupted step never leaves a
-partial `run.json` or `summary.json`: each is either absent or complete. Each
-published name is recorded as soon as its link succeeds, and a refused step
-tries to remove every file it recorded, reporting every removal failure
-together with the refusal. The runner tries to remove the private name on
-every path the process survives, failure included. If that removal fails, the
-step fails and removes the file it linked, and the private file stays; a
-process killed between creating and removing it leaves the private file too. A
-retry writes under a new private name.
+partial `run.json` or `summary.json`: each is either absent or complete. A
+refused step tries to remove every file it published, reporting every removal
+failure together with the refusal. The runner tries to remove the private name
+on every path the process survives, failure included. If that removal fails,
+the step fails and the private file stays. A run also removes the run record
+it linked, because its ledger goes with the refused run; analysis keeps the
+complete summary, which another analysis of the same run may already have
+accepted. A process killed between creating and removing a private name leaves
+the private file too. A failed `run` or `smoke` leaves its run directory, so a
+retry needs a fresh output path; `analyze` can be retried on the same run and
+writes under a new private name. The command prints the refusal and every
+removal failure on stderr.
 
 The diagnostic passes only when all six checks in `runner.mjs` hold:
 
