@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { cpSync, mkdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { access, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -13,6 +13,7 @@ import {
   analyzeFixture009,
   assertBound,
   assertFreshDirectory,
+  assertRenameGuarded,
   assertUnchangedFile,
   bindDirectory,
   createFixture009LineSplitter,
@@ -505,6 +506,82 @@ test("a run directory moved out of the repository while its summary is published
   ));
   assert.equal(movedOut, true);
   assert.deepEqual(await readdir(path.join(moved, "analysis")), []);
+});
+
+test("the rename guard admits only holders no other user can write", () => {
+  const uid = 1000;
+  const directory = (mode, owner = uid) => ({ mode: 0o040000 | mode, uid: owner });
+  assert.doesNotThrow(() => assertRenameGuarded(directory(0o755), directory(0o700), uid));
+  assert.doesNotThrow(() => assertRenameGuarded(directory(0o755, 0), directory(0o755, 0), uid));
+  assert.doesNotThrow(() => assertRenameGuarded(directory(0o1777, 0), directory(0o700), uid));
+  assert.doesNotThrow(() => assertRenameGuarded(directory(0o1777, 0), null, uid));
+  for (const [holder, entry] of [
+    [directory(0o775), directory(0o700)],
+    [directory(0o757), directory(0o700)],
+    [directory(0o777), null],
+    [directory(0o755, 1001), directory(0o700)],
+    [directory(0o1777, 0), directory(0o700, 1001)],
+  ]) {
+    assert.throws(() => assertRenameGuarded(holder, entry, uid), /another user could rename/);
+  }
+});
+
+test("a run below a directory other users can write is refused before it writes", async (t) => {
+  const fixture = await scratchOutput(t, "fixture-009-shared-parent-");
+  await chmod(fixture.parent, 0o777);
+  await assert.rejects(
+    () => executeFixture009({ profile: "smoke", output: fixture.output }),
+    /another user could rename/,
+  );
+  assert.deepEqual(await readdir(fixture.parent), []);
+  // Sticky, other users cannot rename the run directory this user creates.
+  await chmod(fixture.parent, 0o1777);
+  await executeFixture009({ profile: "smoke", output: fixture.output });
+  await access(path.join(fixture.output, "run.json"));
+});
+
+// Moves the run directory out once the ledger is created and back before the
+// run record's private file is opened; state names where the directory is.
+function moveOutAndBack(fixture, moved, state) {
+  return (open) => async (file, ...rest) => {
+    if (state.at === "outside" && String(file).includes("run.json.")) {
+      renameSync(moved, fixture.output);
+      state.at = "restored";
+    }
+    const handle = await open(file, ...rest);
+    if (state.at === "inside" && String(file).endsWith("raw-events.jsonl")) {
+      renameSync(fixture.output, moved);
+      state.at = "outside";
+    }
+    return handle;
+  };
+}
+
+test("a run directory moved out and back is refused where another user could move it", async (t) => {
+  const shared = await scratchOutput(t, "fixture-009-move-back-shared-");
+  const outside = await outsideOnSameFileSystem(t, shared);
+  if (outside === null) return;
+  // A parent other users can write lets any of them move the run directory,
+  // so the run is refused before its ledger exists and the move never starts.
+  await chmod(shared.parent, 0o777);
+  const refused = { at: "inside" };
+  await withHooked("open", moveOutAndBack(shared, path.join(outside, "shared"), refused), () => assert.rejects(
+    () => executeFixture009({ profile: "smoke", output: shared.output }),
+    /another user could rename/,
+  ));
+  assert.equal(refused.at, "inside");
+  assert.deepEqual(await readdir(outside), []);
+  // Processes of the runner's own user are trusted: such a move and its
+  // restoration pass unseen, and every file still ends inside the repository.
+  const own = await scratchOutput(t, "fixture-009-move-back-own-");
+  const trusted = { at: "inside" };
+  await withHooked("open", moveOutAndBack(own, path.join(outside, "own"), trusted), () => (
+    executeFixture009({ profile: "smoke", output: own.output })
+  ));
+  assert.equal(trusted.at, "restored");
+  assert.deepEqual(await readdir(outside), []);
+  await access(path.join(own.output, "raw-events.jsonl"));
+  await access(path.join(own.output, "run.json"));
 });
 
 test("a fresh run directory replaced between its creation and its opening is refused", async (t) => {

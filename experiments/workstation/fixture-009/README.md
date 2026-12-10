@@ -84,22 +84,31 @@ and never falls back to path operations. After writing, the runner walks the
 path again and requires the same directory and every written file to be the
 inode it wrote, so a directory renamed away during the run fails the run.
 
-Two limits remain, because no system call can close them. A descriptor
-follows its directory, and no call stops another process from renaming it: if
-the run directory or one of its ancestors is renamed out of the repository
-during the run, the bytes written before the final walk land there. The run
-then fails and removes the ledger and run record through the directory's
-descriptor, so what was moved keeps at most the empty run directory;
-analysis removes its `summary.json` the same way and leaves at most an empty
-`analysis` directory. A file is removed only while
-its name still holds the inode the runner wrote, so a file put in its place is
-kept. And no call creates a directory and returns its descriptor, so another
-directory can take a new run directory's place between its creation and its
-opening. The runner creates the run directory with mode `0o700` and requires
-the directory it opens to be empty, owned by its own user and closed to group
-and others, which refuses a directory planted by any other user. A process of
-the same user can plant a matching one; such a process can also edit the
-runner itself.
+Only the runner's own user can move the run directory. Renaming an entry
+needs write permission on the directory that holds it, so every command
+refuses, before it writes, a path where any directory from the file-system
+root down to the run directory's parent is writable by a user other than the
+runner's user and root. A sticky directory such as `/tmp` passes when the
+entry in it belongs to one of them, because other users cannot rename an
+entry they do not own there. POSIX ACLs are not read.
+
+Two limits remain, because no system call can close them. A descriptor follows
+its directory, and no call stops a process of the runner's own user from
+renaming it: if the run directory or one of its ancestors is renamed out of
+the repository during the run, the bytes written meanwhile land there. If it
+is still there at the final walk, the run fails and removes the ledger and run
+record through the directory's descriptor, so what was moved keeps at most the
+empty run directory; analysis removes its `summary.json` the same way and
+leaves at most an empty `analysis` directory. A file is removed only while its
+name still holds the inode the runner wrote, so a file put in its place is
+kept. If it is moved back first, no check sees the move, and every file ends
+inside the repository. And no call creates a directory and returns its
+descriptor, so another directory can take a new run directory's place between
+its creation and its opening. The runner creates the run directory with mode
+`0o700` and requires the directory it opens to be empty, owned by its own user
+and closed to group and others, which refuses a directory planted by any other
+user. A process of the same user can plant a matching one; such a process can
+also edit the runner itself.
 
 Analysis creates its `analysis` directory through the run directory's
 descriptor and checks the run directory again before and after publishing the

@@ -197,6 +197,39 @@ export function assertFreshDirectory(information, firstEntry, uid) {
   }
 }
 
+const trustedOwner = (owner, uid) => owner === uid || owner === 0;
+
+// Renaming an entry needs write permission on the directory that holds it,
+// so only users who can write that directory can move the entry. A holder
+// must belong to this process's user or root and be closed to group and
+// other writes, unless it is sticky and the entry belongs to one of them:
+// in a sticky directory nobody else can rename an entry they do not own.
+// entry is null when the holder is checked before its entry exists. POSIX
+// ACLs are not read. Processes of this user stay trusted; they can also
+// edit this runner.
+export function assertRenameGuarded(holder, entry, uid) {
+  const othersWrite = (holder.mode & 0o022) !== 0;
+  const sticky = (holder.mode & 0o1000) !== 0;
+  if (
+    !trustedOwner(holder.uid, uid)
+    || (othersWrite && !sticky)
+    || (othersWrite && entry !== null && !trustedOwner(entry.uid, uid))
+  ) throw new Error("Fixture 009 refuses a path that another user could rename.");
+}
+
+// The directories above the repository root are named by path: they are the
+// anchors every walk starts from. Each one, with the entry below it on the
+// way to the root, must pass the rename guard. The loop runs once per
+// component of the root's path.
+async function assertRepositoryRenameGuarded(uid) {
+  const depth = repositoryRoot.split(path.sep).filter(Boolean).length;
+  let entry = repositoryRoot;
+  for (let index = 0; index < depth; index += 1) {
+    assertRenameGuarded(await lstat(path.dirname(entry)), await lstat(entry), uid);
+    entry = path.dirname(entry);
+  }
+}
+
 // Reads at most one entry, so a planted directory of any size costs one read.
 async function firstEntryOf(directory) {
   const listing = await opendir(descriptorEntry(directory.handle, "."));
@@ -236,19 +269,26 @@ async function bindChild(parent, component, { create = false, fresh = false } = 
 
 // Binds target below the repository root: the root is opened by path and
 // checked for descriptor binding, then each component through its parent's
-// descriptor. Intermediate descriptors are closed; the caller closes the
+// descriptor, each holder passing the rename guard. Intermediate descriptors are closed; the caller closes the
 // returned one.
 export async function bindDirectory(target, { create = false, fresh = false } = {}) {
   if (!isInside(repositoryRoot, target)) throw new Error("Fixture 009 refuses a path outside the repository.");
   const components = path.relative(repositoryRoot, target).split(path.sep).filter(Boolean);
+  const uid = process.getuid();
+  await assertRepositoryRenameGuarded(uid);
   let current = await boundDirectory(await open(repositoryRoot, ROOT_FLAGS), repositoryRoot);
   try {
     await assertDescriptorBinding(current.handle);
     for (const [index, component] of components.entries()) {
       const last = index === components.length - 1;
       const parent = current;
+      // The holder is checked before anything is made in it, and again with
+      // its entry once that is open, for the sticky case.
+      const holder = await parent.handle.stat();
+      assertRenameGuarded(holder, null, uid);
       current = await bindChild(parent, component, { create, fresh: fresh && last });
       await parent.handle.close();
+      assertRenameGuarded(holder, await current.handle.stat(), uid);
     }
     return current;
   } catch (error) {
