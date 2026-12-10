@@ -130,11 +130,15 @@ it linked, because its ledger goes with the refused run; analysis keeps the
 complete summary, which another analysis of the same run may already have
 accepted. A refused analysis keeps the summary for the same reason while a
 fresh walk finds the run and analysis directories still at their paths, and
-removes it when that walk shows a move or fails. A process killed between
-creating and removing a private name leaves the private file too. A failed
-`run` or `smoke` leaves its run directory, so a retry needs a fresh output
-path; `analyze` can be retried on the same run and writes under a new private
-name. The command prints the refusal and every removal failure on stderr.
+removes it when that walk shows a move or fails. A location the runner cannot
+verify is not kept: when the fresh walk fails too, for example because the
+process has run out of file descriptors, the summary goes even if another
+analysis of the same run has accepted it, and running `analyze` again
+publishes it again. A process killed between creating and removing a private
+name leaves the private file too. A failed `run` or `smoke` leaves its run
+directory, so a retry needs a fresh output path; `analyze` can be retried on
+the same run and writes under a new private name. The command prints the
+refusal and every removal failure on stderr.
 
 The diagnostic passes only when all six checks in `runner.mjs` hold:
 
