@@ -43,6 +43,13 @@ function episodeToComparable(ep) {
   };
 }
 
+// Everything an episode renders, without the seed label it was asked for.
+function renderedContent(ep) {
+  const comparable = episodeToComparable(ep);
+  delete comparable.seed;
+  return comparable;
+}
+
 test("same seed gives deep-equal episodes; different seed differs", () => {
   const a = generateOperatorShiftEpisodes({ seed: 1709, config });
   const b = generateOperatorShiftEpisodes({ seed: 1709, config });
@@ -50,10 +57,7 @@ test("same seed gives deep-equal episodes; different seed differs", () => {
   for (let i = 0; i < a.length; i++) {
     assert.deepEqual(episodeToComparable(a[i]), episodeToComparable(b[i]));
   }
-  assert.notDeepEqual(
-    episodeToComparable(a[0]),
-    episodeToComparable(c[0]),
-  );
+  assert.notDeepEqual(renderedContent(a[0]), renderedContent(c[0]));
 });
 
 test("crossCorrelationLag recovers true lag for seeds 1709 and 2713", () => {
@@ -158,6 +162,11 @@ test("validateFixture009Config keeps the correlation search inside every registe
     () => validateFixture009Config({ ...config, sample_rate_hz: 192000, max_lag_samples: 69 }),
     /configuration is invalid/,
   );
+});
+
+test("validateFixture009Config refuses a late-record delay that does not move the decision time", () => {
+  assert.equal(validateFixture009Config({ ...config }).late_record_delay_s, 1);
+  assert.throws(() => validateFixture009Config({ ...config, late_record_delay_s: 1e-20 }), /configuration is invalid/);
 });
 
 test("crossCorrelationLag throws for invalid inputs", () => {

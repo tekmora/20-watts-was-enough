@@ -85,10 +85,15 @@ path again and requires the same directory and every written file to be the
 inode it wrote, so a directory renamed away during the run fails the run.
 
 Two limits remain, because no system call can close them. A descriptor
-follows its directory: if the run directory or one of its ancestors is renamed
-out of the repository during the run, the ledger and run record written
-before the final walk land there and are not removed, though the run fails.
-And no call creates a directory and returns its descriptor, so another
+follows its directory, and no call stops another process from renaming it: if
+the run directory or one of its ancestors is renamed out of the repository
+during the run, the bytes written before the final walk land there. The run
+then fails and removes the ledger and run record through the directory's
+descriptor, so what was moved keeps at most the empty run directory;
+analysis removes its `summary.json` the same way and leaves at most an empty
+`analysis` directory. A file is removed only while
+its name still holds the inode the runner wrote, so a file put in its place is
+kept. And no call creates a directory and returns its descriptor, so another
 directory can take a new run directory's place between its creation and its
 opening. The runner creates the run directory with mode `0o700` and requires
 the directory it opens to be empty, owned by its own user and closed to group
@@ -104,10 +109,11 @@ record before writing. Files are created exclusively, so an existing file is
 never replaced. The summary is
 written under a private name, synced and then linked into place, so an
 interrupted analysis never leaves a partial `summary.json`: it is either
-absent or complete. The private name is removed on every path the process
-survives, failure included; a process killed between creating and removing
-it leaves that private file in `analysis/`, and a retry writes under a new
-private name.
+absent or complete. The runner tries to remove the private name on every
+path the process survives, failure included. If that removal fails, analysis
+fails and the private file stays in `analysis/`, possibly beside a complete
+`summary.json`; a process killed between creating and removing it leaves the
+private file too. A retry writes under a new private name.
 
 The diagnostic passes only when all six checks in `runner.mjs` hold:
 

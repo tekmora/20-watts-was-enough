@@ -141,6 +141,14 @@ function searchStaysInsideEveryAperture(config) {
   });
 }
 
+// A late calibration record must arrive after the decision. A delay too small
+// to move the decision time in floating point would make it arrive exactly at
+// the decision, which the event contract treats as not received either.
+function lateRecordArrivesAfterDecision(config) {
+  const decisionS = config.samples_per_channel / config.sample_rate_hz;
+  return decisionS + config.late_record_delay_s > decisionS;
+}
+
 // Products one estimate sums: every candidate lag over the same fixed window.
 export function lagEvaluationCount(samplesPerChannel, maxLagSamples) {
   return (2 * maxLagSamples + 1) * (samplesPerChannel - 2 * maxLagSamples);
@@ -163,6 +171,7 @@ export function validateFixture009Config(config) {
     || config.samples_per_channel < 2 * config.max_lag_samples + 256
     || !apertureHoldsForEveryOperator(config)
     || !searchStaysInsideEveryAperture(config)
+    || !lateRecordArrivesAfterDecision(config)
   ) throw new Error("Fixture 009 configuration is invalid.");
   if (
     retainedChannelBytes(config) > MAXIMUM_RETAINED_CHANNEL_BYTES

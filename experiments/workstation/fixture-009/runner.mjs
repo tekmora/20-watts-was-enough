@@ -551,10 +551,14 @@ function episodeLines({ runId, chain, episode, config }) {
   return lines.join("");
 }
 
-async function writeLedger(directory, inputs, runId) {
+async function writeLedger(directory, inputs, runId, written) {
   const chain = { sequence: 0, previousHash: null };
   const handle = await open(descriptorEntry(directory.handle, "raw-events.jsonl"), "wx", 0o600);
   try {
+    // Recorded before the first write, so a refused run can remove the ledger.
+    const { dev, ino } = await handle.stat();
+    const identity = Object.freeze({ dev, ino });
+    written.push({ name: "raw-events.jsonl", identity });
     for (const seed of inputs.seeds) {
       const episodes = generateOperatorShiftEpisodes({ seed, config: inputs.config });
       for (const episode of episodes) {
@@ -562,8 +566,7 @@ async function writeLedger(directory, inputs, runId) {
       }
     }
     await handle.sync();
-    const { dev, ino } = await handle.stat();
-    return { chain, identity: Object.freeze({ dev, ino }) };
+    return { chain, identity };
   } finally {
     await handle.close();
   }
@@ -598,27 +601,61 @@ function frozenRunIdentity(profile, inputs) {
   });
 }
 
+// Removes the files a refused step created, through the directory's
+// descriptor and only while each name still holds the inode written, so a
+// directory moved out of the repository during the step keeps none of them
+// and a file planted under a written name is never removed. written holds at
+// most the two files one step publishes.
+async function removeWritten(directory, written) {
+  for (const { name, identity } of written) {
+    if (identity === null) continue;
+    const entry = descriptorEntry(directory.handle, name);
+    try {
+      const information = await lstat(entry);
+      if (information.isFile() && sameFile(information, identity)) await unlink(entry);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
+}
+
+// Runs one publishing step; when it fails, the files it recorded in written
+// are removed before the failure is passed on.
+async function publishOrRemove(directory, publish) {
+  const written = [];
+  try {
+    return await publish(written);
+  } catch (error) {
+    try {
+      await removeWritten(directory, written);
+    } catch (cleanup) {
+      throw new AggregateError([error, cleanup], "Fixture 009 could not remove the files of a refused step.", { cause: cleanup });
+    }
+    throw error;
+  }
+}
+
 // Writes the ledger and the run record into the bound run directory, then
-// requires the directory and both files to still be the ones written.
-async function publishRun(directory, inputs, identity, executionReceipt) {
-  const runId = fixture009RunId(identity);
-  const ledger = await writeLedger(directory, inputs, runId);
-  const run = {
-    ...identity,
-    run_id: runId,
-    execution_receipt: executionReceipt,
-    config_path: repositoryRelative(inputs.configPath),
-    seeds_path: repositoryRelative(inputs.seedsPath),
-    total_events: ledger.chain.sequence,
-    terminal_record_sha256: ledger.chain.previousHash,
-    ...RUN_AUTHORITY,
-  };
-  const runFile = await writeJsonStable(directory, "run.json", run);
-  await assertBound(directory, [
-    { name: "raw-events.jsonl", identity: ledger.identity },
-    { name: "run.json", identity: runFile },
-  ]);
-  return run;
+// requires the directory and both files to still be the ones written; a
+// refused run removes both.
+function publishRun(directory, inputs, identity, executionReceipt) {
+  return publishOrRemove(directory, async (written) => {
+    const runId = fixture009RunId(identity);
+    const ledger = await writeLedger(directory, inputs, runId, written);
+    const run = {
+      ...identity,
+      run_id: runId,
+      execution_receipt: executionReceipt,
+      config_path: repositoryRelative(inputs.configPath),
+      seeds_path: repositoryRelative(inputs.seedsPath),
+      total_events: ledger.chain.sequence,
+      terminal_record_sha256: ledger.chain.previousHash,
+      ...RUN_AUTHORITY,
+    };
+    written.push({ name: "run.json", identity: await writeJsonStable(directory, "run.json", run) });
+    await assertBound(directory, written);
+    return run;
+  });
 }
 
 export async function executeFixture009({
@@ -651,10 +688,11 @@ export async function executeFixture009({
 // without being kept, a line whose bytes pass maximumLineBytes is refused
 // before it ends, and a line beyond maximumLines is refused before it is kept.
 // A line feed byte never occurs inside a multi-byte UTF-8 sequence, so each
-// line is split from the bytes first and then decoded as strict UTF-8. The
+// line is split from the bytes first and then decoded as strict UTF-8,
+// keeping a leading byte order mark so such a line fails to parse. The
 // splitter copies what it keeps, so a caller may reuse its chunk buffer.
 export function createFixture009LineSplitter({ maximumLines, maximumLineBytes, onLine }) {
-  const decoder = new TextDecoder("utf-8", { fatal: true });
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   let parts = [];
   let pending = 0;
   let emitted = 0;
@@ -850,6 +888,14 @@ function assertFrozenResources(config, events) {
     || event.lag_evaluations !== evaluations
   ));
   if (drifted !== -1) throw new Error(`Fixture 009 raw event ${drifted} breaks the frozen resource counters.`);
+  // The generator draws true lags within max_true_lag_samples and the search
+  // covers max_lag_samples; a recorded lag past either bound was not produced
+  // by this configuration. Both bounds themselves are valid.
+  const outside = events.findIndex((event) => (
+    Math.abs(event.true_lag_samples) > config.max_true_lag_samples
+    || Math.abs(event.estimated_lag_samples) > config.max_lag_samples
+  ));
+  if (outside !== -1) throw new Error(`Fixture 009 raw event ${outside} records a lag outside its frozen configuration.`);
 }
 
 function sumOf(rows, value) {
@@ -985,12 +1031,15 @@ export function computeFixture009Analysis(output, executionIdentity = {}) {
 }
 
 // The analysis directory is made through the run directory's descriptor, so it
-// can only lie inside the run directory that was read.
+// can only lie inside the run directory that was read. The summary and then the
+// run directory are checked while the analysis directory is held, so a refusal
+// removes the summary wherever the run directory went.
 async function publishSummary(run, summary) {
-  await withBound(bindChild(run, "analysis", { create: true }), async (analysis) => {
-    const identity = await writeJsonStable(analysis, "summary.json", summary);
-    await assertBound(analysis, [{ name: "summary.json", identity }]);
-  });
+  await withBound(bindChild(run, "analysis", { create: true }), (analysis) => publishOrRemove(analysis, async (written) => {
+    written.push({ name: "summary.json", identity: await writeJsonStable(analysis, "summary.json", summary) });
+    await assertBound(analysis, written);
+    await assertBound(run);
+  }));
 }
 
 export async function analyzeFixture009(output, executionIdentity = {}) {
@@ -1000,23 +1049,40 @@ export async function analyzeFixture009(output, executionIdentity = {}) {
     const computed = await analyseBound(run, executionIdentity);
     await assertBound(run);
     await publishSummary(run, computed);
-    await assertBound(run);
     return computed;
   });
   if (summary.decision !== "diagnostic-pass") throw new Error("Fixture 009 diagnostic rejection checks failed.");
   return summary;
 }
 
+// The state of each file validation reads, taken through its directory's
+// descriptor. A write moves ctime and a replacement moves the inode, so equal
+// states before the first read and after the comparison mean no file
+// changed at any point in between, after its own read included.
+function fileStates(entries) {
+  return Promise.all(entries.map(async ([directory, name]) => {
+    const information = await lstat(descriptorEntry(directory.handle, name));
+    if (!information.isFile()) throw new Error(`Fixture 009 refuses non-regular file ${name}.`);
+    return { name, information };
+  }));
+}
+
+async function assertFilesUnchanged(before, entries) {
+  const after = await fileStates(entries);
+  before.forEach(({ name, information }, index) => assertUnchangedFile(information, after[index].information, name));
+}
+
 async function validateBound(run, executionIdentity) {
   return withBound(bindChild(run, "analysis"), async (analysis) => {
-    const [expected, stored] = await Promise.all([
-      analyseBound(run, executionIdentity),
-      loadJson(analysis, "summary.json"),
-    ]);
+    const files = [[analysis, "summary.json"], [run, "run.json"], [run, "raw-events.jsonl"]];
+    const before = await fileStates(files);
+    const stored = await loadJson(analysis, "summary.json");
+    const expected = await analyseBound(run, executionIdentity);
     await assertBound(analysis);
     if (canonical(expected) !== canonical(stored)) {
       throw new Error("Fixture 009 stored analysis is not reproducible from raw events.");
     }
+    await assertFilesUnchanged(before, files);
     return Object.freeze({ valid: true, run_id: stored.run_id, decision: stored.decision });
   });
 }

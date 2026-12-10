@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { access, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import os from "node:os";
@@ -8,6 +8,7 @@ import test from "node:test";
 
 import { createAjv } from "../lib/ajv.mjs";
 import { buildFixture009Event } from "./contract.mjs";
+import { NOMINAL_OPERATOR, azimuthDegrees } from "./generator.mjs";
 import {
   analyzeFixture009,
   assertBound,
@@ -67,6 +68,21 @@ async function smokeRun(t, prefix) {
 
 async function readRows(output) {
   return (await readFile(path.join(output, "raw-events.jsonl"), "utf8")).trimEnd().split("\n");
+}
+
+// Writes rows as the ledger with a fresh hash chain and points run.json at
+// its new terminal record, so only the checks under test can refuse it.
+async function writeRechained(output, rows) {
+  let previousHash = null;
+  const forged = rows.map((row) => {
+    const body = { ...row, previous_hash: previousHash };
+    delete body.record_sha256;
+    const event = buildFixture009Event(body);
+    previousHash = event.record_sha256;
+    return JSON.stringify(event);
+  });
+  await writeRows(output, forged);
+  await rewriteRun(output, (run) => ({ ...run, terminal_record_sha256: previousHash }));
 }
 
 async function writeRows(output, rows) {
@@ -181,6 +197,28 @@ test("analysis refuses an altered event, a broken run record, and an edited summ
   await assert.rejects(() => validateFixture009Output(edited.fixture.output), /not reproducible/);
 });
 
+test("validation refuses a summary edited after it was read", async (t) => {
+  const { fixture } = await smokeRun(t, "fixture-009-summary-edit-");
+  await analyzeFixture009(fixture.output);
+  const summaryPath = path.join(fixture.output, "analysis", "summary.json");
+  const original = readFileSync(summaryPath, "utf8");
+  let edited = false;
+  // The summary is read first; this same-size edit lands when the ledger is
+  // opened, after that read and before the comparison.
+  const editThenOpen = (open) => (file, ...rest) => {
+    if (!edited && String(file).endsWith("raw-events.jsonl")) {
+      edited = true;
+      writeFileSync(summaryPath, original.replace("\"diagnostic-pass\"", "\"diagnostic-fail\""));
+    }
+    return open(file, ...rest);
+  };
+  await withHooked("open", editThenOpen, () => assert.rejects(
+    () => validateFixture009Output(fixture.output),
+    /summary\.json changed while it was read/,
+  ));
+  assert.equal(edited, true);
+});
+
 test("analysis refuses a consistently truncated ledger that misses frozen episodes", async (t) => {
   const { fixture } = await smokeRun(t, "fixture-009-truncated-");
   const rows = (await readRows(fixture.output)).slice(0, -3);
@@ -254,6 +292,21 @@ test("the ledger splitter gives the same lines whatever the chunk boundaries", (
   assert.throws(() => bounded().push(Buffer.from([0xff, 0x0a])), TypeError);
 });
 
+test("the ledger splitter keeps a leading byte order mark in its line", () => {
+  const lines = [];
+  const splitter = createFixture009LineSplitter({ maximumLines: 2, maximumLineBytes: 64, onLine: (line) => lines.push(line) });
+  splitter.push(Buffer.from("\uFEFF{\"a\":1}\n", "utf8"));
+  splitter.end();
+  assert.deepEqual(lines, ["\uFEFF{\"a\":1}"]);
+});
+
+test("analysis refuses a ledger line that starts with a byte order mark", async (t) => {
+  const { fixture } = await smokeRun(t, "fixture-009-bom-");
+  const ledger = path.join(fixture.output, "raw-events.jsonl");
+  await writeFile(ledger, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), await readFile(ledger)]));
+  await assert.rejects(() => analyzeFixture009(fixture.output), SyntaxError);
+});
+
 test("analysis refuses a ledger padded past its run's byte bound before reading it", async (t) => {
   const { fixture } = await smokeRun(t, "fixture-009-padded-");
   const rows = await readRows(fixture.output);
@@ -299,20 +352,50 @@ test("analysis refuses arms of one episode that evaluated different observations
     target.estimated_lag_samples = source.estimated_lag_samples;
     target.estimated_azimuth_deg = source.estimated_azimuth_deg;
   }
-  let previousHash = null;
-  const forged = rows.map((row) => {
-    const body = { ...row, previous_hash: previousHash };
-    delete body.record_sha256;
-    const event = buildFixture009Event(body);
-    previousHash = event.record_sha256;
-    return JSON.stringify(event);
-  });
-  await writeRows(fixture.output, forged);
-  await rewriteRun(fixture.output, (run) => ({ ...run, terminal_record_sha256: previousHash }));
+  await writeRechained(fixture.output, rows);
   await assert.rejects(
     () => analyzeFixture009(fixture.output),
     /disagrees with its episode's shared observation/,
   );
+});
+
+test("analysis refuses recorded lags outside the frozen configuration", async (t) => {
+  const { fixture } = await smokeRun(t, "fixture-009-lag-bound-");
+  const rows = (await readRows(fixture.output)).map((row) => JSON.parse(row));
+  const { config } = JSON.parse(await readFile(path.join(fixture.output, "run.json"), "utf8"));
+  // The accepted run already holds true lags at their bound.
+  assert.ok(rows.some((row) => Math.abs(row.true_lag_samples) === config.max_true_lag_samples));
+  const episode = rows.find((row) => row.operator_family === "nominal");
+  const azimuth = (lagSamples, spacingM, temperatureC) => azimuthDegrees({
+    lagSamples, sampleRateHz: episode.sample_rate_hz, spacingM, temperatureC,
+  });
+  // Every arm of an episode records the same observation, so all three rows
+  // change, each with the azimuth its own operator gives for the new lag.
+  const forgedLag = {
+    true_lag_samples: (row, lag) => ({
+      ...row,
+      true_lag_samples: lag,
+      true_azimuth_deg: azimuth(lag, NOMINAL_OPERATOR.spacing_m, NOMINAL_OPERATOR.temperature_c),
+    }),
+    estimated_lag_samples: (row, lag) => ({
+      ...row,
+      estimated_lag_samples: lag,
+      estimated_azimuth_deg: row.abstained ? null : azimuth(lag, row.assumed_spacing_m, row.assumed_temperature_c),
+    }),
+  };
+  for (const [field, lag] of [
+    ["true_lag_samples", config.max_true_lag_samples + 1],
+    ["estimated_lag_samples", config.max_lag_samples + 1],
+  ]) {
+    const forged = rows.map((row) => (
+      row.seed === episode.seed && row.episode === episode.episode ? forgedLag[field](row, lag) : row
+    ));
+    await writeRechained(fixture.output, forged);
+    await assert.rejects(
+      () => analyzeFixture009(fixture.output),
+      /records a lag outside its frozen configuration/,
+    );
+  }
 });
 
 test("analysis publishes nothing when its run directory is replaced during the analysis", async (t) => {
@@ -362,7 +445,66 @@ test("a parent swapped to a link during the ledger write leaves no file outside 
   ));
   assert.equal(swapped, true);
   assert.deepEqual(await readdir(path.join(outside, "run")), []);
-  await access(path.join(moved, "run", "raw-events.jsonl"));
+  // The refused run removes the ledger it wrote into the moved directory too.
+  assert.deepEqual(await readdir(path.join(moved, "run")), []);
+});
+
+// A rename cannot cross file systems, and the system temporary directory is
+// often another one, so the directory outside the repository is made beside
+// it. Returns null when even that lies on another file system.
+async function outsideOnSameFileSystem(t, fixture) {
+  const repository = path.resolve(import.meta.dirname, "../../..");
+  const outside = await mkdtemp(path.join(path.dirname(repository), ".fixture-009-outside-"));
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  if (statSync(outside).dev === statSync(fixture.parent).dev) return outside;
+  t.skip("the repository's parent lies on another file system, so no rename can move a run directory there");
+  return null;
+}
+
+test("a run directory moved out of the repository during the ledger write keeps no file there", async (t) => {
+  const fixture = await scratchOutput(t, "fixture-009-move-out-");
+  const outside = await outsideOnSameFileSystem(t, fixture);
+  if (outside === null) return;
+  const moved = path.join(outside, "run");
+  let movedOut = false;
+  // The ledger is created inside the repository; every byte after that goes
+  // to the directory's new place outside it.
+  const openThenMove = (open) => async (file, ...rest) => {
+    const handle = await open(file, ...rest);
+    if (!movedOut && String(file).endsWith("raw-events.jsonl")) {
+      movedOut = true;
+      renameSync(fixture.output, moved);
+    }
+    return handle;
+  };
+  await withHooked("open", openThenMove, () => assert.rejects(
+    () => executeFixture009({ profile: "smoke", output: fixture.output }),
+    /changed during the run/,
+  ));
+  assert.equal(movedOut, true);
+  // Only the empty run directory the runner created stays outside.
+  assert.deepEqual(await readdir(moved), []);
+});
+
+test("a run directory moved out of the repository while its summary is published keeps no summary there", async (t) => {
+  const { fixture } = await smokeRun(t, "fixture-009-move-out-summary-");
+  const outside = await outsideOnSameFileSystem(t, fixture);
+  if (outside === null) return;
+  const moved = path.join(outside, "run");
+  let movedOut = false;
+  const linkThenMove = (link) => async (existing, target) => {
+    await link(existing, target);
+    if (!movedOut && String(target).endsWith("summary.json")) {
+      movedOut = true;
+      renameSync(fixture.output, moved);
+    }
+  };
+  await withHooked("link", linkThenMove, () => assert.rejects(
+    () => analyzeFixture009(fixture.output),
+    /changed during the run/,
+  ));
+  assert.equal(movedOut, true);
+  assert.deepEqual(await readdir(path.join(moved, "analysis")), []);
 });
 
 test("a fresh run directory replaced between its creation and its opening is refused", async (t) => {
