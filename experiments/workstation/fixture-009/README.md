@@ -134,13 +134,18 @@ removes it when that walk shows a move or fails. A location the runner cannot
 verify is not kept: when the fresh walk fails too, for example because the
 process has run out of file descriptors, a summary this analysis linked goes
 even if another analysis of the same run has accepted it, and running
-`analyze` again publishes it again. A summary that already stood in place,
-which this analysis found identical and did not link, is never removed. A
-process killed between creating and removing a private name leaves the private
-file too. A failed `run` or `smoke` leaves its run directory, so a retry needs
-a fresh output path; `analyze` can be retried on the same run and writes under
-a new private name. The command prints the refusal and every removal failure
-on stderr.
+`analyze` again publishes it again. Only a summary whose private name was
+removed is recorded for that removal: when removing the private name fails
+after the link, the summary stays whatever the walk shows. A summary that
+already stood in place, which this analysis found identical and did not link,
+is never removed. A process killed between creating and removing a private
+name leaves the private file too. A failed `run` or `smoke` leaves its run
+directory, so a retry needs a fresh output path; `analyze` can be retried on
+the same run and writes under a new private name. The command prints the
+refusal and every removal failure on stderr, with one limit: when removing a
+private name fails, that failure replaces the error of the write it ends, so a
+refusal to replace a different `run.json` or `summary.json` then reaches
+stderr only as the removal failure.
 
 The diagnostic passes only when all six checks in `runner.mjs` hold:
 
