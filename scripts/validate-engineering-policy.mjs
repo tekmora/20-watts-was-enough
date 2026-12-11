@@ -24,7 +24,7 @@ const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const defaultRoot = path.resolve(scriptDirectory, "..");
 
 const runtimePolicy = Object.freeze({
-  goVersion: "1.27.4",
+  goVersion: "1.27.5",
   nodeVersion: REQUIRED_NODE_VERSION,
   npmArchiveBytes: 3_069_597,
   npmArchiveSha256: "07fecbf753e2c3bc10ebeb3e9ed8738f6a0cc1292998b79e2e9f1dd2a5525e0c",
@@ -3911,7 +3911,7 @@ function validateReleaseAdmittedExecution(steps, relativePath, findings) {
       'ghcr.io/${IMAGE_REPOSITORY}-fixture-007@${FIXTURE_007_DIGEST}',
       'ghcr.io/${IMAGE_REPOSITORY}-fixture-019@${FIXTURE_019_DIGEST}',
       '"$tooling" version --json',
-      '"go_version":"go1.27.4"',
+      '"go_version":"go1.27.5"',
       '"os":"linux"',
       '"architecture":"amd64"',
       '"$RELEASE_TAG" "$RELEASE_COMMIT" "$RELEASE_TIMESTAMP"',
