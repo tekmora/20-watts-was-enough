@@ -137,6 +137,24 @@ the exact diff; this file records why the project changed.
 
 ### Security
 
+- The Go toolchain moves from 1.27.4 to 1.27.5 for four standard-library
+  advisories that govulncheck reports as reachable in the tooling module:
+  GO-2026-7052 (excessive CPU use in `net/http/httputil` ReverseProxy when it
+  forwards many trailers), GO-2026-7051 (excessive CPU use in IDNA processing
+  in `net/http`), GO-2026-7049 (an HTTPS-proxy HTTP/2 connection pooled under
+  the target authority in `net/http`) and GO-2026-7038 (excessive memory use
+  from unused JSON errors in `encoding/json`); each is listed at
+  `https://pkg.go.dev/vuln/<id>`. Go 1.27.5 is the first fixed 1.27 release
+  for all four, and the CI step "Scan Go packages for known vulnerabilities"
+  fails under Go 1.27.4, first seen on #582. The builder image
+  `golang:1.27.5-trixie` is pinned by digest `0927a69e8e51` in
+  `tooling/Dockerfile` and `tooling/clrs-specialist/Dockerfile`, and the
+  version moves everywhere it is bound: both Go module files, the release
+  identity checks in `ci.yml` and `release-build.yml`,
+  `tooling/internal/releasebuild/build.go`, the engineering policy and its
+  test, and the contributor guides. The Go module file is a render-free book
+  source, so the book provenance is re-recorded without a render (Decision
+  0090).
 - Update three npm packages. cross-spawn 7.0.6 under eslint moves to 7.1.2
   (GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f; first
   fixed 7.1.1). DOMPurify 3.4.17 under Mermaid, bundled into the reader,
