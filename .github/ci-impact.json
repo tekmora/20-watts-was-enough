@@ -612,6 +612,26 @@
       ]
     },
     {
+      "id": "workstation-fixture-009",
+      "paths": [
+        "experiments/workstation/fixture-009/**"
+      ],
+      "lanes": [
+        "workstation-fixture-009"
+      ]
+    },
+    {
+      "id": "workstation-fixture-009-manifest",
+      "paths": [
+        "experiments/workstation/manifests/fixture-009.json"
+      ],
+      "lanes": [
+        "research",
+        "site",
+        "workstation-fixture-009"
+      ]
+    },
+    {
       "id": "workstation-fixture-012",
       "paths": [
         "experiments/workstation/fixture-012/**"

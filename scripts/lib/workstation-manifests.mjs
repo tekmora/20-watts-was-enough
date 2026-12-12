@@ -22,6 +22,7 @@ const claimIdPattern = /^C-\d{3,4}$/;
 const fullProfileContracts = new Map([
   ["candidate-010", Object.freeze({ schema: 1, profile: "development", cardinalityFields: Object.freeze(["opportunities_per_seed"]) })],
   ["fixture-007", Object.freeze({ schema: 1, profile: "development", cardinalityFields: Object.freeze(["opportunities_per_seed"]) })],
+  ["fixture-009", Object.freeze({ schema: 1, profile: "development", cardinalityFields: Object.freeze(["opportunities_per_seed"]) })],
   ["fixture-012", Object.freeze({ schema: 1, profile: "development", cardinalityFields: Object.freeze(["opportunities_per_seed", "studies_per_seed"]) })],
   ["fixture-019", Object.freeze({ schema: 1, profile: "development", cardinalityFields: Object.freeze(["opportunities_per_seed"]) })],
   ["fixture-023", Object.freeze({ schema: 1, profile: "development", cardinalityFields: Object.freeze(["t01_episodes_per_seed", "t02_lifecycles_per_seed"]) })],

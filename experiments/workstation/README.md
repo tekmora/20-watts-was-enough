@@ -1,9 +1,11 @@
 # Workstation execution contract
 
-The repository now contains twelve executable smoke harnesses alongside research
+The repository now contains thirteen executable smoke harnesses alongside research
 and protocol specifications, but no workstation-ready scientific package:
 [Candidate 010](candidate-010/README.md) exercises staged verification and
 [Fixture F-007](fixture-007/README.md) exercises optical null-space honesty;
+[Fixture F-009](fixture-009/README.md) exercises T4 localization under an
+observation-operator shift with receipt-time-qualified calibration;
 [Fixture F-012](fixture-012/README.md) exercises layout-population performance
 inference; [Fixture F-019](fixture-019/README.md) exercises the FM-T02
 endogenous-feedback forecast boundary;
