@@ -8,7 +8,7 @@
     "url": "git+https://github.com/cordanaLLM/20-watts-was-enough.git"
   },
   "engines": {
-    "node": "26.13.0"
+    "node": "26.15.0"
   },
   "packageManager": "npm@12.2.2",
   "scripts": {
@@ -157,7 +157,7 @@
   "devDependencies": {
     "@eslint/js": "9.39.5",
     "@tailwindcss/postcss": "4.3.3",
-    "@types/node": "26.6.6",
+    "@types/node": "26.6.11",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.1.2",

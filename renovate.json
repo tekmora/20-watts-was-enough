@@ -34,7 +34,7 @@
   ],
   "timezone": "Europe/Berlin",
   "constraints": {
-    "node": "26.13.0",
+    "node": "26.15.0",
     "npm": "12.2.2"
   },
   "schedule": [
