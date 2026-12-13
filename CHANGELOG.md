@@ -137,6 +137,12 @@ the exact diff; this file records why the project changed.
 
 ### Security
 
+- minimatch moves from 11.0.8 to 11.0.10 through the existing override
+  under `@typescript-eslint/typescript-estree` (GHSA-3924-r96c-gp9w,
+  CVE-2026-141514), the low advisory the 11.0.8 update left open. Only
+  `package.json` (the override line), the lock and the recorded book
+  provenance change; the regenerated third-party notices are unchanged.
+
 - The Go toolchain moves from 1.27.4 to 1.27.5 for four standard-library
   advisories that govulncheck reports as reachable in the tooling module:
   GO-2026-7052 (excessive CPU use in `net/http/httputil` ReverseProxy when it
