@@ -514,10 +514,10 @@
       "-buildvcs=false",
       "-mod=readonly"
     ],
-    "go_sum": "f7d7ca312064e90bc45efa3a5866c00f485323c5ca8099fe9a3fe1551b1e7d86",
+    "go_sum": "3d826bf981fdda32fc776e31546d5d33302c4f2eb922a2fc2ddb81b49f62fa7c",
     "binaries": {
-      "c001-replica": "cdc1bc70e6b1f04628f34a9302a4316cd9acb992fd93ff75598b6d41db5515e9",
-      "c001-agent": "2f3994fa3facf84f94b1fd731f47406765b189ac4c7c17e02c58c21e8631f339",
+      "c001-replica": "09cbef9e2f29863f9767df18ddcd644d7509268edd8db5e899d5a24495a7c233",
+      "c001-agent": "f6ed5adf73f8d99a38f0332a7624cf908b184c54ef6831da1f99b5810402064c",
       "c001-aggregator": "1ce72216d1fa61b9aa44144792f6a904082bae7c2ea4aa2c91cda5c1c8a99bbb"
     }
   }
