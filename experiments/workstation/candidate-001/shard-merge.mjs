@@ -1,10 +1,11 @@
-// R48 bounded shard merges and timing summaries; R54 seeded keys; NO_RESULT diagnostics.
+// R48 bounded shard merges and timing summaries; R54 seeded keys; R55 allow-list and confirmation refusal; NO_RESULT diagnostics.
 import { opendir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonicalJson } from '../lib/canonical-json.mjs';
 import { loadConfig, withEtcdStorage } from './config.mjs';
 import { planBlocks, selectBlocks, planSha256, WILLIAMS_CYCLE } from './plan.mjs';
+import { VM_DOCUMENT_FILES, VM_NAME_PATTERN } from './vm-config.mjs';
 import { HarnessError, readBounded, writeExclusive, sha256, deadline } from './io.mjs';
 
 function requireTiming(valid, reason) {
@@ -88,6 +89,7 @@ const MERGE_IDENTITY = Object.freeze(['config_sha256', 'source_manifest_sha256',
 const MERGE_SELECTION = Object.freeze(['plan_sha256', 'shard_blocks', 'shard_count']);
 const STATUSES = Object.freeze(['completed', 'failed', 'harness_fault', 'not_run']);
 const INVOCATION_AUXILIARY = Object.freeze(['execution-receipt.json', 'blocks', 'cells', 'pins', 'source-manifest.json']);
+const METRICS_SUFFIX = '.metrics.json';
 
 function requireMerge(valid, reason) {
   if (!valid) throw new HarnessError('shard_merge', reason);
@@ -123,19 +125,17 @@ function mergePlan(config, profile, receipt) {
   return { config: effective, size, count: blocks.length / size };
 }
 
-async function directoryEntries(path, cap, auxiliary = []) {
+async function directoryEntries(path, bound, reason) {
   const directory = await deadline(() => opendir(path, { bufferSize: 1 }), 30000, 'merge directory open');
   const entries = [];
   try {
-    for (let index = 0; index < cap + auxiliary.length; index += 1) {
+    for (let index = 0; index < bound; index += 1) {
       const entry = await deadline(() => directory.read(), 30000, 'merge directory entry');
       if (entry === null) return entries;
-      if (auxiliary.includes(entry.name)) continue;
-      entries.push(entry);
-      if (entries.length === cap) return entries;
+      entries.push(entry.name);
     }
   } finally { await deadline(() => directory.close(), 30000, 'merge directory close'); }
-  return entries;
+  throw new HarnessError('shard_merge', reason);
 }
 
 function shardUnits(blocks) {
@@ -160,11 +160,49 @@ function mergeRecord(record, input, planned, records, path) {
   records.set(id, { status: record.status, reason: record.reason, record: path });
 }
 
-async function invocationRecords(input, planned) {
-  const records = new Map(), entries = await directoryEntries(input.directory, planned.size + 1, INVOCATION_AUXILIARY);
-  for (const entry of entries) {
-    requireMerge(entry.name.endsWith('.metrics.json'), 'invocation entry');
-    const path = resolve(input.directory, entry.name);
+function parseVmDocument(name) {
+  const file = VM_DOCUMENT_FILES.find((candidate) => name.endsWith(`-${candidate}`));
+  if (!file) return null;
+  const vm = name.slice(0, -(file.length + 1));
+  return VM_NAME_PATTERN.test(vm) ? { vm, file } : null;
+}
+
+function recordVmDocument(vms, { vm, file }) {
+  const files = vms.get(vm) ?? new Set();
+  files.add(file);
+  vms.set(vm, files);
+}
+
+function checkVmDocuments(vms, shardBlocks) {
+  requireMerge(vms.size <= shardBlocks, 'vm documents');
+  for (const files of vms.values()) {
+    requireMerge(files.size === VM_DOCUMENT_FILES.length, 'vm documents');
+  }
+}
+
+function classifyInvocationEntries(entries, planned, shardBlocks) {
+  const metrics = [], vms = new Map();
+  for (const name of entries) {
+    if (INVOCATION_AUXILIARY.includes(name)) continue;
+    if (name.endsWith(METRICS_SUFFIX)) {
+      requireMerge(planned.has(name.slice(0, -METRICS_SUFFIX.length)), 'record outside shard');
+      metrics.push(name);
+      continue;
+    }
+    const document = parseVmDocument(name);
+    requireMerge(document !== null, 'invocation entry');
+    recordVmDocument(vms, document);
+  }
+  checkVmDocuments(vms, shardBlocks);
+  return metrics;
+}
+
+async function invocationRecords(input, planned, shardBlocks) {
+  const bound = planned.size + VM_DOCUMENT_FILES.length * shardBlocks + INVOCATION_AUXILIARY.length + 1;
+  const entries = await directoryEntries(input.directory, bound, 'invocation entry');
+  const metrics = classifyInvocationEntries(entries, planned, shardBlocks), records = new Map();
+  for (const name of metrics) {
+    const path = resolve(input.directory, name);
     mergeRecord(await readJson(path), input, planned, records, path);
   }
   return records;
@@ -181,17 +219,21 @@ function validateMergeBlock(record, block) {
   }
 }
 
-async function invocationBlocks(input, blocks) {
-  let entries;
-  try { entries = await directoryEntries(resolve(input.directory, 'blocks'), blocks.length + 1); }
+async function blockEntries(directory, bound) {
+  try { return await directoryEntries(directory, bound, 'block outside shard'); }
   catch (cause) {
-    if (cause.code === 'ENOENT') return;
+    if (cause.code === 'ENOENT') return null;
     throw cause;
   }
+}
+
+async function invocationBlocks(input, blocks) {
+  const entries = await blockEntries(resolve(input.directory, 'blocks'), blocks.length + 2);
+  if (entries === null) return;
   const planned = new Map(blocks.map((block) => [`${block.ordinal}.json`, block]));
-  for (const entry of entries) {
-    requireMerge(planned.has(entry.name), 'block outside shard');
-    validateMergeBlock(await readJson(resolve(input.directory, 'blocks', entry.name)), planned.get(entry.name));
+  for (const name of entries) {
+    requireMerge(planned.has(name), 'block outside shard');
+    validateMergeBlock(await readJson(resolve(input.directory, 'blocks', name)), planned.get(name));
   }
 }
 
@@ -215,7 +257,7 @@ async function mergedIndex(profile, inputs, config) {
   const receipt = inputs[0].receipt, plan = mergePlan(config, profile, receipt), shards = new Map();
   for (const input of inputs) {
     const blocks = invocationPlan(input, profile, plan), units = shardUnits(blocks);
-    const records = await invocationRecords(input, new Set(units));
+    const records = await invocationRecords(input, new Set(units), plan.size);
     await invocationBlocks(input, blocks);
     retainInvocation(shards, input, records, units);
   }
@@ -230,10 +272,11 @@ async function mergedIndex(profile, inputs, config) {
     shards: ordered.map(({ index, final, superseded }) => ({ index, final, superseded })), units: ordered.flatMap(mergedUnits) };
 }
 
-// mergeShards retains whole-shard invocation history and receipt-bound seeded unit records (R48/R54).
+// mergeShards retains whole-shard invocation history and receipt-bound seeded unit records (R48/R54/R55).
 export async function mergeShards({ profile, directories, out }, operations = {}) {
   try {
     requireMerge(['development', 'confirmation'].includes(profile), 'profile');
+    requireMerge(profile === 'development', 'released seeds');
     requireMerge(Array.isArray(directories) && directories.length >= 1 && directories.length <= 64, 'directory count');
     const inputs = await mergeReceipts(profile, directories), load = operations.load ?? loadConfig;
     const index = await mergedIndex(profile, inputs, await load());

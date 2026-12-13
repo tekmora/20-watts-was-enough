@@ -1,20 +1,21 @@
-// R38 source and binary staging seams; NO_RESULT development code.
+// R38 source and binary staging seams; R51; R55 VM document order; R57 VM document content binding; NO_RESULT development code.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { canonicalJson } from '../lib/canonical-json.mjs';
 import { loadConfig } from './config.mjs';
-import { prepareVm, stageSources } from './vm-stage.mjs';
-import { deadline } from './io.mjs';
-import { VM_NODE, GUEST } from './vm-config.mjs';
+import { prepareVm, stageSources, stageVmDocuments, vmDocuments } from './vm-stage.mjs';
+import { deadline, readBounded, sha256, writeExclusive, HarnessError } from './io.mjs';
+import { VM_DOCUMENT_FILES, VM_NODE, GUEST, kwokConfig, vmName } from './vm-config.mjs';
 
 const config = await loadConfig();
 async function fixture(t) {
   const directory = await deadline(() => mkdtemp(join(tmpdir(), 'c001-stage-')), 1000);
   t.after(() => deadline(() => rm(directory, { recursive: true, force: true }), 1000));
   const calls = [], armBinaries = Object.entries(config.arm_build.binaries).map(([name, sha256]) => ({ name, sha256, path: `/fixture/${name}` }));
-  return { calls, directory, config, armBinaries, sources: [], pins: [], name: 'tw-c001-0123456789abcdef',
+  return { calls, directory, config, armBinaries, sources: [], pins: [], name: vmName(Buffer.from('0123456789abcdef', 'hex')),
     runner: async (file, argv, options) => {
       calls.push({ file, argv, options });
       const text = argv.includes('volatile.base_image') ? config.vm.image_fingerprint
@@ -58,4 +59,64 @@ test('R51 staging: preflight is the first guest node step, after sources and bef
   const storage = f.calls.findIndex(({ argv }) => argv.at(-1) === 'storage-prepare');
   assert.equal(preflight, source + 1);
   assert.ok(preflight < document); assert.ok(preflight < storage);
+});
+
+test('R55 staging: prepareVm writes VM_DOCUMENT_FILES in exact order on disk', async (t) => {
+  const f = await fixture(t), written = [];
+  f.write = async (path, bytes) => { written.push(basename(path)); return writeExclusive(path, bytes); };
+  await prepareVm(f, { nodes: [] });
+  const expected = VM_DOCUMENT_FILES.map((file) => `${f.name}-${file}`);
+  assert.deepEqual(written, expected);
+  const onDisk = await deadline(() => readdir(f.directory), 1000);
+  assert.deepEqual([...onDisk].sort(), [...expected].sort());
+});
+
+// withoutKey returns a shallow copy of documents without the named key.
+function withoutKey(documents, omitted) {
+  return Object.fromEntries(Object.entries(documents).filter(([key]) => key !== omitted));
+}
+
+test('R57 staging: prepareVm binds each written VM document by file name', async (t) => {
+  const f = await fixture(t), nodes = [{ apiVersion: 'v1', kind: 'Node', metadata: { name: 'c001-node-0' } }];
+  const written = [];
+  f.write = async (path, bytes) => { written.push(basename(path)); return writeExclusive(path, bytes); };
+  await prepareVm(f, { nodes });
+  const expected = {
+    'kwokctl.json': kwokConfig(),
+    'audit-policy.json': f.config.audit_policy,
+    'nodes.json': nodes,
+    'effective-config.json': f.config,
+  };
+  for (const [file, source] of Object.entries(expected)) {
+    const local = join(f.directory, `${f.name}-${file}`), remote = `/opt/c001/${file}`;
+    const bytes = (await readBounded(local, 1048576)).toString('utf8');
+    assert.equal(bytes, canonicalJson(source));
+    assert.ok(f.calls.some(({ argv }) => argv[0] === 'file' && argv.at(-2) === local && argv.at(-1) === `${f.name}${remote}`));
+    assert.ok(f.calls.some(({ argv, options }) => argv.includes('--check') && options.input === `${sha256(bytes)}  ${remote}\n`));
+  }
+  assert.deepEqual(written, Object.keys(expected).map((file) => `${f.name}-${file}`));
+});
+
+test('R57 staging: missing, extra, unknown or non-object VM document map refuses before any write', async (t) => {
+  const f = await fixture(t), written = [];
+  f.write = async (path, bytes) => { written.push(basename(path)); return writeExclusive(path, bytes); };
+  const valid = vmDocuments(f.config, { nodes: [] });
+  const invalid = [
+    withoutKey(valid, 'kwokctl.json'),
+    withoutKey(valid, 'effective-config.json'),
+    {},
+    { ...valid, 'extra.json': {} },
+    { ...withoutKey(valid, 'kwokctl.json'), 'kwok.json': valid['kwokctl.json'] },
+    { ...withoutKey(valid, 'effective-config.json'), 'effective.json': valid['effective-config.json'] },
+    null,
+    undefined,
+    [...VM_DOCUMENT_FILES],
+  ];
+  for (const candidate of invalid) {
+    await assert.rejects(stageVmDocuments(f, candidate),
+      (error) => error instanceof HarnessError && error.code === 'vm_documents');
+  }
+  assert.deepEqual(written, []);
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(await deadline(() => readdir(f.directory), 1000), []);
 });

@@ -1,4 +1,4 @@
-// R38 guest launch constants and network partition rules; R49 commands; NO_RESULT development code.
+// R38 guest launch constants and network partition rules; R49 commands; R55 VM names and documents; NO_RESULT development code.
 import { HarnessError } from './io.mjs';
 // VM_ROOT names the pinned guest path.
 export const VM_ROOT = '/opt/c001';
@@ -12,6 +12,21 @@ export const KWOK_WORKDIR = '/root/.kwok/clusters/c001';
 export const ETCD_DATA_DIR = `${KWOK_WORKDIR}/etcd`;
 // EFFECTIVE_CONFIG names the pinned guest path.
 export const EFFECTIVE_CONFIG = `${VM_ROOT}/effective-config.json`;
+// VM_NAME_PATTERN matches the canonical eight-byte hex VM identity (R55).
+export const VM_NAME_PATTERN = /^tw-c001-[a-f0-9]{16}$/u;
+// VM_DOCUMENT_FILES freezes the per-block host-staged VM document names in prepareVm order (R55).
+export const VM_DOCUMENT_FILES = Object.freeze([
+  'kwokctl.json',
+  'audit-policy.json',
+  'nodes.json',
+  EFFECTIVE_CONFIG.slice(VM_ROOT.length + 1),
+]);
+
+// vmName formats eight identity bytes into a canonical VM_NAME_PATTERN name (R55).
+export function vmName(bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength !== 8) throw new HarnessError('vm_name', 'eight VM identity bytes required');
+  return `tw-c001-${Buffer.from(bytes).toString('hex')}`;
+}
 
 // GUEST_COMMANDS freezes the R49/R51 PATH inventory for guest code and host incus exec.
 export const GUEST_COMMANDS = Object.freeze([
@@ -34,9 +49,9 @@ export const GUEST_COMMANDS = Object.freeze([
   'useradd', // Debian package: passwd.
 ]);
 
-// launchArgs constructs or checks the pinned VM boundary.
+// launchArgs constructs or checks the pinned VM boundary (R38/R55).
 export function launchArgs(config, name) {
-  if (!/^tw-c001-[a-f0-9]{16}$/u.test(name)) throw new HarnessError('vm_name', 'VM identity');
+  if (typeof name !== 'string' || !VM_NAME_PATTERN.test(name)) throw new HarnessError('vm_name', 'VM identity');
   const vm = config.vm;
   return ['launch', `images:${vm.image_fingerprint}`, name, '--vm',
     '-c', `limits.cpu=${vm.cpu_count}`, '-c', `limits.memory=${vm.memory_GiB}GiB`,

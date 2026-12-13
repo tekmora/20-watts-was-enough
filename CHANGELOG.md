@@ -7,6 +7,15 @@ the exact diff; this file records why the project changed.
 
 ### Added
 
+- Let the Candidate 001 shard merge read real invocation directories.
+  The VM name pattern, the name builder and the four per-block VM
+  document names now live once in the VM config. The merge accepts
+  only the auxiliary files, the planned run records and four documents
+  per VM name, within a fixed listing bound, and refuses a
+  confirmation merge by name. Each VM document takes its content by
+  file name, and a test reads every staged document back. It is
+  NO_RESULT development code.
+
 - Shard the Candidate 001 development profile into whole Williams
   cycles and merge the shards. One run invocation takes one shard or
   one timing block, writes a per-block time record and a selection

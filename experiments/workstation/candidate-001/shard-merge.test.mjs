@@ -1,4 +1,4 @@
-// R48 timing and shard merge boundaries; R54 seeded keys; NO_RESULT synthetic fixtures only.
+// R48 timing and shard merge boundaries; R54 seeded keys; R55 allow-list and confirmation refusal; NO_RESULT synthetic fixtures only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
@@ -8,6 +8,7 @@ import { canonicalJson } from '../lib/canonical-json.mjs';
 import { loadConfig } from './config.mjs';
 import { selectBlocks, planSha256 } from './plan.mjs';
 import { summarizeTiming, mergeShards, parseArgs } from './shard-merge.mjs';
+import { VM_DOCUMENT_FILES, vmName } from './vm-config.mjs';
 import { deadline, readBounded, writeExclusive, sha256 } from './io.mjs';
 
 const config = { ...await loadConfig(), lambda_pods_s: [20, 50, 90] };
@@ -102,6 +103,36 @@ async function blockFixtures(directory, receipt, status) {
   }
 }
 
+function blockVmName(shardIndex, blockOffset) {
+  const bytes = Buffer.alloc(8);
+  bytes.writeUInt32BE(shardIndex, 0);
+  bytes.writeUInt32BE(blockOffset, 4);
+  return vmName(bytes);
+}
+
+async function writeVmDocuments(directory, name, files = VM_DOCUMENT_FILES) {
+  for (const file of files) {
+    await writeExclusive(resolve(directory, `${name}-${file}`), '{}');
+  }
+}
+
+async function vmFixtures(directory, index, options) {
+  const count = options.vmCount ?? (options.empty ? 0 : 6);
+  const names = [];
+  for (let offset = 0; offset < count; offset += 1) {
+    const name = blockVmName(index, offset);
+    await writeVmDocuments(directory, name);
+    names.push(name);
+  }
+  return names;
+}
+
+async function smokeShapeAuxiliary(directory) {
+  await io(() => mkdir(resolve(directory, 'cells')));
+  await io(() => mkdir(resolve(directory, 'pins')));
+  await writeExclusive(resolve(directory, 'source-manifest.json'), '[]');
+}
+
 const SHARD_DEFAULTS = Object.freeze({ status: 'completed', changeReceipt: () => {},
   changeRecords: () => {}, pretty: false, empty: false });
 
@@ -121,7 +152,8 @@ async function shardDirectory(root, index, options = {}) {
   await writeExclusive(resolve(directory, 'execution-receipt.json'), bytes);
   for (const record of records) await writeRecord(directory, record);
   await blockFixtures(directory, shardReceipt(index), status);
-  return { directory, receipt, records };
+  const vms = await vmFixtures(directory, index, options);
+  return { directory, receipt, records, vms };
 }
 
 async function shardSet(t, options = {}) {
@@ -139,7 +171,10 @@ function refusal(reason) {
 }
 
 test('R48 merge: four clean shards preserve every R54 seeded key and canonical receipt hash', { timeout: 30000 }, async (t) => {
-  const f = await shardSet(t, { pretty: true }), index = await mergeFixture(f);
+  const f = await shardSet(t, { pretty: true });
+  for (const directory of f.directories) await smokeShapeAuxiliary(directory);
+  const index = await mergeFixture(f);
+  assert.equal(f.inputs.every((input) => input.vms.length === 6), true);
   assert.equal(index.schema, 1); assert.equal(index.profile, 'development');
   assert.equal(index.plan_sha256, planSha256(config, 'development'));
   assert.deepEqual(index.shards, f.directories.map((final, shard) => ({ index: shard, final, superseded: [] })));
@@ -180,8 +215,9 @@ for (const [reason, changeRecords] of recordPlants) {
 }
 
 test('R48 merge refuses two records with one seeded key', { timeout: 30000 }, async (t) => {
-  const f = await shardSet(t);
-  await writeRecord(f.directories[0], f.inputs[0].records[0], 'duplicate');
+  const f = await shardSet(t), [first, second] = f.inputs[0].records;
+  const target = resolve(f.directories[0], `${second.seed}-${second.cell_id}.metrics.json`);
+  await io(() => writeFile(target, canonicalJson(first)));
   await assert.rejects(mergeFixture(f), refusal('duplicate unit record'));
 });
 
@@ -374,5 +410,72 @@ test('R54 confirmation merge refuses absent released seed input', { timeout: 300
     await changeJson(resolve(directory, 'execution-receipt.json'), (receipt) => { receipt.profile = 'confirmation'; });
   }
   await assert.rejects(mergeShards({ profile: 'confirmation', directories: f.directories, out: f.out }, { load: async () => config }),
-    (error) => { assert.equal(error.code, 'shard_merge'); assert.match(error.cause.message, /confirmation unavailable/u); return true; });
+    refusal('released seeds'));
+});
+
+test('R55 merge refuses a fifth document name for one VM', { timeout: 30000 }, async (t) => {
+  const f = await shardSet(t);
+  await writeExclusive(resolve(f.directories[0], `${f.inputs[0].vms[0]}-fifth.json`), '{}');
+  await assert.rejects(mergeFixture(f), refusal('invocation entry'));
+});
+
+test('R55 merge refuses a VM name with three documents', { timeout: 30000 }, async (t) => {
+  const f = await shardSet(t);
+  await io(() => rm(resolve(f.directories[0], `${f.inputs[0].vms[0]}-${VM_DOCUMENT_FILES[3]}`)));
+  await assert.rejects(mergeFixture(f), refusal('vm documents'));
+});
+
+test('R55 merge refuses shard_blocks + 1 VM names', { timeout: 30000 }, async (t) => {
+  for (const empty of [true, false]) {
+    const f = await shardSet(t);
+    const planted = await shardDirectory(f.root, 0, { name: `planted-${empty}`, empty, vmCount: 7,
+      changeRecords: (records) => { records.splice(0, 5); } });
+    await assert.rejects(mergeFixture(f, [planted.directory, ...f.directories.slice(1)]), refusal('vm documents'));
+  }
+});
+
+test('R55 merge refuses a VM name with 15 hex digits', { timeout: 30000 }, async (t) => {
+  const f = await shardSet(t), planted = await shardDirectory(f.root, 0, { name: 'planted', vmCount: 5 });
+  await writeVmDocuments(planted.directory, 'tw-c001-0123456789abcde');
+  await assert.rejects(mergeFixture(f, [planted.directory, ...f.directories.slice(1)]), refusal('invocation entry'));
+});
+
+test('R55 merge refuses VM names with 17 hex digits or uppercase hex', { timeout: 30000 }, async (t) => {
+  for (const [offset, invalid] of ['tw-c001-0123456789abcdef0', 'tw-c001-0123456789ABCDEF'].entries()) {
+    const f = await shardSet(t), planted = await shardDirectory(f.root, 0, { name: `planted-${offset}`, vmCount: 5 });
+    await writeVmDocuments(planted.directory, invalid);
+    await assert.rejects(mergeFixture(f, [planted.directory, ...f.directories.slice(1)]), refusal('invocation entry'));
+  }
+});
+
+test('R55 merge refuses a .metrics.json name outside the shard before reading bytes', { timeout: 30000 }, async (t) => {
+  const f = await shardSet(t), foreign = f.inputs[1].records[0];
+  const outside = resolve(f.directories[0], `${foreign.seed}-${foreign.cell_id}.metrics.json`);
+  await writeExclusive(outside, '{unreadable non-json');
+  await assert.rejects(mergeFixture(f), refusal('record outside shard'));
+});
+
+test('R55 merge refuses one entry past the listing bound', { timeout: 30000 }, async (t) => {
+  const f = await shardSet(t);
+  await smokeShapeAuxiliary(f.directories[0]);
+  await writeExclusive(resolve(f.directories[0], '999-past-bound-1.metrics.json'), '{}');
+  await assert.rejects(mergeFixture(f), refusal('invocation entry'));
+  await writeExclusive(resolve(f.directories[0], '999-past-bound-2.metrics.json'), '{}');
+  await assert.rejects(mergeFixture(f), refusal('invocation entry'));
+});
+
+test('R55 merge ignores VM document bytes and omits VM documents from merged index', { timeout: 30000 }, async (t) => {
+  const f = await shardSet(t, { empty: true, vmCount: 6 });
+  await io(() => writeFile(resolve(f.directories[0], `${f.inputs[0].vms[0]}-${VM_DOCUMENT_FILES[0]}`), '{not-json'));
+  const index = await mergeFixture(f);
+  assert.deepEqual(Object.keys(index), ['schema', 'profile', 'config_sha256', 'source_manifest_sha256',
+    'vm_pin', 'etcd_storage', 'plan_sha256', 'shard_blocks', 'shard_count', 'shards', 'units']);
+});
+
+test('R55 confirmation merge refuses with released seeds while unknown profile refuses with profile', { timeout: 30000 }, async (t) => {
+  const f = await shardSet(t, { empty: true });
+  await assert.rejects(mergeShards({ profile: 'confirmation', directories: f.directories, out: f.out }, { load: async () => config }),
+    refusal('released seeds'));
+  await assert.rejects(mergeShards({ profile: 'smoke', directories: f.directories, out: f.out }, { load: async () => config }),
+    refusal('profile'));
 });

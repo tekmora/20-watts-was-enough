@@ -1,3 +1,4 @@
+// R55 shared VM name builder and delete guard boundaries.
 // R48 selection receipts and per-block time files.
 // R47 explicit stream phases, fault retention and conformance.
 // R46 explicit-arm and accounting conformance; NO_RESULT development code.
@@ -12,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { resolve, posix } from 'node:path';
 import { loadConfig, withEtcdStorage } from './config.mjs';
 import { parseArgs, runBlock, deleteVm, saveCell, runProfile } from './vm-run.mjs';
-import { launchArgs, clusterArgs, kwokConfig, schedulerConfig, nftRule, holderUid, ETCD_DATA_DIR, EFFECTIVE_CONFIG } from './vm-config.mjs';
+import { launchArgs, clusterArgs, kwokConfig, schedulerConfig, nftRule, holderUid, ETCD_DATA_DIR, EFFECTIVE_CONFIG, VM_NAME_PATTERN } from './vm-config.mjs';
 import { prepareEtcdStorage, verifyEtcdStorage, etcdDbBytes } from './etcd-storage.mjs';
 import { canonicalJson } from '../lib/canonical-json.mjs';
 import { planBlocks } from './plan.mjs';
@@ -1118,3 +1119,21 @@ for (const preflightFails of [false, true]) {
     } finally { await io(() => rm(parent, { recursive: true })); }
   });
 }
+
+test('R55 VM names: runProfile builds distinct VM_NAME_PATTERN names and deleteVm enforces boundaries', async () => {
+  for (const invalid of ['tw-c001-0123456789abcde', 'tw-c001-0123456789abcdef0', 'tw-c001-0123456789ABCDEF', null, 123]) {
+    await assert.rejects(deleteVm(async () => assert.fail('must not call'), invalid), { code: 'vm_name' });
+  }
+  const parent = await temporary(), out = resolve(parent, 'run'), names = [], c = context();
+  try {
+    await runProfile({ profile: 'calibration', out }, {
+      sources: async (dir) => writeExclusive(resolve(dir, 'source-manifest.json'), '[]'),
+      binaries: async () => armBinaries, pins: async () => [],
+      runner: async () => assert.fail('no VM'), clock: c.clock, sample: c.sample,
+      blockRunner: async (_planned, ctx) => { names.push(ctx.name); },
+    });
+    assert.equal(names.length, 3);
+    assert.equal(new Set(names).size, 3);
+    assert.equal(names.every((vm) => VM_NAME_PATTERN.test(vm)), true);
+  } finally { await io(() => rm(parent, { recursive: true })); }
+});

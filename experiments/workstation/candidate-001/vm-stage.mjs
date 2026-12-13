@@ -1,9 +1,10 @@
-// R38 verified sources and arm binaries; NO_RESULT development code.
+// R38 verified sources and arm binaries; R55 VM document staging; R57 VM document content binding; NO_RESULT development code.
 import { mkdir, chmod } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonicalJson } from '../lib/canonical-json.mjs';
-import { VM_ROOT, VM_NODE, GUEST, EFFECTIVE_CONFIG, clusterArgs, kwokConfig } from './vm-config.mjs';
+import { exactKeys } from '../lib/exact-keys.mjs';
+import { VM_ROOT, VM_NODE, GUEST, EFFECTIVE_CONFIG, VM_DOCUMENT_FILES, clusterArgs, kwokConfig } from './vm-config.mjs';
 import { deadline, readBounded, writeExclusive, sha256, HarnessError } from './io.mjs';
 import { downloadPin } from './files.mjs';
 
@@ -42,11 +43,36 @@ export async function stagePins(config, directory, download = downloadPin) {
   return pins;
 }
 
-// prepareVm stages bounded artifacts with guest read-back verification.
+// vmDocuments binds each host-staged VM document content to its canonical file name (R57).
+export function vmDocuments(config, block) {
+  return {
+    'kwokctl.json': kwokConfig(),
+    'audit-policy.json': config.audit_policy,
+    'nodes.json': block.nodes,
+    [EFFECTIVE_CONFIG.slice(VM_ROOT.length + 1)]: config,
+  };
+}
+
+// stageVmDocuments verifies exact VM_DOCUMENT_FILES keys before writing in VM_DOCUMENT_FILES order (R57).
+export async function stageVmDocuments(context, documents) {
+  if (!exactKeys(documents, VM_DOCUMENT_FILES)) {
+    throw new HarnessError('vm_documents', 'VM document keys must equal VM_DOCUMENT_FILES');
+  }
+  const { runner, name, directory } = context, write = context.write ?? writeExclusive;
+  for (const file of VM_DOCUMENT_FILES) {
+    const path = resolve(directory, `${name}-${file}`), target = `${VM_ROOT}/${file}`;
+    const bytes = canonicalJson(documents[file]);
+    await write(path, bytes);
+    await runner('incus', ['file', 'push', '-p', '--mode', '0644', path, `${name}${target}`], { timeoutMs: 30000 });
+    await runner('incus', ['exec', name, '--', 'sha256sum', '--check', '-'],
+      { timeoutMs: 30000, input: `${sha256(bytes)}  ${target}\n` });
+  }
+}
+
+// prepareVm stages bounded artifacts with guest read-back verification (R38/R55/R57).
 export async function prepareVm(context, block) {
-  const { runner, name, config, sources, directory, armBinaries } = context;
+  const { runner, name, config, sources, armBinaries } = context;
   if (!Array.isArray(armBinaries) || armBinaries.length !== 3) throw new HarnessError('arm_binary_mismatch', 'three preflight binaries required');
-  const write = context.write ?? writeExclusive;
   const run = (args, timeoutMs = 30000) => runner('incus', args, { timeoutMs });
   const guest = (args, timeoutMs = 30000) => run(['exec', name, '--cwd', VM_ROOT, '--', ...args], timeoutMs);
   const push = (source, target, mode = '0644') => run(['file', 'push', '-p', '--mode', mode, source, `${name}${target}`]);
@@ -69,15 +95,7 @@ export async function prepareVm(context, block) {
   }
   // Before staged-source preflight, mkdir, sha256sum, chown, tar and dpkg have only static inventory coverage.
   await guest([VM_NODE, GUEST, 'preflight']);
-  const documents = [['kwokctl.json', kwokConfig()], ['audit-policy.json', config.audit_policy], ['nodes.json', block.nodes],
-    [EFFECTIVE_CONFIG.slice(VM_ROOT.length + 1), config]];
-  for (const [file, value] of documents) {
-    const path = resolve(directory, `${name}-${file}`);
-    const bytes = canonicalJson(value);
-    await write(path, bytes); await push(path, `${VM_ROOT}/${file}`);
-    await runner('incus', ['exec', name, '--', 'sha256sum', '--check', '-'],
-      { timeoutMs: 30000, input: `${sha256(bytes)}  ${VM_ROOT}/${file}\n` });
-  }
+  await stageVmDocuments(context, vmDocuments(config, block));
   await storageStep(guest, 'storage-prepare');
   await guest([`${VM_ROOT}/bin/kwokctl`, ...clusterArgs(config)], config.bounds.block_setup_s * 1000);
   await storageStep(guest, 'storage-verify');

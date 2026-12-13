@@ -1,4 +1,4 @@
-// R39/R45 arm binary preflight, counters pull and delegated guest scope; R46; R47; R48; NO_RESULT development code.
+// R39/R45 arm binary preflight, counters pull and delegated guest scope; R46; R47; R48; R55; NO_RESULT development code.
 import { mkdir } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +15,7 @@ import { readAudit, computeMetrics, timestampNs } from './audit-metrics.mjs';
 import { armCpuCost } from './cpu.mjs';
 import { generateTrace, nodeSet, partitionTargetKey, requireArm } from './trace.mjs';
 import { CELL_CAP, WILLIAMS_CYCLE, planBlocks, selectBlocks, planSha256 } from './plan.mjs';
-import { armUnits, launchArgs, VM_ROOT, VM_NODE, GUEST } from './vm-config.mjs';
+import { armUnits, launchArgs, vmName, VM_NAME_PATTERN, VM_ROOT, VM_NODE, GUEST } from './vm-config.mjs';
 import { prepareVm, stagePins, stageSources } from './vm-stage.mjs';
 import { verifyArmBinaries } from './arm-build.mjs';
 import { runBounded } from './process.mjs';
@@ -80,9 +80,9 @@ function reportFailure(id, error) {
   console.error(line);
 }
 
-// deleteVm enforces the bounded NO_RESULT VM execution boundary.
+// deleteVm enforces the bounded NO_RESULT VM execution boundary (R38/R55).
 export async function deleteVm(runner, name) {
-  if (!/^tw-c001-[a-f0-9]{16}$/u.test(name)) throw new HarnessError('vm_name', 'delete refused');
+  if (typeof name !== 'string' || !VM_NAME_PATTERN.test(name)) throw new HarnessError('vm_name', 'delete refused');
   const listed = await runner('incus', ['list', name, '--format', 'json'], { timeoutMs: 10000 });
   const matches = JSON.parse(listed.stdout.toString()).filter((v) => v.name === name);
   if (matches.length > 1) throw new HarnessError('teardown', 'ambiguous VM identity');
@@ -399,7 +399,7 @@ export async function runProfile({ profile, out, etcdStorage, selection }, opera
       return { receipt, outputs };
     }
     const sourceEntries = await sourceEntriesFromManifest(out);
-    for (const block of blocks) await blockRunner(block, { ...context, name: `tw-c001-${randomBytes(8).toString('hex')}`, pins: pinned, sources: sourceEntries, armBinaries });
+    for (const block of blocks) await blockRunner(block, { ...context, name: vmName(randomBytes(8)), pins: pinned, sources: sourceEntries, armBinaries });
     return { receipt, outputs };
   } finally { await lock.release(); }
 }
