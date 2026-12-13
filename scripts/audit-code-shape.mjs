@@ -5,6 +5,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
+import { ENGINE_FILE_LAST_DAY } from "./lib/engine-file-exceptions.mjs";
+
 const scriptPath = fileURLToPath(import.meta.url);
 const repositoryRoot = path.dirname(path.dirname(scriptPath));
 
@@ -35,7 +37,8 @@ const ENGINE_VENDOR_REASON =
   "interfig source that the Praetor engine vendors byte for byte from upstream";
 const ENGINE_RULE_REASON =
   "Markdown rule that the Praetor engine writes and its audit locks byte for byte";
-const ENGINE_FILE_EXPIRY = "2027-01-09";
+// The end day comes from scripts/dated-exceptions.json (decision 0136).
+const ENGINE_FILE_EXPIRY = ENGINE_FILE_LAST_DAY;
 
 function engineFileException(filePath, rule, reason) {
   return Object.freeze({ expires: ENGINE_FILE_EXPIRY, path: filePath, reason, rule });

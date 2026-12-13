@@ -7,6 +7,7 @@ budgets, withheld regimes, perturbations, and explicit rejection rules.
 
 The executable fixture slices are the
 [F-007 null-space-honesty smoke harness](../workstation/fixture-007/README.md),
+the [F-009 operator-shift localization smoke harness](../workstation/fixture-009/README.md),
 the [F-012 layout-randomized performance-inference
 harness](../workstation/fixture-012/README.md), the
 [F-019 endogenous-feedback smoke harness](../workstation/fixture-019/README.md),

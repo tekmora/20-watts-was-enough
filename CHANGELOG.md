@@ -139,6 +139,22 @@ the exact diff; this file records why the project changed.
   `pusztai2023vela` references. Protocol only: no harness exists and the
   status stays `NO_RESULT`; no claim or principle changes.
 
+- Add the F-009 T4 (E-ACOUSTIC-04) public-development smoke harness: a
+  free-field, integer-lag, two-microphone renderer with nominal, shifted and
+  late-recorded operators, a stale-operator negative control, an unweighted
+  cross-correlation null that abstains without a calibration record received
+  before the decision, and an operator-qualified arm that must match that null.
+  Every summary stays `NO_RESULT`; tracks T1–T3 and T5–T9 remain without a
+  harness (#235).
+
+- Add the generated [Stage-0 condition report](research/stage0-conditions.md):
+  per adoption-matrix mechanism, the state of each of the seven Stage-0
+  conditions of the research roadmap, with evidence links and inventory
+  domains; `npm run validate:stage0-conditions` fails on a stale report. Cells
+  that hold record a structural check, not a result
+  ([Decision 0134](decisions/0134-report-stage-0-conditions-per-mechanism.md),
+  #481).
+
 - Add the F-020 ICP-T02 public-development smoke harness with vascular tree
   generation, four-regime radius optimisation via golden-section search on total
   power, calibration cell verification and track-parameterised runner within
@@ -170,6 +186,33 @@ the exact diff; this file records why the project changed.
   on a size-bounded tmpfs. The harness refuses a block outside those bounds and
   records its cells as not run with reason `host_contention`.
 
+- `TestPrivateCommandDependencyClosures` gives each `go list` subtest its own
+  30 s deadline and names that deadline when it ends the run. Both subtests
+  used to share one 30 s context, and `os/exec` reports a deadline kill only as
+  the exit status: on a loaded Windows runner `ci-plan` used 24.5 s, `pdf-proof`
+  was killed 5.9 s later, and the failure read `exit status 1`. A planted 1 ns
+  budget now has to fail with the deadline named, a helper process killed by
+  its deadline after it started has to fail the same way, and a run that
+  succeeded is no longer failed when the deadline expires after it exits.
+
+- The principle-registry reader behind the
+  [mechanism index](research/mechanism-index.json) now parses Markdown instead of
+  matching raw text, so headings and claim links inside code no longer count
+  and reference-style claim links do. Reference syntax without a definition,
+  such as `[C-012][missing]`, now fails the read; the index output is
+  unchanged (#481). A test pins that this also holds inside link text, where a
+  bracketed claim id without its definition would otherwise drop out silently.
+
+- Ruleset `21746706` (`Protect main`) now names one bypass actor: the repository
+  admin role (actor id `5`) in bypass mode `pull_request`; it bypasses rules on
+  pull requests only, so a direct push to `main` stays refused for every actor
+  ([Decision 0133](decisions/0133-let-the-repository-admin-bypass-main-on-pull-requests.md)).
+  This replaces the empty bypass list recorded for 0.3.0.
+
+- Add Patreon to the funding links; `.github/FUNDING.yml` now equals the
+  fleet copy in `vidiko/vmafx`, and the engineering policy admits that set
+  and matches the GitHub login case-insensitively.
+
 - Lock the PDF renderer to Buildx 0.39.0; the renderer cache inventory admits
   the empty ingest lock files under `ingest-locks` that its BuildKit client
   keeps in a local cache store
@@ -194,8 +237,100 @@ the exact diff; this file records why the project changed.
   job is skipped through 2027-03-12 and replaced by `pinned-node-gate`, which
   replays the same engine command under `admit`.
 
+- Two dated gate exceptions had lapsed and failed every local gate; both now
+  end on 2026-12-17. The `job-timeout` exception for the `api-compatibility`
+  job of `.github/workflows/praetor-api.yml` in `.standards.yaml` had ended
+  2026-12-04; its reason stays current: measured p95 0.82 minutes over 37
+  runs, and the engine change that renders the measured bound is still open.
+  The `reuse-lint` pre-commit skip in `lefthook-local.yml` had ended
+  2026-11-30; see
+  [Decision 0135](decisions/0135-extend-the-reuse-lint-skip-to-2026-12-17.md).
+  Issue #576 carries REUSE conformance, due before 2026-12-17.
+
+- The end days of dated exceptions that lived in code now live in
+  `scripts/dated-exceptions.json`, one `"expires"` row per entry, where the
+  fleet deadline scan reads them: the declared-verify npm skip, the
+  `reuse-lint` and pre-push `gate` skips of `lefthook-local.yml` and the
+  engine-file day 2027-01-09. The scan reads no JavaScript, so the
+  `reuse-lint` skip had ended on 2026-11-30 and the declared-verify skip on
+  2026-10-25 without a warning. The policy validator, the lint exceptions,
+  the code-shape audit and the declared-verify script load the file strictly;
+  the Go documentation check keeps its constant under a test that refuses
+  drift
+  ([Decision 0136](decisions/0136-keep-exception-end-days-where-the-deadline-scan-reads-them.md)).
+
+- Renew the declared-verify npm skip of `scripts/declared-verify-npm.mjs` to
+  2026-12-11 (category B, three days, third renewal): the engine fix for
+  Praetor issue 1385 is still open. The skip had ended on 2026-10-25; the
+  current engine marks the gate's declared-verify stage not applicable here,
+  so the pre-push gate of 2026-12-08 did not reach it.
+
+- Renew the declared-verify npm skip to 2026-12-12 (category B, three days
+  from 2026-12-09, fourth renewal): Praetor issue 1385 was still open on
+  2026-12-09. The engine fix is now scheduled as a dated slice, so this is
+  meant to be the last renewal; the skip leaves with the engine pin bump that
+  carries the fix. Decision 0137 records the renewal and supersedes the end
+  day of decision 0136 item 5.
+
+- Drop the declared-verify npm skip instead of renewing it a fifth time:
+  `make verify-all` runs `npm run check`, `npm run test` and `npm run build`
+  directly again, and `scripts/declared-verify-npm.mjs` and the
+  `declaredVerify` entry of `scripts/dated-exceptions.json` are gone. The
+  pinned engine reports the gate's declared-verify stage not applicable here
+  because the repository tracks a `go.mod`, and nothing sets the stage
+  variable the script read, so the skip changed no outcome
+  ([Decision 0138](decisions/0138-drop-the-declared-verify-skip.md)).
+
 ### Security
 
+- The Go toolchain moves from 1.27.4 to 1.27.5 for four standard-library
+  advisories that govulncheck reports as reachable in the tooling module:
+  GO-2026-7052 (excessive CPU use in `net/http/httputil` ReverseProxy when it
+  forwards many trailers), GO-2026-7051 (excessive CPU use in IDNA processing
+  in `net/http`), GO-2026-7049 (an HTTPS-proxy HTTP/2 connection pooled under
+  the target authority in `net/http`) and GO-2026-7038 (excessive memory use
+  from unused JSON errors in `encoding/json`); each is listed at
+  `https://pkg.go.dev/vuln/<id>`. Go 1.27.5 is the first fixed 1.27 release
+  for all four, and the CI step "Scan Go packages for known vulnerabilities"
+  fails under Go 1.27.4, first seen on #582. The builder image
+  `golang:1.27.5-trixie` is pinned by digest `0927a69e8e51` in
+  `tooling/Dockerfile` and `tooling/clrs-specialist/Dockerfile`, and the
+  version moves everywhere it is bound: both Go module files, the release
+  identity checks in `ci.yml` and `release-build.yml`,
+  `tooling/internal/releasebuild/build.go`, the engineering policy and its
+  test, and the contributor guides. The Go module file is a render-free book
+  source, so the book provenance is re-recorded without a render (Decision
+  0090).
+- Update three npm packages. cross-spawn 7.0.6 under eslint moves to 7.1.2
+  (GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f; first
+  fixed 7.1.1). DOMPurify 3.4.17 under Mermaid, bundled into the reader,
+  moves to 3.5.1 (GHSA-qm7q-q8h9-jg8q, GHSA-hrxw-jjj6-2g2j; first fixed
+  3.5.0). minimatch moves from 11.0.1 to 11.0.8 through the existing
+  override under `@typescript-eslint/typescript-estree` (GHSA-cf2h-pxjq-68xw,
+  GHSA-c859-jr93-m5j4). `npm audit --audit-level=high` had reported one
+  critical and two high advisories and failed the pre-push gate's security
+  stage on every branch; it now exits 0, and one low advisory remains
+  (minimatch GHSA-3924-r96c-gp9w). Only `package.json` (the override line),
+  the lock, the third-party notices and the recorded book provenance change;
+  the PDF bytes are unchanged.
+- Fixture 007 and Fixture 019 install `libssl3t64` and
+  `openssl-provider-legacy` from trixie-security, at least 3.5.10-1~deb13u1,
+  and fail to build with an older version. CI's Trivy scan reported
+  CVE-2026-107494 and CVE-2026-124709 (HIGH) in 3.5.7-1~deb13u3 of the pinned
+  Debian 13.7 base. Built locally the way CI builds them on 2026-12-08, both
+  images carried 3.5.10-1~deb13u1, and Trivy reported no HIGH or CRITICAL
+  finding with a fix.
+- Fixture 007 and Fixture 019 install `libc6` and `libc-bin` from
+  trixie-security, at least 2.41-12+deb13u6, and fail to build with an older
+  version. CI's Trivy scan reported CVE-2026-136270 (HIGH) in 2.41-12+deb13u4,
+  which both pinned trixie bases ship. Built locally the way CI builds them on
+  2026-12-09, both images carried 2.41-12+deb13u6, and Trivy reported no HIGH
+  or CRITICAL finding with a fix.
+- Fixture 007 and Fixture 019 install `libzstd1` 1.5.7+dfsg-1+deb13u1 from
+  trixie-security and fail to build with an older version. CI's Trivy scan
+  reported CVE-2026-124851 (HIGH) in `20w-fixture-007` and stopped there; a
+  scan of every image also finds it in `20w-fixture-019`. Both pinned trixie
+  bases ship 1.5.7+dfsg-1 and keep their existing digests.
 - The Go toolchain moves from 1.27.3 to 1.27.4 for GO-2026-6859
   (CVE-2026-97054, `https://pkg.go.dev/vuln/GO-2026-6859`) in `net/http`: an
   HTTP/1 server that uses `MaxBytesReader` or `MaxBytesHandler` can panic when
@@ -500,6 +635,35 @@ the exact diff; this file records why the project changed.
 
 ### Fixed
 
+- The held-pipe image-proof subprocess test starts its 200 ms cancellation
+  deadline once the helper confirms that its grandchild runs, instead of at
+  the call. Start-up of the two test binaries has its own 10 s bound, so host
+  load at launch no longer fails the test. A silent helper mode keeps the
+  call's own timeout under test. The test proves the grandchild ended by
+  polling `/proc` for its recorded process identity, so a delayed grandchild
+  cannot hide a cancellation that only closes the pipes (#555).
+- Process-group cleanup no longer fails on macOS when the kill that follows
+  the reaped group leader answers EPERM. A macOS runner measured 38 EPERM
+  answers in 200 such kills with no group member left, and a second kill
+  200 ms later answered ESRCH for every one; the workstation runner reported
+  them as failed cleanups. `boundedexec` now
+  holds the one group kill for the workstation runner and the bounded
+  subprocess helpers: after an EPERM it probes the group every 10 ms, for at
+  most 200 probes or 2 s, until ESRCH shows the group is gone. An EPERM that
+  outlasts that bound is still returned as an error. A group id below 2 is
+  refused before any signal, because a kill aimed at -1 reaches every process
+  the caller may signal instead of one group (#393).
+- The fixture-026 isolated-child result test derives its child deadline from a
+  measured baseline plus a stall allowance and reports the reason for an
+  abstention. The production child deadline remains 15 seconds.
+- Workstation output-lock `retain()` and `release()` take an optional
+  per-call `timeoutMs` that bounds each of their I/O calls, so a test can
+  shorten the release deadline without shortening the lock's acquire I/O bound.
+  The fixture-020 lock tests had passed 1000 ms to `acquireLock`, which also
+  bounded the real exclusive open, write and `fsync`. Under load (load1 52.5)
+  `make verify-all` failed both late-reader cases with a `sync` deadline
+  before the release case started. A planted slow-`fsync` case now covers the
+  split.
 - The Go gate and the CI Go lanes run the tests with `-count=1`, because the
   `go test` cache does not key files outside the `tooling` module and replayed
   a stale pass for an edited fixture input

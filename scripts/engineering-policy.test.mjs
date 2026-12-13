@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  fstatSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -11,14 +22,20 @@ import ts from "typescript";
 import { parse } from "yaml";
 
 import { createEslintConfig } from "../eslint.config.mjs";
-import { declaredVerifyAction, DECLARED_VERIFY_EXCEPTION } from "./declared-verify-npm.mjs";
 import {
   activeExceptions,
   currentCalendarDay,
+  DATED_EXCEPTIONS_MAXIMUM_BYTES,
+  DATED_EXCEPTIONS_PATH,
+  datedExceptionFindings,
+  ENGINE_FILE_LAST_DAY,
   engineFileExceptionFindings,
+  GENERATED_HOOK_JOB_SKIPS,
   isCalendarDay,
   LINT_EXCEPTIONS,
   lintExceptionOverrides,
+  loadDatedExceptions,
+  readDatedExceptions,
   TYPE_CHECK_EXCEPTIONS,
 } from "./lib/engine-file-exceptions.mjs";
 import {
@@ -1370,7 +1387,7 @@ test("CI lane jobs enforce the locked Node and Go runtime policies", () => {
   assert.deepEqual(
     validateGoRuntimeWorkflowObject(uncachedGo, "lane-research", ".github/workflows/ci.yml"),
     [
-      ".github/workflows/ci.yml: job lane-research must use Go 1.27.4 from tooling/go.mod with tooling/go.sum caching",
+      ".github/workflows/ci.yml: job lane-research must use Go 1.27.5 from tooling/go.mod with tooling/go.sum caching",
     ],
   );
 });
@@ -1681,7 +1698,7 @@ test("Go workflows use tooling/go.mod and the Go CodeQL lane", () => {
     (step) => step.uses?.startsWith("github/codeql-action/init@"),
   ).with.languages = "javascript-typescript";
   assert.deepEqual(validateGoCodeQlWorkflowObject(tampered), [
-    ".github/workflows/codeql.yml: job analyze-go must use Go 1.27.4 from tooling/go.mod with tooling/go.sum caching",
+    ".github/workflows/codeql.yml: job analyze-go must use Go 1.27.5 from tooling/go.mod with tooling/go.sum caching",
     ".github/workflows/codeql.yml: analyze-go must initialize CodeQL autobuild for Go",
     ".github/workflows/codeql.yml: Go CodeQL must keep its exact fail-closed initialization and analysis boundary",
   ]);
@@ -3553,13 +3570,51 @@ test("issue-form validation rejects duplicate authority field IDs", () => {
 });
 
 test("funding validation accepts only the verified maintainer identities", () => {
-  assert.deepEqual(validateFundingConfig({ github: ["lusoris"], ko_fi: "lusoris" }), []);
   assert.deepEqual(
-    validateFundingConfig({ github: ["someone-else"], ko_fi: "lusoris", custom: "https://example.com" }),
+    validateFundingConfig({ ko_fi: "lusoris", github: ["Lusoris"], patreon: "Lusoris" }),
+    [],
+  );
+  assert.deepEqual(
+    validateFundingConfig({ github: ["lusoris"], ko_fi: "lusoris", patreon: "Lusoris" }),
+    [],
+  );
+  assert.deepEqual(
+    validateFundingConfig({
+      github: ["someone-else"],
+      ko_fi: "lusoris",
+      patreon: "Lusoris",
+      custom: "https://example.com",
+    }),
     [
       ".github/FUNDING.yml: unverified funding platform custom",
       ".github/FUNDING.yml: github must contain only the verified lusoris sponsor identity",
     ],
+  );
+});
+
+test("funding validation requires the settled Patreon identity", () => {
+  assert.deepEqual(
+    validateFundingConfig({ github: ["lusoris"], ko_fi: "lusoris" }),
+    [".github/FUNDING.yml: patreon must use the verified Lusoris identity"],
+  );
+  assert.deepEqual(
+    validateFundingConfig({ github: ["lusoris"], ko_fi: "lusoris", patreon: "someone-else" }),
+    [".github/FUNDING.yml: patreon must use the verified Lusoris identity"],
+  );
+});
+
+test("funding validation rejects a second or non-text GitHub identity", () => {
+  assert.deepEqual(
+    validateFundingConfig({ github: ["lusoris", "Lusoris"], ko_fi: "lusoris", patreon: "Lusoris" }),
+    [".github/FUNDING.yml: github must contain only the verified lusoris sponsor identity"],
+  );
+  assert.deepEqual(
+    validateFundingConfig({ github: [42], ko_fi: "lusoris", patreon: "Lusoris" }),
+    [".github/FUNDING.yml: github must contain only the verified lusoris sponsor identity"],
+  );
+  assert.deepEqual(
+    validateFundingConfig({ github: [], ko_fi: "lusoris", patreon: "Lusoris" }),
+    [".github/FUNDING.yml: github must contain only the verified lusoris sponsor identity"],
   );
 });
 
@@ -4255,7 +4310,7 @@ test("container policy withholds arm64 and enforces exact-digest runtime identit
   const executionFinding = ".github/workflows/release-build.yml: candidate images must run tooling plus smoke, analyze, and validate by digest before tagging";
   for (const [from, to] of [
     ['if [[ "$tooling_identity" != "$expected_tooling_identity" ]]; then', "if false; then"],
-    ['"go_version":"go1.27.4"', '"go_version":"go1.28.0"'],
+    ['"go_version":"go1.27.5"', '"go_version":"go1.28.0"'],
     ['if [[ "$fixture_007_node" != "v26.13.0" ]]; then', "if false; then"],
     ['"Python 3.15.2"', '"Python 3.15.1"'],
     ['numpy.__version__ == \\"2.5.4\\"', 'numpy.__version__ == \\"2.5.5\\"'],
@@ -4766,8 +4821,8 @@ test("a local hook file may skip a generated job only by a dated exception", () 
   const generated = parse(readFileSync(new URL("../lefthook.yml", import.meta.url), "utf8"));
   const local = parse(readFileSync(new URL("../lefthook-local.yml", import.meta.url), "utf8"));
   assert.deepEqual(generatedHookJobSkips.map((entry) => ({ ...entry })), [
-    { hook: "pre-commit", job: "reuse-lint", lastDay: "2026-11-30" },
-    { hook: "pre-push", job: "gate", lastDay: "2027-03-12" },
+    { expires: "2026-12-17", hook: "pre-commit", job: "reuse-lint" },
+    { expires: "2027-03-12", hook: "pre-push", job: "gate" },
   ]);
   const validate = (candidate, today = "2026-10-11", skips = generatedHookJobSkips) =>
     validateLocalHookObject(candidate, generated, today, skips);
@@ -4776,20 +4831,20 @@ test("a local hook file may skip a generated job only by a dated exception", () 
     change(candidate);
     return validate(candidate, today);
   };
-  const expired = "lefthook-local.yml: the skip of pre-commit command reuse-lint ended on 2026-11-30; remove it or decide a new date";
+  const expired = "lefthook-local.yml: the skip of pre-commit command reuse-lint ended on 2026-12-17; remove it or decide a new date";
   const skipOnly = "lefthook-local.yml: the exception for pre-commit command reuse-lint may only set skip: true";
 
   assert.deepEqual(validate(local), []);
-  assert.deepEqual(validate(local, "2026-11-30"), []);
-  assert.deepEqual(validate(local, "2026-12-01"), [expired]);
+  assert.deepEqual(validate(local, "2026-12-17"), []);
+  assert.deepEqual(validate(local, "2026-12-18"), [expired]);
   assert.deepEqual(validate(local, "2027-01-01"), [expired]);
   assert.deepEqual(validate(local, "2027-03-12"), [expired]);
   assert.deepEqual(validate(local, "2027-03-13"), [
     expired,
     "lefthook-local.yml: the skip of pre-push command gate ended on 2027-03-12; remove it or decide a new date",
   ]);
-  assert.deepEqual(validateRepositoryPolicy(undefined, "2026-11-30"), []);
-  assert.deepEqual(validateRepositoryPolicy(undefined, "2026-12-01"), [expired]);
+  assert.deepEqual(validateRepositoryPolicy(undefined, "2026-12-17"), []);
+  assert.deepEqual(validateRepositoryPolicy(undefined, "2026-12-18"), [expired]);
   for (const today of ["2026-12-1", "11.10.2026", "", "tomorrow"]) {
     assert.deepEqual(validate(local, today), [
       `lefthook-local.yml: the comparison date must be a calendar day; got ${today}`,
@@ -4914,6 +4969,120 @@ function typeCheckCodes(relativePath) {
     .filter((diagnostic) => path.resolve(diagnostic.file.fileName) === target)
     .map((diagnostic) => `TS${diagnostic.code}`))].sort();
 }
+
+test("the dated-exception reader refuses a file above its byte limit", () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "dated-exceptions-"));
+  try {
+    const atLimit = path.join(directory, "at-limit.json");
+    writeFileSync(atLimit, " ".repeat(DATED_EXCEPTIONS_MAXIMUM_BYTES));
+    assert.equal(readDatedExceptions(atLimit).length, DATED_EXCEPTIONS_MAXIMUM_BYTES);
+    const over = path.join(directory, "one-byte-over.json");
+    writeFileSync(over, " ".repeat(DATED_EXCEPTIONS_MAXIMUM_BYTES + 1));
+    assert.throws(() => readDatedExceptions(over), /scripts\/dated-exceptions\.json: file exceeds the 65536-byte limit/u);
+    assert.throws(() => readDatedExceptions(path.join(directory, "missing.json")), /ENOENT/u);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+// The bytes of file when it reports size 0, else null; size and bytes come from one
+// descriptor, so the file cannot change between the two.
+function zeroSizeFileBytes(file) {
+  let descriptor;
+  try {
+    descriptor = openSync(file, "r");
+  } catch {
+    return null;
+  }
+  try {
+    return fstatSync(descriptor).size === 0 ? readFileSync(descriptor) : null;
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+// /proc/version reports size 0 but holds its text, so only the bounded read itself can
+// refuse it: the reader must stop one byte past the limit instead of reading to the end.
+test("the dated-exception reader bounds the read itself, not only the size check", (t) => {
+  const zeroSize = "/proc/version";
+  const whole = zeroSizeFileBytes(zeroSize);
+  if (whole === null || whole.length <= 16) {
+    t.skip(`${zeroSize} is absent or does not report size 0 on this platform`);
+    return;
+  }
+  assert.throws(() => readDatedExceptions(zeroSize, 16), /scripts\/dated-exceptions\.json: file exceeds the 16-byte limit/u);
+  assert.deepEqual(readDatedExceptions(zeroSize, whole.length), whole);
+});
+
+test("dated exceptions load from one strict JSON file whose end days the deadline scan can read", () => {
+  const relative = "scripts/dated-exceptions.json";
+  const text = readDatedExceptions().toString("utf8");
+  const loaded = loadDatedExceptions(text);
+  assert.equal(DATED_EXCEPTIONS_PATH, relative);
+  assert.deepEqual(JSON.parse(JSON.stringify(loaded)), {
+    engineFiles: { expires: engineFileLastDay },
+    hookJobSkips: [
+      { expires: "2026-12-17", hook: "pre-commit", job: "reuse-lint" },
+      { expires: "2027-03-12", hook: "pre-push", job: "gate" },
+    ],
+  });
+  assert.equal(ENGINE_FILE_LAST_DAY, engineFileLastDay);
+  assert.deepEqual(GENERATED_HOOK_JOB_SKIPS, loaded.hookJobSkips);
+  assert.ok(Object.isFrozen(GENERATED_HOOK_JOB_SKIPS) && GENERATED_HOOK_JOB_SKIPS.every(Object.isFrozen));
+
+  // The fleet deadline scan reads `"expires": "YYYY-MM-DD"` rows line by line
+  // in JSON and never reads JavaScript: every end day stands on such a line.
+  const rows = text.split("\n").filter((line) => /"expires"\s*:/u.test(line));
+  assert.equal(rows.length, 1 + loaded.hookJobSkips.length, rows.join(" | "));
+  for (const row of rows) assert.match(row, /^\s*"expires": "\d{4}-\d{2}-\d{2}",?$/u, row);
+
+  const document = (change) => {
+    const value = JSON.parse(text);
+    change(value);
+    return value;
+  };
+  const shape = `${relative} must hold exactly engineFiles and hookJobSkips`;
+  const engineDay = `${relative}: engineFiles must hold exactly one calendar end day, expires`;
+  const skipKeys = `${relative}: hookJobSkips 0 must hold exactly expires, hook and job`;
+  for (const [name, change, finding] of [
+    ["an extra top-level key", (value) => { value.notes = "x"; }, shape],
+    ["no hookJobSkips", (value) => { delete value.hookJobSkips; }, shape],
+    ["a declaredVerify entry", (value) => { value.declaredVerify = { expires: "2026-12-12" }; }, shape],
+    ["an engine-file day under another key", (value) => { value.engineFiles = { lastDay: "2027-01-09" }; }, engineDay],
+    ["an engine-file timestamp", (value) => { value.engineFiles.expires = "2027-01-09T00:00:00Z"; }, engineDay],
+    ["a hookJobSkips object", (value) => { value.hookJobSkips = {}; }, `${relative}: hookJobSkips must be an array`],
+    ["a skip under lastDay", (value) => {
+      value.hookJobSkips[0] = { hook: "pre-commit", job: "reuse-lint", lastDay: "2026-12-17" };
+    }, skipKeys],
+    ["a skip with a reason", (value) => { value.hookJobSkips[0].reason = "x"; }, skipKeys],
+    ["an upper-case job", (value) => { value.hookJobSkips[1].job = "Gate"; },
+      `${relative}: hookJobSkips 1 must name its job in lower-case kebab form`],
+    ["a numeric hook", (value) => { value.hookJobSkips[1].hook = 1; },
+      `${relative}: hookJobSkips 1 must name its hook in lower-case kebab form`],
+    // The strict reader parses {} as a null-prototype object, which has no string form.
+    ["an object hook", (value) => { value.hookJobSkips[1].hook = {}; },
+      `${relative}: hookJobSkips 1 must name its hook in lower-case kebab form`],
+    ["an object job", (value) => { value.hookJobSkips[0].job = {}; },
+      `${relative}: hookJobSkips 0 must name its job in lower-case kebab form`],
+    ["a repeated pair", (value) => { value.hookJobSkips[1] = { ...value.hookJobSkips[0] }; },
+      `${relative}: hookJobSkips 1 repeats pre-commit reuse-lint`],
+    ["29 February 2026", (value) => { value.hookJobSkips[0].expires = "2026-02-29"; },
+      `${relative}: hookJobSkips 0 has no calendar end day`],
+  ]) {
+    const value = document(change);
+    assert.deepEqual(datedExceptionFindings(value), [finding], name);
+    assert.throws(() => loadDatedExceptions(JSON.stringify(value)), { message: finding }, name);
+  }
+  for (const value of [null, [], "x", 1]) {
+    assert.deepEqual(datedExceptionFindings(value), [shape], JSON.stringify(value));
+  }
+  assert.deepEqual(datedExceptionFindings(document((value) => { value.hookJobSkips[0].expires = "2028-02-29"; })), []);
+  assert.deepEqual(datedExceptionFindings(document((value) => { value.hookJobSkips = []; })), []);
+  // JSON.parse would keep the last of two keys; the strict reader refuses both.
+  const repeated = text.replace('"expires": "2026-12-17",', '"expires": "2026-12-17",\n      "expires": "2099-12-31",');
+  assert.notEqual(repeated, text);
+  assert.throws(() => loadDatedExceptions(repeated), /^SyntaxError: Invalid scripts\/dated-exceptions\.json/u);
+});
 
 test("engine-file exception lists are well formed and fail closed when they are not", () => {
   assert.deepEqual(engineFileExceptionFindings(LINT_EXCEPTIONS, "rules"), []);
@@ -5154,50 +5323,13 @@ test("lint refuses the three rules ESLint 10 adds to its recommended set", async
   assert.deepEqual(await ruleIds(fixed), []);
 });
 
-test("verify-all skips npm steps only inside the declared-verify stage without node_modules", () => {
-  const stage = { PRAETOR_GATE_DECLARED_VERIFY: "1" };
-  const lastDay = DECLARED_VERIFY_EXCEPTION.expires;
-  assert.equal(declaredVerifyAction({ env: stage, hasNodeModules: false, today: lastDay }), "skip");
-  // Outside the stage an absent node_modules still runs the step, so it fails there.
-  assert.equal(declaredVerifyAction({ env: {}, hasNodeModules: false, today: lastDay }), "run");
-  assert.equal(declaredVerifyAction({ env: stage, hasNodeModules: true, today: lastDay }), "run");
-  // From the day after the exception expires the skip fails.
-  assert.equal(declaredVerifyAction({ env: stage, hasNodeModules: false, today: "2026-10-26" }), "expired");
-  assert.equal(DECLARED_VERIFY_EXCEPTION.category, "B");
+test("verify-all runs the npm scripts directly", () => {
   const makefile = readFileSync("Makefile", "utf8");
-  assert.doesNotMatch(makefile, /'npm' 'run'/u, "every npm step in the Makefile goes through the exception script");
-  assert.match(makefile, /declared-verify-npm\.mjs' 'build'/u);
-});
-
-test("declared-verify-npm runs the npm step when the stage variable is absent", () => {
-  const root = mkdtempSync(path.join(tmpdir(), "declared-verify-"));
-  try {
-    mkdirSync(path.join(root, "scripts"));
-    writeFileSync(path.join(root, "scripts", "declared-verify-npm.mjs"), readFileSync("scripts/declared-verify-npm.mjs"));
-    const script = path.join(root, "scripts", "declared-verify-npm.mjs");
-    const env = { ...process.env };
-    delete env.PRAETOR_GATE_DECLARED_VERIFY;
-    // No package.json and no node_modules: npm runs and fails.
-    const outside = spawnSync(process.execPath, [script, "build"], { cwd: root, encoding: "utf8", env, timeout: 60_000 });
-    assert.notEqual(outside.status, 0);
-    assert.doesNotMatch(outside.stdout, /SKIPPED/u);
-    const inside = spawnSync(process.execPath, [script, "build"], {
-      cwd: root,
-      encoding: "utf8",
-      env: { ...env, PRAETOR_GATE_DECLARED_VERIFY: "1" },
-      timeout: 60_000,
-    });
-    const today = new Date().toISOString().slice(0, 10);
-    if (today <= DECLARED_VERIFY_EXCEPTION.expires) {
-      assert.equal(inside.status, 0);
-      assert.match(inside.stdout, /SKIPPED npm run build: .*praetor#1385/u);
-    } else {
-      assert.equal(inside.status, 1);
-      assert.match(inside.stderr, /expired/u);
-    }
-  } finally {
-    rmSync(root, { force: true, recursive: true });
+  for (const name of ["check", "test", "build"]) {
+    assert.match(makefile, new RegExp(`^\\t@exec 'npm' 'run' '${name}'$`, "mu"), name);
   }
+  assert.doesNotMatch(makefile, /declared-verify/u);
+  assert.equal(existsSync("scripts/declared-verify-npm.mjs"), false);
 });
 
 const validRCTags = ["v0.0.0", "v0.5.0", "v12.34.56", "v0.0.0-rc.0", "v0.5.0-rc.1", "v0.5.0-rc.10", "v999999999999999999999.0.0-rc.999999999999999999999"];

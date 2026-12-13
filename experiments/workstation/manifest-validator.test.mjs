@@ -271,8 +271,9 @@ test("Fixture 029 full-profile freezing includes referenced configs and seed pac
 
 test("registered full-profile contracts preserve every canonical passing artifact", async () => {
   for (const artifact of [
-    "candidate-010", "fixture-007", "fixture-012", "fixture-019", "fixture-023",
-    "fixture-024", "fixture-025", "fixture-026", "fixture-027", "fixture-029",
+    "candidate-010", "fixture-007", "fixture-009", "fixture-012", "fixture-019",
+    "fixture-023", "fixture-024", "fixture-025", "fixture-026", "fixture-027",
+    "fixture-029",
   ]) {
     const manifest = JSON.parse(await readFile(
       path.join(root, "experiments", "workstation", "manifests", `${artifact}.json`),

@@ -7,6 +7,7 @@ import { parseDocument } from "yaml";
 import { REQUIRED_NODE_VERSION } from "../experiments/workstation/lib/node-runtime-policy.mjs";
 import {
   engineFileExceptionFindings,
+  GENERATED_HOOK_JOB_SKIPS,
   isCalendarDay,
   TYPE_CHECK_EXCEPTIONS,
 } from "./lib/engine-file-exceptions.mjs";
@@ -23,7 +24,7 @@ const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const defaultRoot = path.resolve(scriptDirectory, "..");
 
 const runtimePolicy = Object.freeze({
-  goVersion: "1.27.4",
+  goVersion: "1.27.5",
   nodeVersion: REQUIRED_NODE_VERSION,
   npmArchiveBytes: 3_069_597,
   npmArchiveSha256: "07fecbf753e2c3bc10ebeb3e9ed8738f6a0cc1292998b79e2e9f1dd2a5525e0c",
@@ -3910,7 +3911,7 @@ function validateReleaseAdmittedExecution(steps, relativePath, findings) {
       'ghcr.io/${IMAGE_REPOSITORY}-fixture-007@${FIXTURE_007_DIGEST}',
       'ghcr.io/${IMAGE_REPOSITORY}-fixture-019@${FIXTURE_019_DIGEST}',
       '"$tooling" version --json',
-      '"go_version":"go1.27.4"',
+      '"go_version":"go1.27.5"',
       '"os":"linux"',
       '"architecture":"amd64"',
       '"$RELEASE_TAG" "$RELEASE_COMMIT" "$RELEASE_TIMESTAMP"',
@@ -4187,7 +4188,10 @@ export function validateFundingConfig(config, relativePath = ".github/FUNDING.ym
     return [`${relativePath}: funding configuration must be a mapping`];
   }
 
-  const expectedKeys = new Set(["github", "ko_fi"]);
+  // The settled fleet set: GitHub Sponsors, Ko-fi and Patreon, byte-equal to
+  // the copy in vidiko/vmafx. GitHub logins are case-insensitive (the forge
+  // renders `github: [Lusoris]` as https://github.com/lusoris).
+  const expectedKeys = new Set(["github", "ko_fi", "patreon"]);
   for (const key of Object.keys(config)) {
     if (!expectedKeys.has(key)) {
       findings.push(`${relativePath}: unverified funding platform ${key}`);
@@ -4197,12 +4201,16 @@ export function validateFundingConfig(config, relativePath = ".github/FUNDING.ym
   if (
     !Array.isArray(config.github)
     || config.github.length !== 1
-    || config.github[0] !== "lusoris"
+    || typeof config.github[0] !== "string"
+    || config.github[0].toLowerCase() !== "lusoris"
   ) {
     findings.push(`${relativePath}: github must contain only the verified lusoris sponsor identity`);
   }
   if (config.ko_fi !== "lusoris") {
     findings.push(`${relativePath}: ko_fi must use the verified lusoris identity`);
+  }
+  if (config.patreon !== "Lusoris") {
+    findings.push(`${relativePath}: patreon must use the verified Lusoris identity`);
   }
   return findings;
 }
@@ -4281,7 +4289,8 @@ const aggregateTestScripts = Object.freeze([
   "test:go", "validate:tooling", "validate:policy", "validate:topics", "validate:impact", "test:runtime", "test:policy",
   "test:release", "check:code-shape", "test:code-shape", "check:prose", "test:prose",
   "typecheck", "lint", "test:site-unit", "test:site-browser", "validate:translations", "test:translations",
-  "validate:docs", "test:sources", "validate:coverage", "validate:plots", "validate:mechanism-index", "test:mechanism-index", "validate:taxonomies", "validate:math",
+  "validate:docs", "test:sources", "validate:coverage", "validate:plots", "validate:mechanism-index", "test:mechanism-index",
+  "validate:stage0-conditions", "test:stage0-conditions", "validate:taxonomies", "validate:math",
   "validate:workstation", "test:workstation", "check:test-coverage", "test:readiness", "test:research-gates",
   "build", "validate:site-build", "test:site-build",
 ]);
@@ -5871,15 +5880,13 @@ export function validateCurrentResearchDisclosure(root = defaultRoot) {
 
 // lefthook.yml is the engine's rendering; lefthook-local.yml holds this
 // repository's own jobs and is merged over it. The local file may touch a
-// generated job only through an exception declared here: one hook, one job,
-// `skip: true` and a last day (decision 0095). After that day the skip is
-// refused like an undeclared one.
+// generated job only through an exception declared in
+// scripts/dated-exceptions.json: one hook, one job, `skip: true` and an end
+// day, `expires` (decisions 0095 and 0136). After that day the skip is refused
+// like an undeclared one.
 const generatedHookFile = "lefthook.yml";
 const localHookFile = "lefthook-local.yml";
-export const generatedHookJobSkips = Object.freeze([
-  Object.freeze({ hook: "pre-commit", job: "reuse-lint", lastDay: "2026-11-30" }),
-  Object.freeze({ hook: "pre-push", job: "gate", lastDay: "2027-03-12" }),
-]);
+export const generatedHookJobSkips = GENERATED_HOOK_JOB_SKIPS;
 
 // Decision 0129: skipping the generated gate requires its exact replacement.
 export const pinnedNodeGate = Object.freeze({
@@ -5903,9 +5910,9 @@ function validateGeneratedHookJobOverride(hook, name, command, today, skips, rel
   if (!isMapping(command) || Object.keys(command).length !== 1 || command.skip !== true) {
     findings.push(`${relativePath}: the exception for ${hook} command ${name} may only set skip: true`);
   }
-  if (today > exception.lastDay) {
+  if (today > exception.expires) {
     findings.push(
-      `${relativePath}: the skip of ${hook} command ${name} ended on ${exception.lastDay}; remove it or decide a new date`,
+      `${relativePath}: the skip of ${hook} command ${name} ended on ${exception.expires}; remove it or decide a new date`,
     );
   }
   return findings;

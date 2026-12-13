@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "partition": "held-out",
+  "state": "pending-implementation-freeze",
+  "algorithm": "sha256-json-array-v1",
+  "seed_count": null,
+  "commitment": null,
+  "reveal": null,
+  "note": "Seal a fresh unseen held-out operator-family pack only after implementation freeze; the visible development seeds and the three registered shifted operators are ineligible."
+}
