@@ -126,7 +126,7 @@ function validateArmIdentity(arm) {
 }
 function validateArmBuild(build) {
   requireConfig(exactKeys(build, ['go_version', 'goos', 'goarch', 'goamd64', 'cgo_enabled', 'flags', 'go_sum', 'binaries']), 'arm_build');
-  requireConfig(build.go_version === 'go1.27.4-X:nodwarf5' && build.goos === 'linux' && build.goarch === 'amd64'
+  requireConfig(build.go_version === 'go1.27.5-X:nodwarf5' && build.goos === 'linux' && build.goarch === 'amd64'
     && build.goamd64 === 'v1' && build.cgo_enabled === 0, 'arm_build platform');
   requireConfig(Array.isArray(build.flags) && canonicalJson(build.flags) === canonicalJson(['-trimpath', '-buildvcs=false', '-mod=readonly']), 'arm_build.flags');
   requireConfig(hash(build.go_sum) && exactKeys(build.binaries, ['c001-replica', 'c001-agent', 'c001-aggregator'])

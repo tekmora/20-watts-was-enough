@@ -504,7 +504,7 @@
     "counters_max_bytes": 1048576
   },
   "arm_build": {
-    "go_version": "go1.27.4-X:nodwarf5",
+    "go_version": "go1.27.5-X:nodwarf5",
     "goos": "linux",
     "goarch": "amd64",
     "goamd64": "v1",
@@ -516,9 +516,9 @@
     ],
     "go_sum": "f7d7ca312064e90bc45efa3a5866c00f485323c5ca8099fe9a3fe1551b1e7d86",
     "binaries": {
-      "c001-replica": "361d457648b4e141a79ca977e32784d4b349e1ea208036bff47a4a3e05e16aaa",
-      "c001-agent": "7b3ae26ac5088a76e0c6d2bc69113ad91a5c0672f117ef1d18a2db15453aae56",
-      "c001-aggregator": "f1702f8b8e1e1e7e2c2df687a81b7af3719721d88fa620f5b84e9ec3f9b47b33"
+      "c001-replica": "cdc1bc70e6b1f04628f34a9302a4316cd9acb992fd93ff75598b6d41db5515e9",
+      "c001-agent": "2f3994fa3facf84f94b1fd731f47406765b189ac4c7c17e02c58c21e8631f339",
+      "c001-aggregator": "1ce72216d1fa61b9aa44144792f6a904082bae7c2ea4aa2c91cda5c1c8a99bbb"
     }
   }
 }
