@@ -1,4 +1,4 @@
-// R39 per-replica lease and Binding writer metrics; R46; NO_RESULT development code.
+// R39 per-replica lease and Binding writer metrics; R46/R53; NO_RESULT development code.
 import { createReadStream } from 'node:fs';
 import { percentile } from '../lib/percentile.mjs';
 import { HarnessError } from './io.mjs';
@@ -87,30 +87,47 @@ export async function readAudit(path, limits = {}) {
 
 function eventOrder(a, b) { return a.time < b.time ? -1 : a.time > b.time ? 1 : (a.id < b.id ? -1 : a.id > b.id ? 1 : 0); }
 
+// leaseWrite classifies R53 holder and release writes before window filtering.
+function leaseWrite(event) {
+  const spec = event.lease;
+  if (typeof spec?.holderIdentity !== 'string' || !Number.isSafeInteger(spec.leaseDurationSeconds) || spec.leaseDurationSeconds <= 0) {
+    throw new HarnessError('lease', 'missing lease requestObject.spec');
+  }
+  const renew = timestampNs(spec.renewTime);
+  if (spec.holderIdentity === '') return { ...event, release: true, holder: null, renew };
+  return { ...event, renew, acquire: timestampNs(spec.acquireTime ?? spec.renewTime),
+    expiry: renew + BigInt(spec.leaseDurationSeconds) * 1000000000n, holder: spec.holderIdentity };
+}
+
+// leaseWrites validates every R53 write and retains the existing inclusive window filter.
 function leaseWrites(events, end) {
   const writes = events.filter((e) => e.resource === 'leases' && e.name === 'kube-scheduler'
     && e.namespace === 'kube-system' && ['create', 'update'].includes(e.verb) && e.code >= 200 && e.code < 300)
     .sort(eventOrder);
   const result = [];
   for (const event of writes) {
-    const spec = event.lease;
-    if (!spec?.holderIdentity || !Number.isSafeInteger(spec.leaseDurationSeconds) || spec.leaseDurationSeconds <= 0) {
-      throw new HarnessError('lease', 'missing lease requestObject.spec');
-    }
-    const renew = timestampNs(spec.renewTime), acquire = timestampNs(spec.acquireTime ?? spec.renewTime);
-    if (renew <= end && event.time <= end) result.push({ ...event, renew, acquire,
-      expiry: renew + BigInt(spec.leaseDurationSeconds) * 1000000000n, holder: spec.holderIdentity });
+    const write = leaseWrite(event);
+    if (write.renew <= end && write.time <= end) result.push(write);
   }
   return result;
 }
 
+// firstAcquisition excludes R53 releases and clips the earliest acquisition to the window.
+function firstAcquisition(writes, start) {
+  const holders = writes.filter((write) => !write.release);
+  if (!holders.length) return null;
+  const acquire = holders.reduce((earliest, write) => write.acquire < earliest ? write.acquire : earliest, holders[0].acquire);
+  return acquire > start ? acquire : start;
+}
+
+// coverageGap sweeps renew time then audit order; R53 releases only clamp the frontier.
 function coverageGap(writes, start, end) {
-  if (!writes.length) return null;
-  const firstAcquire = writes.reduce((earliest, w) => w.acquire < earliest ? w.acquire : earliest, writes[0].acquire);
-  const first = firstAcquire > start ? firstAcquire : start;
+  const first = firstAcquisition(writes, start);
+  if (first === null) return null;
   let covered = first, gap = 0n;
-  for (const write of [...writes].sort((a, b) => a.renew < b.renew ? -1 : 1)) {
+  for (const write of [...writes].sort((a, b) => a.renew < b.renew ? -1 : a.renew > b.renew ? 1 : eventOrder(a, b))) {
     const left = write.renew < first ? first : write.renew;
+    if (write.release) { covered = covered > left ? left : covered; continue; }
     const right = write.expiry > end ? end : write.expiry;
     if (right <= covered) continue;
     if (left > covered) gap += left - covered;
@@ -120,9 +137,11 @@ function coverageGap(writes, start, end) {
   return Number(gap) / 1e9;
 }
 
+// holderChanges ignores R53 releases without resetting the last holder.
 function holderChanges(writes, start) {
   let holder = null, losses = 0;
   for (const write of writes) {
+    if (write.release) continue;
     if (holder !== null && holder !== write.holder && write.time >= start) losses += 1;
     holder = write.holder;
   }

@@ -1,9 +1,10 @@
-// R46 explicit-arm and accounting conformance; NO_RESULT development code.
+// R46 explicit-arm and accounting conformance; R53 A0 release law; NO_RESULT development code.
 // R39/R45 harness conformance; NO_RESULT development code.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { parseAuditText, readAudit, timestampNs, perReplicaLeaseMetrics, bindingWriterFault, leaseMetrics, computeMetrics } from './audit-metrics.mjs';
+import { HarnessError } from './io.mjs';
 const fixture = new URL('./fixtures/audit-probe-sample.jsonl', import.meta.url);
 const sample = (await readFile(fixture, { encoding: 'utf8', signal: AbortSignal.timeout(1000) })).trim().split('\n').map(JSON.parse);
 const t = (seconds) => `2026-11-19T11:31:${String(20 + seconds).padStart(2, '0')}.000000Z`;
@@ -64,6 +65,115 @@ test('audit: lease interval union, gap, holder changes and no-leader role', () =
   assert.throws(() => leaseMetrics(parse([event(2, 1, 'x', 'kube-scheduler', { requestObject: {} })]),
     timestampNs(t(0)), timestampNs(t(20))), /spec/);
 });
+
+// r53Time extends the existing fixture clock across minute boundaries without losing milliseconds.
+const r53Time = (seconds) => new Date(Date.parse(t(0)) + seconds * 1000).toISOString();
+// r53Lease builds bounded synthetic audit writes through the existing event helper.
+function r53Lease(seconds, id, holder, duration = 5, changes = {}) {
+  const stamp = r53Time(seconds);
+  return event(2, 0, id, 'kube-scheduler', { stageTimestamp: stamp,
+    requestObject: { spec: { holderIdentity: holder, renewTime: stamp, acquireTime: stamp, leaseDurationSeconds: duration } }, ...changes });
+}
+// r53Metrics exercises parsing and the public A0 metric surface with an inclusive window.
+const r53Metrics = (events, end = 20) => leaseMetrics(parse(events), timestampNs(t(0)), timestampNs(r53Time(end)));
+
+test('R53 d: smoke shape ignores release 1.268 s after window end and a failed renewal', () => {
+  const writes = [r53Lease(1.009, 's1-a', 's1', 15), r53Lease(6.009, 's1-b', 's1', 15),
+    r53Lease(10.009, 's1-c', 's1', 15), r53Lease(28.915, 's2-acquire', 's2', 15),
+    r53Lease(30.479, 's1-timeout', 's1', 15, { responseStatus: { code: 504 }, requestObject: {} })];
+  const expected = { leaderless_s: 19.991, lease_losses: 1, lease_role: 'leader' };
+  assert.deepEqual(r53Metrics(writes, 60), expected);
+  assert.deepEqual(r53Metrics([...writes, r53Lease(61.268, 'stop', '', 1)], 60), expected);
+});
+
+const r53CoverageCases = [
+  ['e: in-window release clamps coverage', [r53Lease(1, 'a', 's1'), r53Lease(3, 'b', '', 1), r53Lease(7, 'c', 's2')], 12, 1],
+  ['e: no release preserves coverage', [r53Lease(1, 'a', 's1'), r53Lease(7, 'c', 's2')], 9, 1],
+  ['c: release then same holder has no loss', [r53Lease(1, 'a', 's1'), r53Lease(3, 'b', '', 1), r53Lease(7, 'c', 's1')], 12, 0],
+  ['b: only releases have no acquisition', [r53Lease(2, 'a', '', 1), r53Lease(3, 'b', '', 1)], null, 0],
+  ['b: release before first acquisition cannot move coverage earlier',
+    [r53Lease(0, 'release', '', 1), r53Lease(1, 'a', 's1'), r53Lease(7, 'c', 's2')], 9, 1],
+  ['a: one space remains a holder', [r53Lease(1, 'space', ' ')], 14, 0],
+  ['b: release beyond frontier adds no coverage', [r53Lease(1, 'a', 's1'), r53Lease(8, 'b', '', 10), r53Lease(10, 'c', 's2')], 9, 1],
+];
+for (const [name, events, gap, losses] of r53CoverageCases) {
+  test(`R53 ${name}`, () => {
+    assert.deepEqual(r53Metrics(events), { leaderless_s: gap, lease_losses: losses, lease_role: 'leader' });
+    assert.deepEqual(r53Metrics(events.toReversed()), r53Metrics(events));
+  });
+}
+
+for (const [name, releaseID, releaseTime, acquireTime, gap] of [
+  ['auditID release first', 'a-release', 3, 3, 12],
+  ['auditID release last', 'z-release', 3, 3, 17],
+  ['audit time release first', 'z-release', 4, 5, 12],
+  ['audit time release last', 'a-release', 5, 4, 17],
+]) {
+  test(`R53 b: equal renew instants use ${name} in either input order`, () => {
+    const release = r53Lease(3, releaseID, '', 1, { stageTimestamp: t(releaseTime) });
+    const acquire = r53Lease(3, 'm-acquire', 's2', 5, { stageTimestamp: t(acquireTime) });
+    const writes = [r53Lease(1, 'first', 's1'), release, acquire];
+    const expected = { leaderless_s: gap, lease_losses: 1, lease_role: 'leader' };
+    assert.deepEqual(r53Metrics(writes), expected);
+    assert.deepEqual(r53Metrics(writes.toReversed()), expected);
+  });
+}
+
+for (const verb of ['create', 'update']) {
+  test(`R53 a: 2xx ${verb} release needs no acquireTime and adds no duration coverage`, () => {
+    const release = r53Lease(3, 'release', '', 100, { verb, responseStatus: { code: 201 },
+      requestObject: { spec: { holderIdentity: '', renewTime: t(3), leaseDurationSeconds: 100 } } });
+    assert.deepEqual(r53Metrics([r53Lease(1, 'first', 's1'), release]),
+      { leaderless_s: 17, lease_losses: 0, lease_role: 'leader' });
+  });
+}
+
+for (const [name, spec] of [
+  ['missing spec', undefined], ['null spec', null], ['missing holder', {}],
+  ['null holder', { holderIdentity: null }], ['non-string holder', { holderIdentity: 1 }],
+  ...[0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, '1', undefined].map((duration) =>
+    [`bad release duration ${String(duration)}`, { holderIdentity: '', leaseDurationSeconds: duration }]),
+]) {
+  test(`R53 a: ${name} refused before window filtering`, () => {
+    const invalid = r53Lease(21, 'bad', '', 1, { requestObject: { spec: { renewTime: t(21), leaseDurationSeconds: 1, ...spec } } });
+    if (spec == null) invalid.requestObject = { spec };
+    assert.throws(() => r53Metrics([invalid]), (error) => error instanceof HarnessError
+      && error.code === 'lease' && error.message === 'lease: missing lease requestObject.spec');
+  });
+}
+
+test('R53 a: release renewTime must parse even after window end', () => {
+  const release = r53Lease(21, 'bad-time', '', 1);
+  release.requestObject.spec.renewTime = 'invalid';
+  assert.throws(() => r53Metrics([release]), (error) => error instanceof HarnessError && error.code === 'audit_timestamp');
+});
+
+test('R53 e: release renew at end and end plus 1 ns preserve nanosecond boundaries', () => {
+  const atEnd = r53Lease(20, 'release', '', 1);
+  const after = '2026-11-19T11:31:40.000000001Z';
+  const held = r53Lease(1, 'holder', 's1', 30);
+  assert.deepEqual(r53Metrics([held, atEnd]), { leaderless_s: 0, lease_losses: 0, lease_role: 'leader' });
+  const release = structuredClone(atEnd); release.requestObject.spec.renewTime = after;
+  assert.deepEqual(r53Metrics([held, release]), r53Metrics([held]));
+  assert.equal(timestampNs(parse([atEnd])[0].lease.renewTime), timestampNs(t(20)));
+  assert.equal(timestampNs(parse([release])[0].lease.renewTime), timestampNs(t(20)) + 1n);
+});
+
+test('R53 e: release audit time at end is included and end plus 1 ns is excluded', () => {
+  const held = r53Lease(1, 'holder', 's1', 30);
+  const takeover = r53Lease(3, 'a-takeover', 's2', 5, { stageTimestamp: t(20) });
+  const release = r53Lease(3, 'z-release', '', 1, { stageTimestamp: t(20) });
+  assert.deepEqual(r53Metrics([held, takeover, release]), { leaderless_s: 17, lease_losses: 1, lease_role: 'leader' });
+  release.stageTimestamp = '2026-11-19T11:31:40.000000001Z';
+  assert.deepEqual(r53Metrics([held, takeover, release]), { leaderless_s: 0, lease_losses: 1, lease_role: 'leader' });
+});
+
+test('R53 f: per-replica empty holder still raises HarnessError lease', () => {
+  const write = replicaLease(0, 1); write.lease.holderIdentity = '';
+  assert.throws(() => perReplicaLeaseMetrics([write], replicaCounters(1), 0n, ns(20)),
+    (error) => error instanceof HarnessError && error.code === 'lease');
+});
+
 test('audit: malformed JSON, unknown stage, byte/line/event caps and duplicate identity', async () => {
   assert.throws(() => parseAuditText('{bad}\n'), /audit_json/);
   assert.throws(() => parse([event(0, 1, 'a', 'p001', { stage: 'Mystery' })]), /audit_stage/);

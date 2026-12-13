@@ -7,6 +7,13 @@ the exact diff; this file records why the project changed.
 
 ### Added
 
+- Accept the stock kube-scheduler lease release in the Candidate 001
+  lease audit. A write with an empty holder is a release: it adds no
+  leader coverage, ends the current holder's coverage at its renew
+  time, and is not a holder change, so a release followed by a
+  takeover counts one loss. The last A0 smoke failed on such a write
+  after the window end. It is NO_RESULT development code.
+
 - Check the Candidate 001 guest command set before any guest setup
   step. One frozen list names the 17 commands that guest code and host
   incus exec calls find through PATH, each with its Debian package. A
