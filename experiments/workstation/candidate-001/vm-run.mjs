@@ -1,4 +1,4 @@
-// R39/R45 arm binary preflight, counters pull and delegated guest scope; R46; R47; NO_RESULT development code.
+// R39/R45 arm binary preflight, counters pull and delegated guest scope; R46; R47; R48; NO_RESULT development code.
 import { mkdir } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,7 +14,7 @@ import { realClock } from './replay.mjs';
 import { readAudit, computeMetrics, timestampNs } from './audit-metrics.mjs';
 import { armCpuCost } from './cpu.mjs';
 import { generateTrace, nodeSet, partitionTargetKey, requireArm } from './trace.mjs';
-import { CELL_CAP, planBlocks } from './plan.mjs';
+import { CELL_CAP, WILLIAMS_CYCLE, planBlocks, selectBlocks, planSha256 } from './plan.mjs';
 import { armUnits, launchArgs, VM_ROOT, VM_NODE, GUEST } from './vm-config.mjs';
 import { prepareVm, stagePins, stageSources } from './vm-stage.mjs';
 import { verifyArmBinaries } from './arm-build.mjs';
@@ -26,12 +26,41 @@ import { deadline, readBounded, writeExclusive, sha256, HarnessError } from './i
 
 // parseArgs enforces the bounded NO_RESULT VM execution boundary.
 export function parseArgs(argv) {
-  if (![4, 6].includes(argv.length) || argv[0] !== '--profile' || argv[2] !== '--out'
-    || (argv.length === 6 && (argv[4] !== '--etcd-storage' || !['disk', 'tmpfs'].includes(argv[5])))
-    || !['calibration', 'smoke', 'development'].includes(argv[1]) || !argv[3]) {
-    throw new HarnessError('cli', '--profile calibration|smoke|development --out <new-directory> [--etcd-storage disk|tmpfs]; confirmation unavailable without freeze and seed release');
+  const flags = readFlags(argv);
+  if (!['calibration', 'smoke', 'development'].includes(flags['--profile']) || !flags['--out']) {
+    throw new HarnessError('cli', 'profile and output required; confirmation unavailable without released seeds');
   }
-  return { profile: argv[1], out: resolve(argv[3]), ...(argv.length === 6 ? { etcdStorage: argv[5] } : {}) };
+  const selection = parseSelection(flags);
+  const result = { profile: flags['--profile'], out: resolve(flags['--out']) };
+  if (flags['--etcd-storage'] !== undefined) {
+    if (!['disk', 'tmpfs'].includes(flags['--etcd-storage'])) throw new HarnessError('cli', 'etcd storage');
+    result.etcdStorage = flags['--etcd-storage'];
+  }
+  if (selection !== undefined) result.selection = selection;
+  return result;
+}
+
+function readFlags(argv) {
+  if (argv.length > 10 || argv.length % 2 !== 0) throw new HarnessError('cli', '--profile calibration|smoke|development --out <new-directory>: flag pairs required');
+  const flags = {}, allowed = ['--profile', '--out', '--etcd-storage', '--shard', '--timing-n'];
+  for (let index = 0; index < argv.length; index += 2) {
+    const flag = argv[index];
+    if (!allowed.includes(flag) || Object.hasOwn(flags, flag) || !argv[index + 1]) throw new HarnessError('cli', 'unknown, repeated or empty flag');
+    flags[flag] = argv[index + 1];
+  }
+  return flags;
+}
+
+function parseSelection(flags) {
+  const chosen = ['--shard', '--timing-n'].filter((flag) => Object.hasOwn(flags, flag));
+  if (flags['--profile'] !== 'development') {
+    if (chosen.length) throw new HarnessError('cli', 'selection requires development');
+    return undefined;
+  }
+  if (chosen.length !== 1) throw new HarnessError('cli', 'exactly one shard or timing selection required');
+  const value = flags[chosen[0]];
+  if (!/^(?:0|[1-9][0-9]*)$/u.test(value) || !Number.isSafeInteger(Number(value))) throw new HarnessError('cli', 'strict unsigned integer required');
+  return chosen[0] === '--shard' ? { kind: 'shard', index: Number(value) } : { kind: 'timing', n: Number(value) };
 }
 
 function errorReason(error) { return error instanceof HarnessError ? error.code : (error.code ?? 'operational_failure'); }
@@ -108,28 +137,36 @@ async function saveCellFailure(error, context, block, planned, diagnostic, save)
 }
 
 async function runCells(block, context, cell, save) {
-  const { config, clock } = context;
   let healthy = true;
   for (const planned of block.run_units) {
-    const remaining = context.end - clock.now();
-    if (!healthy || remaining < config.bounds.cell_wall_s * 1000) {
-      await save(context, block, planned, { host_context: hostContext(context.blockStart, null) },
-        'not_run', healthy ? 'total_wall_budget' : 'block_failed'); continue;
+    const started = context.clock.now();
+    const result = await runPlanned(block, context, planned, cell, save, healthy);
+    healthy = result.healthy;
+    context.unitTimes.push({ id: planned.id, status: result.status, wall_s: (context.clock.now() - started) / 1000 });
+  }
+}
+
+async function runPlanned(block, context, planned, cell, save, healthy) {
+  const { config, clock } = context, remaining = context.end - clock.now();
+  if (!healthy || remaining < config.bounds.cell_wall_s * 1000) {
+    await save(context, block, planned, { host_context: hostContext(context.blockStart, null) },
+      'not_run', healthy ? 'total_wall_budget' : 'block_failed');
+    return { healthy, status: 'not_run' };
+  }
+  const diagnostic = { started: false };
+  try {
+    const cellEnd = clock.now() + config.bounds.cell_wall_s * 1000;
+    const outcome = await deadline((signal) => cell({ ...context, signal, diagnostic,
+      runner: boundedRunner(context.runner, clock, cellEnd, signal) }, block, planned),
+    config.bounds.cell_wall_s * 1000, 'cell wall deadline');
+    if (outcome?.status === 'harness_fault') {
+      await failureEvidence(context, planned, diagnostic.directory);
+      await save(context, block, planned, outcome.payload, outcome.status, outcome.reason);
     }
-    const diagnostic = { started: false };
-    try {
-      const cellEnd = clock.now() + config.bounds.cell_wall_s * 1000;
-      const outcome = await deadline((signal) => cell({ ...context, signal, diagnostic,
-        runner: boundedRunner(context.runner, clock, cellEnd, signal) }, block, planned),
-      config.bounds.cell_wall_s * 1000, 'cell wall deadline');
-      if (outcome?.status === 'harness_fault') {
-        await failureEvidence(context, planned, diagnostic.directory);
-        await save(context, block, planned, outcome.payload, outcome.status, outcome.reason);
-      }
-    } catch (error) {
-      healthy = false;
-      await saveCellFailure(error, context, block, planned, diagnostic, save);
-    }
+    return { healthy, status: unitStatus(outcome, context.outputs) };
+  } catch (error) {
+    await saveCellFailure(error, context, block, planned, diagnostic, save);
+    return { healthy: false, status: cellFailureStatus(error) };
   }
 }
 
@@ -148,8 +185,7 @@ async function attemptBlock(block, context, operations) {
   } catch (error) {
     if (ready) throw error;
     reportFailure(block.id ?? `n${block.n}-${block.heterogeneity}-seed${block.seed}`, error);
-    for (const planned of block.run_units) await save(context, block, planned,
-      { host_context: hostContext(context.blockStart, null) }, 'not_run', errorReason(error));
+    await saveNotRun(block, context, save, { host_context: hostContext(context.blockStart, null) }, errorReason(error));
     return { ready, reason: errorReason(error) };
   }
   return { ready, reason: null };
@@ -158,19 +194,48 @@ async function attemptBlock(block, context, operations) {
 // Admitted blocks always attempt teardown; refusal never touches a VM.
 export async function runBlock(block, context, operations = {}) {
   validatePlanUnits(block, context.config);
+  const started = { now: context.clock.now(), unix: Date.parse(context.clock.wall()) };
   const sample = operations.sample ?? context.sample ?? sampleHost;
-  const start = await sample();
-  context = { ...context, sample, blockStart: start };
-  const refusal = blockStartRefusal(start, context.config.bounds);
-  if (refusal !== null) {
-    await saveBlockRefusal(block, context, operations, start, refusal);
-    return { ready: false, reason: 'host_contention' };
+  context = { ...context, sample, unitTimes: [] };
+  try {
+    context.blockStart = await sample();
+    const refusal = blockStartRefusal(context.blockStart, context.config.bounds);
+    if (refusal !== null) {
+      await saveBlockRefusal(block, context, operations, context.blockStart, refusal);
+      return { ready: false, reason: 'host_contention' };
+    }
+    return await admittedBlock(block, context, operations);
+  } finally {
+    const write = context.writeBlock ?? writeBlockTime;
+    await write(block, context, started);
   }
+}
+
+async function admittedBlock(block, context, operations) {
   const attempt = await attemptBlock(block, context, operations).then((value) => ({ value }), (error) => ({ error }));
   try { await deleteVm(context.runner, context.name); }
-  catch (error) { throw new HarnessError('teardown_failed', `VM ${context.name} requires cleanup`, { cause: error }); }
+  catch (cause) { throw new HarnessError('teardown_failed', `VM ${context.name} requires cleanup`, { cause }); }
   if ('error' in attempt) throw attempt.error;
   return attempt.value;
+}
+
+async function writeBlockTime(block, context, started) {
+  const ended = { now: context.clock.now(), unix: Date.parse(context.clock.wall()) };
+  const ordinal = block.ordinal ?? context.config.seeds.development.indexOf(block.seed);
+  const record = { ordinal, n: block.n, heterogeneity: block.heterogeneity, seed: block.seed,
+    started_unix_ms: started.unix, ended_unix_ms: ended.unix, wall_s: (ended.now - started.now) / 1000, units: context.unitTimes };
+  try {
+    await deadline(() => mkdir(resolve(context.directory, 'blocks'), { recursive: true }), 30000, 'blocks directory');
+    await writeExclusive(resolve(context.directory, 'blocks', `${ordinal}.json`), canonicalJson(record));
+  } catch (cause) { throw new HarnessError('block_time', 'exclusive block time write failed', { cause }); }
+}
+
+async function saveNotRun(block, context, save, payload, reason) {
+  for (const planned of block.run_units) {
+    const started = context.clock.now();
+    await save(context, block, planned, payload, 'not_run', reason);
+    context.unitTimes.push({ id: planned.id, status: 'not_run', wall_s: (context.clock.now() - started) / 1000 });
+  }
 }
 
 // collectCell enforces the bounded NO_RESULT VM execution boundary.
@@ -297,12 +362,14 @@ export async function saveCell(context, block, unit, payload, status, reason) {
 }
 
 const DEFAULT_PROFILE_OPERATIONS = Object.freeze({ runner: runBounded, pins: stagePins,
-  sources: stageSources, binaries: verifyArmBinaries, blockRunner: runBlock, clock: realClock, sample: sampleHost });
+  sources: stageSources, binaries: verifyArmBinaries, blockRunner: runBlock, clock: realClock, sample: sampleHost, load: loadConfig });
 
 // runProfile enforces the bounded NO_RESULT VM execution boundary.
-export async function runProfile({ profile, out, etcdStorage }, operations) {
-  const { runner, pins, sources, binaries, blockRunner, clock, sample } = { ...DEFAULT_PROFILE_OPERATIONS, ...operations };
-  const config = withEtcdStorage(await loadConfig(), etcdStorage), blocks = planBlocks(config, profile);
+export async function runProfile({ profile, out, etcdStorage, selection }, operations) {
+  const { runner, pins, sources, binaries, blockRunner, clock, sample, load } = { ...DEFAULT_PROFILE_OPERATIONS, ...operations };
+  const config = withEtcdStorage(await load(), etcdStorage);
+  const blocks = selection === undefined ? planBlocks(config, profile) : selectBlocks(config, profile, selection);
+  if (profile === 'development' && selection === undefined) throw new HarnessError('plan', 'development selection required');
   await deadline(() => mkdir(dirname(out), { recursive: true }), 30000, 'output parent');
   const lock = await acquireLock(out, 'candidate-001');
   try {
@@ -311,7 +378,8 @@ export async function runProfile({ profile, out, etcdStorage }, operations) {
     const receipt = { schema: 1, artifact: 'candidate-001', profile, result_authority: 'NO_RESULT',
       execution: createExperimentExecutionReceipt({ artifact: 'candidate-001', command: 'vm-run', profile }),
       run_id: runId, config_sha256: sha256(canonicalJson(config)), etcd_storage: config.cluster.etcd_storage, source_manifest_sha256: null,
-      bounds: config.bounds, energy: config.energy, vm_pin: config.vm.image_fingerprint };
+      bounds: config.bounds, energy: config.energy, vm_pin: config.vm.image_fingerprint,
+      selection: receiptSelection(config, profile, selection, blocks) };
     await sources(out);
     receipt.source_manifest_sha256 = (await hashFile(resolve(out, 'source-manifest.json'), 1048576)).sha256;
     const context = { runner, clock, config, sample, directory: out, runId, outputs,
@@ -327,7 +395,7 @@ export async function runProfile({ profile, out, etcdStorage }, operations) {
     }
     catch (error) {
       const payload = { host_context: hostContext(await sample(), null) };
-      for (const block of blocks) for (const cell of block.run_units) await saveCell(context, block, cell, payload, 'not_run', errorReason(error));
+      for (const block of blocks) await preflightRefusal(block, context, payload, errorReason(error));
       return { receipt, outputs };
     }
     const sourceEntries = await sourceEntriesFromManifest(out);
@@ -520,8 +588,7 @@ function validatePlanUnit(unit, config) {
 async function saveBlockRefusal(block, context, operations, start, refusal) {
   reportFailure(block.id ?? `n${block.n}-${block.heterogeneity}-seed${block.seed}`, new HarnessError('host_contention', refusal));
   const save = operations.save ?? saveCell;
-  for (const planned of block.run_units) await save(context, block, planned,
-    { host_context: hostContext(start, null) }, 'not_run', 'host_contention');
+  await saveNotRun(block, context, save, { host_context: hostContext(start, null) }, 'host_contention');
 }
 
 function cellFaultReason(metrics, replay, leaseFault) {
@@ -547,4 +614,26 @@ function planUnitFault(message) {
 
 function nullAccounting() {
   return { cpu_cgroup_s: null, cpu_tick_s: null, memory_peak_bytes: null, pids_events_max: null, cpu_method: null };
+}
+
+
+function receiptSelection(config, profile, selection, blocks) {
+  const shard_blocks = WILLIAMS_CYCLE * config.run_order.shard_cycles;
+  const full = planBlocks(config, profile);
+  return { kind: selection?.kind ?? 'all', index: selection?.index ?? null, n: selection?.n ?? null,
+    ordinals: blocks.map((block, index) => block.ordinal ?? index), shard_blocks,
+    shard_count: full.length / shard_blocks, plan_sha256: planSha256(config, profile) };
+}
+
+
+function unitStatus(outcome, outputs) {
+  return outcome?.status ?? outputs.at(-1)?.status ?? 'completed';
+}
+
+
+async function preflightRefusal(block, context, payload, reason) {
+  const started = { now: context.clock.now(), unix: Date.parse(context.clock.wall()) };
+  context = { ...context, unitTimes: [] };
+  await saveNotRun(block, context, saveCell, payload, reason);
+  await writeBlockTime(block, context, started);
 }

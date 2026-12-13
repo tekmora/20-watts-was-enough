@@ -1,3 +1,5 @@
+// R48 profile shard selection and whole-plan identity.
+// R54 released-seed options retain confirmation plan identity.
 // R47 explicit stream phases, fault retention and conformance.
 // R46 explicit-arm and accounting conformance; NO_RESULT development code.
 // R39/R45 harness conformance; NO_RESULT development code.
@@ -143,4 +145,67 @@ test('R47 permutation: required phase and cell cap boundaries', async () => {
   const cells = Array.from({ length: CELL_CAP }, (_, id) => ({ id: String(id) }));
   assert.equal(planRunUnits(config, cells, 0, 'development').length, CELL_CAP * 8);
   assert.throws(() => planRunUnits(config, [...cells, { id: 'extra' }], 0, 'development'), { code: 'plan' });
+});
+
+
+test('R48 selection: four whole-cycle shards, timing grid and refusals', async () => {
+  const { selectBlocks } = await import('./plan.mjs');
+  const frozen = { ...config, lambda_pods_s: [20, 50, 90] };
+  for (let index = 0; index < 4; index += 1) {
+    const blocks = selectBlocks(frozen, 'development', { kind: 'shard', index });
+    assert.deepEqual(blocks.map((b) => b.ordinal), Array.from({ length: 6 }, (_, i) => index * 6 + i));
+    for (let position = 0; position < 15; position += 1) {
+      const rows = blocks.map((b) => armOrder(config, b.ordinal, position, 'confirmation').join(','));
+      assert.equal(new Set(rows).size, 6);
+    }
+  }
+  for (const n of config.grid.node_counts) {
+    const blocks = selectBlocks(frozen, 'development', { kind: 'timing', n });
+    assert.equal(blocks.length, 1); assert.equal(blocks[0].n, n);
+    assert.equal(blocks[0].heterogeneity, config.grid.heterogeneity[0]);
+    assert.equal(blocks[0].seed, config.seeds.development[0]);
+  }
+  for (const selection of [{ kind: 'shard', index: 4 }, { kind: 'shard', index: -1 },
+    { kind: 'timing', n: 7 }, { kind: 'other' }]) {
+    assert.throws(() => selectBlocks(frozen, 'development', selection), { code: 'plan' });
+  }
+  for (const profile of ['smoke', 'calibration']) {
+    assert.throws(() => selectBlocks(frozen, profile, { kind: 'shard', index: 0 }), { code: 'plan' });
+  }
+});
+test('R48 plan hash: full canonical profile independent of shard selection', async () => {
+  const { selectBlocks, planSha256 } = await import('./plan.mjs');
+  const frozen = { ...config, lambda_pods_s: [20, 50, 90] };
+  const whole = planBlocks(frozen, 'development').map(({ ordinal, n, heterogeneity, seed, phase, run_units }) =>
+    ({ ordinal, n, heterogeneity, seed, phase, run_units: run_units.map((u) => u.id) }));
+  const expected = sha256(canonicalJson(whole));
+  for (let index = 0; index < 4; index += 1) {
+    const selection = { kind: 'shard', index };
+    assert.equal(selectBlocks(frozen, 'development', selection).length, 6);
+    assert.equal(planSha256(frozen, 'development', selection), expected);
+  }
+  const changed = { ...frozen, seeds: { ...frozen.seeds, development: [102, 202, 303] } };
+  assert.notEqual(planSha256(changed, 'development'), expected);
+});
+
+test('R54 confirmation: released seeds select eight six-block shards with one plan hash', async () => {
+  const { selectBlocks, planSha256 } = await import('./plan.mjs');
+  const frozen = { ...config, lambda_pods_s: [20, 50, 90] }, options = { seeds: [1, 2, 3, 4, 5, 6] };
+  const whole = planBlocks(frozen, 'confirmation', options);
+  const expected = sha256(canonicalJson(whole.map(({ ordinal, n, heterogeneity, seed, phase, run_units }) =>
+    ({ ordinal, n, heterogeneity, seed, phase, run_units: run_units.map((unit) => unit.id) }))));
+  for (let index = 0; index < 8; index += 1) {
+    const blocks = selectBlocks(frozen, 'confirmation', { kind: 'shard', index }, options);
+    assert.deepEqual(blocks, whole.slice(index * 6, (index + 1) * 6));
+    assert.equal(blocks.length, 6); assert.equal(planSha256(frozen, 'confirmation', options), expected);
+  }
+  assert.notEqual(planSha256(frozen, 'confirmation', { seeds: [7, 8, 9, 10, 11, 12] }), expected);
+  assert.throws(() => selectBlocks(frozen, 'confirmation', { kind: 'shard', index: 8 }, options), { code: 'plan' });
+});
+
+test('R54 confirmation: selection and whole-plan hash refuse without released seeds', async () => {
+  const { selectBlocks, planSha256 } = await import('./plan.mjs');
+  const frozen = { ...config, lambda_pods_s: [20, 50, 90] };
+  assert.throws(() => selectBlocks(frozen, 'confirmation', { kind: 'shard', index: 0 }), /confirmation unavailable/u);
+  assert.throws(() => planSha256(frozen, 'confirmation'), /confirmation unavailable/u);
 });

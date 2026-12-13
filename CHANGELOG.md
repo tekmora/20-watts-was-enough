@@ -7,6 +7,16 @@ the exact diff; this file records why the project changed.
 
 ### Added
 
+- Shard the Candidate 001 development profile into whole Williams
+  cycles and merge the shards. One run invocation takes one shard or
+  one timing block, writes a per-block time record and a selection
+  receipt with a hash of the whole profile plan. A merge command
+  checks every shard against the same identity, keys each record by
+  seed and run unit, refuses records outside their shard, and allows a
+  rerun only of a shard that ran nothing, so no shard is repeated after
+  its outcomes are seen. The pre-registration records this rule before
+  any frozen block. It is NO_RESULT development code.
+
 - Accept the stock kube-scheduler lease release in the Candidate 001
   lease audit. A write with an empty holder is a release: it adds no
   leader coverage, ends the current holder's coverage at its renew

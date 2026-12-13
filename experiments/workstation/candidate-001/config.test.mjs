@@ -1,3 +1,4 @@
+// R48 shard-cycle configuration boundary.
 // R47 explicit stream phases, fault retention and conformance.
 // R46 explicit-arm and accounting conformance; NO_RESULT development code.
 // R39/R45 harness conformance; NO_RESULT development code.
@@ -205,4 +206,14 @@ test('R47 arm membership: all configured arms and rejected identities', async ()
   const { isArm } = await import('./config.mjs');
   for (const arm of [...config.arms, ...config.development_arms]) assert.equal(isArm(config, arm), true, arm);
   for (const arm of ['A9', '', undefined, null]) assert.equal(isArm(config, arm), false);
+});
+
+
+test('R48 config: shard cycles positive integer and divisibility', () => {
+  assert.equal(config.run_order.shard_cycles, 1);
+  assert.doesNotThrow(() => validateConfig(config));
+  for (const shard_cycles of [0, 5, 1.5, -1, '1', Number.MAX_SAFE_INTEGER]) {
+    const value = { ...config, run_order: { ...config.run_order, shard_cycles } };
+    assert.throws(() => validateConfig(value), { code: 'config' });
+  }
 });

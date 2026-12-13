@@ -411,6 +411,7 @@
     ]
   },
   "run_order": {
+    "shard_cycles": 1,
     "block": [
       "n",
       "heterogeneity",

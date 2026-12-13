@@ -907,6 +907,33 @@ pinning. Whether and how the covariate enters the confirmatory analysis is
 frozen in the harness slice before the first confirmatory run; until then it is
 reported and not adjusted for.
 
+**Profile sharding (amendment 2026-11-20, before any frozen calibration or
+confirmatory block).** The wall-time bound applies to each invocation. A
+profile is divided in its frozen block order into shards containing whole
+six-block Williams cycles. The shard size is frozen in the harness slice only
+after one timed development block at each configured node count satisfies the
+timing bound. For each node count, the bound in seconds is six times the
+configured cycles per shard times the sum of the setup bound in seconds and
+the number of run units per block times the longest measured run-unit duration
+in seconds. It must not exceed the invocation wall-time bound in seconds.
+Timing invocations remain diagnostics and are never merged into a profile.
+
+A profile merge requires matching configuration, source-manifest, VM-image,
+etcd-storage and whole-plan identities, shard size and shard count. It checks
+each record against its invocation receipt and configuration, refuses records
+outside the planned shard and duplicate units, and requires an invocation for
+every configured shard index. An invocation becomes final as soon as any
+record has a status other than `not_run`; failed and harness-fault records also
+make it final. A final invocation is never repeated, and its incomplete or
+unsuccessful units retain their recorded status. Only a wholly not-run
+invocation, including one with no records, may be rerun as a whole shard in a
+new directory with the same identity. This rule prevents selecting outcomes
+by repeating a shard after observing its results. Superseded invocations stay
+on disk and are listed in the merge index. A planned unit missing from a final
+invocation is reported as `not_run` with reason `shard_incomplete`; a shard with
+only wholly not-run invocations has no final directory and all its units are
+reported as not run.
+
 **Rejection gate.** Reject if any of (a)–(f) holds. Refine, with a new
 pre-registration, if none holds but a named mechanism or cost boundary failed.
 Proceed to a product-work proposal only if none holds, H-CP1 and H-CP1a stand,

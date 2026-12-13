@@ -1,4 +1,5 @@
-// R39/R45 frozen arm identities and bounds; R47; NO_RESULT development code.
+// R39/R45 frozen arm identities and bounds; R47; R48; NO_RESULT development code.
+import { WILLIAMS_CYCLE } from './plan.mjs';
 import { canonicalJson } from '../lib/canonical-json.mjs';
 import { exactKeys } from '../lib/exact-keys.mjs';
 import { readBounded, sha256, HarnessError } from './io.mjs';
@@ -74,6 +75,7 @@ export function validateConfig(value, { allowEtcdStorageOverride = false } = {})
   validateReplayBounds(value.bounds);
   validateEtcdStorage(value.cluster, value.bounds);
   validateBlockStartBounds(value.bounds);
+  validateShardCycles(value);
   if (!validRates(value.lambda_pods_s)) throw new HarnessError('config', 'invalid frozen arrival rates');
   const immutable = { ...value };
   if (allowEtcdStorageOverride) immutable.cluster = { ...value.cluster, etcd_storage: COMMITTED_ETCD_STORAGE };
@@ -185,4 +187,13 @@ export function validateLeasePolicy(config) {
   requireConfig(creates && updates && creates.index < updates.index, 'audit_policy lease create rule');
   const expected = ['kube-scheduler', ...armLeaseNames(config)];
   requireConfig(canonicalJson(updates.resource.resourceNames ?? null) === canonicalJson(expected), 'audit_policy lease names');
+}
+
+
+function validateShardCycles(config) {
+  const cycles = config.run_order?.shard_cycles;
+  requireConfig(Number.isSafeInteger(cycles) && cycles > 0, 'run_order.shard_cycles');
+  const size = WILLIAMS_CYCLE * cycles, grid = config.grid.node_counts.length * config.grid.heterogeneity.length;
+  requireConfig(Number.isSafeInteger(size) && grid * config.seeds.development.length % size === 0
+    && grid * config.seeds.confirmation_count % size === 0, 'run_order.shard_cycles divisibility');
 }

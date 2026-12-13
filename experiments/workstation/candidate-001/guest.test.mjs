@@ -1,3 +1,4 @@
+// R52 preflight PATH continuation and access/stat deadlines; R48 test round.
 // R47 explicit stream phases, fault retention and conformance; R49/R50 guest defences.
 // R46 explicit-arm and accounting conformance; NO_RESULT development code.
 // R39/R45 harness conformance; NO_RESULT development code.
@@ -472,3 +473,35 @@ test('R47 guest tick sum: replay equals nonzero before-after CPU cost', async ()
     assert.ok(replay.cpu_tick_s > 0);
   }
 });
+
+
+test('R52 EACCES: later PATH executable remains visible', async () => {
+  const f = guestFake(), seen = [];
+  f.env.PATH = '/fixture/a:/fixture/b';
+  f.access = async (path) => {
+    seen.push(path);
+    if (path === '/fixture/a/nft') throw Object.assign(new Error('denied'), { code: 'EACCES' });
+  };
+  await checkGuestCommands(f);
+  assert.ok(seen.includes('/fixture/a/nft')); assert.ok(seen.includes('/fixture/b/nft'));
+});
+test('R52 EIO: immediate refusal preserves cause and skips later PATH', async () => {
+  const f = guestFake(), seen = [], cause = Object.assign(new Error('I/O'), { code: 'EIO' });
+  f.env.PATH = '/fixture/a:/fixture/b';
+  f.access = async (path) => { seen.push(path); if (path.endsWith('/nft')) throw cause; };
+  await assert.rejects(checkGuestCommands(f), (error) => {
+    assert.equal(error.code, 'guest_command_missing'); assert.equal(error.detail, 'nft');
+    assert.equal(error.cause, cause); return true;
+  });
+  assert.ok(seen.includes('/fixture/a/nft')); assert.ok(!seen.includes('/fixture/b/nft'));
+});
+for (const effect of ['access', 'stat']) {
+  test(`R52 ${effect}: never-settling nft check has a deadline`, { timeout: 5000 }, async () => {
+    const f = guestFake(), original = f[effect];
+    f[effect] = (path, ...args) => path.endsWith('/nft') ? new Promise(() => {}) : original(path, ...args);
+    await assert.rejects(checkGuestCommands(f), (error) => {
+      assert.equal(error.code, 'guest_command_missing'); assert.equal(error.detail, 'nft');
+      assert.equal(error.cause.code, 'timeout'); return true;
+    });
+  });
+}

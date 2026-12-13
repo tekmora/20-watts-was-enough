@@ -1,7 +1,10 @@
-// R39 cell-major Williams planning; R46; R47; NO_RESULT development code.
+// R39 cell-major Williams planning; R46; R47; R48; R54; NO_RESULT development code.
 import { canonicalJson } from '../lib/canonical-json.mjs';
 import { stream } from './trace.mjs';
 import { HarnessError, sha256 } from './io.mjs';
+
+// WILLIAMS_CYCLE is the shared six-row balance period.
+export const WILLIAMS_CYCLE = 6;
 
 // calibrationGrid: Expands the bounded geometric calibration grid.
 export function calibrationGrid(config) {
@@ -99,8 +102,8 @@ export function armOrder(config, block, position, phase) {
   if (![block, position].every((v) => Number.isSafeInteger(v) && v >= 0 && v < CELL_CAP)
     || !['development', 'confirmation'].includes(phase)) throw new HarnessError('plan', 'Williams position or phase');
   const { arms, run_order: { arm_order: order } } = config;
-  const row = (block + position) % 6;
-  const result = order.first_row.map((symbol) => arms[(symbol + row) % 6]);
+  const row = (block + position) % WILLIAMS_CYCLE;
+  const result = order.first_row.map((symbol) => arms[(symbol + row) % WILLIAMS_CYCLE]);
   if (phase === 'development') result.push(...config.development_arms);
   if (new Set(result).size !== result.length) throw new HarnessError('plan', 'duplicate arm');
   return result;
@@ -135,4 +138,30 @@ function validateWilliamsConfig(config) {
   const { arms, run_order: { arm_order: order } } = config;
   if (!Array.isArray(arms) || arms.length !== 6 || new Set(arms).size !== 6 || order.rule !== 'williams-cell-major'
     || canonicalJson(order.first_row) !== canonicalJson([0, 1, 5, 2, 4, 3])) throw new HarnessError('plan', 'Williams six-symbol order');
+}
+
+
+function selectShard(blocks, size, index) {
+  if (!Number.isSafeInteger(index) || index < 0 || index >= blocks.length / size) throw new HarnessError('plan', 'shard index');
+  return blocks.slice(index * size, (index + 1) * size);
+}
+
+// selectBlocks selects a shard or timing block, passing released-seed options through unchanged (R54).
+export function selectBlocks(config, profile, selection, options = {}) {
+  if (!['development', 'confirmation'].includes(profile)) throw new HarnessError('plan', 'selection profile');
+  const blocks = planBlocks(config, profile, options), size = WILLIAMS_CYCLE * config.run_order.shard_cycles;
+  if (selection?.kind === 'shard') {
+    return selectShard(blocks, size, selection.index);
+  }
+  if (selection?.kind === 'timing' && config.grid.node_counts.includes(selection.n)) {
+    return [blocks.find((block) => block.n === selection.n)];
+  }
+  throw new HarnessError('plan', 'selection kind or timing n');
+}
+
+// planSha256 binds the whole profile, passing released-seed options through unchanged (R54).
+export function planSha256(config, profile, options = {}) {
+  const plan = planBlocks(config, profile, options).map(({ ordinal, n, heterogeneity, seed, phase, run_units }, index) =>
+    ({ ordinal: ordinal ?? index, n, heterogeneity, seed, phase, run_units: run_units.map((unit) => unit.id) }));
+  return sha256(canonicalJson(plan));
 }

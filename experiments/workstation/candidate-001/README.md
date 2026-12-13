@@ -48,6 +48,37 @@ node experiments/workstation/candidate-001/vm-run.mjs --profile smoke --out .wor
 node experiments/workstation/candidate-001/calibrate.mjs --out .workingdir/c001-calibration-001
 ```
 
+After reviewed arrival rates have been frozen, time one development block at
+each configured node count before freezing the number of Williams cycles per
+shard:
+
+```bash
+node experiments/workstation/candidate-001/vm-run.mjs --profile development --timing-n 100 --out .workingdir/c001-timing-n100
+node experiments/workstation/candidate-001/vm-run.mjs --profile development --timing-n 1000 --out .workingdir/c001-timing-n1000
+node experiments/workstation/candidate-001/vm-run.mjs --profile development --timing-n 5000 --out .workingdir/c001-timing-n5000
+node experiments/workstation/candidate-001/vm-run.mjs --profile development --timing-n 20000 --out .workingdir/c001-timing-n20000
+```
+
+Summarise the timing invocations to check whether the bound based on the
+slowest run unit at every node count fits the per-invocation wall-time budget:
+
+```bash
+node experiments/workstation/candidate-001/shard-merge.mjs timing --out .workingdir/c001-timing.json .workingdir/c001-timing-n100 .workingdir/c001-timing-n1000 .workingdir/c001-timing-n5000 .workingdir/c001-timing-n20000
+```
+
+Run one configured shard in a new output directory, preserving the frozen
+block order and complete six-block Williams cycles:
+
+```bash
+node experiments/workstation/candidate-001/vm-run.mjs --profile development --shard 0 --out .workingdir/c001-development-shard0
+```
+
+Merge every shard into a new index that checks invocation identities, retains superseded wholly not-run invocations, and reports missing unit records as `not_run/shard_incomplete`:
+
+```bash
+node experiments/workstation/candidate-001/shard-merge.mjs merge --profile development --out .workingdir/c001-development-merged.json .workingdir/c001-development-shard0 .workingdir/c001-development-shard1 .workingdir/c001-development-shard2 .workingdir/c001-development-shard3
+```
+
 `--etcd-storage disk|tmpfs` selects `cluster.etcd_storage` (default `tmpfs`); `disk` is development-only and frozen calibrations refuse it. The guest etcd tmpfs is capped by `bounds.etcd_tmpfs_MiB`; latency excludes durable-storage commit cost at this boundary.
 
 Before each block, the harness reads host CPU pressure some avg10 and MemAvailable. The thresholds come from `bounds.block_start_psi_cpu_some_avg10_max` (30 %) and `bounds.block_start_mem_available_min_GiB` (12 GiB). Admission fails closed when either reading is unavailable, CPU pressure exceeds its maximum, or memory falls below its minimum. Every cell in a refused block records `not_run` with reason `host_contention`; no VM is launched or deleted, and the next block samples again.
@@ -95,8 +126,7 @@ allocatable CPU, memory and pod slots of 100 homogeneous nodes. Its untruncated
 10 s lifetime factor is conservative. The homogeneous calibration permits
 550 pods/s; the heterogeneous mixture exceeds its CPU bound at 550 and is
 refused there. Frozen comparison rates come from calibration and stay identical
-at every node count. `planCells` defines the full grid; this CLI exposes only
-the development calibration and smoke subsets.
+at every node count. `planCells` defines the full grid; this CLI exposes calibration, smoke, development shards and development timing blocks.
 
 Audit acceptance uses `ResponseComplete.stageTimestamp`, preserving nanoseconds;
 only code 201 accepts pod creates and Bindings. Other Binding responses count
@@ -158,8 +188,7 @@ arms followed by the two development ablations. Calibration and smoke retain
 the A0 comparator path. The development profile requires frozen arrival rates;
 confirmation planning additionally requires explicitly supplied released seeds.
 Confirmation execution remains unavailable in [`vm-run.mjs`](vm-run.mjs).
-The full-profile wall-time decision in R39 remains open; these plans do not
-change `bounds.total_wall_s`.
+R48 keeps `bounds.total_wall_s` as a per-invocation bound and selects whole Williams-cycle shards through `run_order.shard_cycles`. Each receipt records the selection and whole-profile plan hash; `blocks/<ordinal>.json` retains block and run-unit wall times, including host-contention refusals.
 
 The config freezes 180 s per cell, 1800 s setup per block, 48 h total wall time,
 zero cell retries and one VM-launch retry. Subprocesses use shell-free argv,

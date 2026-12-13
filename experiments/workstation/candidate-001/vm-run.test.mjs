@@ -1,3 +1,4 @@
+// R48 selection receipts and per-block time files.
 // R47 explicit stream phases, fault retention and conformance.
 // R46 explicit-arm and accounting conformance; NO_RESULT development code.
 // R39/R45 harness conformance; NO_RESULT development code.
@@ -46,8 +47,8 @@ function context() {
     if (argv[0] === 'launch') launches += 1;
     return { stdout: Buffer.from(argv[0] === 'list' ? JSON.stringify(launches ? [{ name }] : []) : argv.includes('user.tw-c001-owner') ? name.slice(8) : ''), stderr: Buffer.alloc(0), code: 0 };
   };
-  return { calls, saved, runner, name, config, armBinaries, sample: async () => ({ ...startSample }), clock: { now: () => 0, wait: async () => {} }, end: 172800000,
-    directory: '/unused-in-fake', runId: '0123456789abcdef', configHash: 'a'.repeat(64), receiptHash: 'b'.repeat(64), outputs: [] };
+  return { calls, saved, runner, name, config, armBinaries, sample: async () => ({ ...startSample }), clock: { now: () => 0, wall: () => '2100-01-01T00:00:00.000Z', wait: async () => {} }, end: 172800000,
+    directory: '/unused-in-fake', writeBlock: async () => {}, runId: '0123456789abcdef', configHash: 'a'.repeat(64), receiptHash: 'b'.repeat(64), outputs: [] };
 }
 test('VM config: pinned launch argv, binary-only cluster, scheduler profile and UID partition', () => {
   const launch = launchArgs(config, name);
@@ -70,7 +71,7 @@ test('VM config: pinned launch argv, binary-only cluster, scheduler profile and 
 });
 test('VM CLI: closed flags; confirmation, missing output and extra arguments refuse', () => {
   assert.equal(parseArgs(['--profile', 'smoke', '--out', 'x']).profile, 'smoke');
-  assert.equal(parseArgs(['--profile', 'development', '--out', 'x']).profile, 'development');
+  assert.equal(parseArgs(['--profile', 'development', '--out', 'x', '--shard', '0']).profile, 'development');
   assert.equal(parseArgs(['--profile', 'calibration', '--out', 'x']).out, resolve('x'));
   for (const args of [[], ['--profile', 'confirmation', '--out', 'x'], ['--profile', 'smoke', '--out', ''],
     ['--profile', 'smoke', '--out', 'x', '--more']]) assert.throws(() => parseArgs(args), /cli/);
@@ -1046,3 +1047,74 @@ test('R47 cell faults: CPU then lease cap both retained with first reason', asyn
     assert.deepEqual(row.metrics.faults, ['cpu_accounting', 'lease_excerpt_cap']);
   } finally { await io(() => rm(directory, { recursive: true })); }
 });
+
+
+for (const kind of ['shard', 'timing-n']) {
+  test(`R48 CLI: ${kind} accepts reordered flags and strict integer`, () => {
+    const value = kind === 'shard' ? '0' : '100';
+    const args = [`--${kind}`, value, '--out', 'x', '--etcd-storage', 'disk', '--profile', 'development'];
+    const result = parseArgs(args);
+    assert.equal(result.etcdStorage, 'disk');
+    assert.deepEqual(result.selection, kind === 'shard' ? { kind, index: 0 } : { kind: 'timing', n: 100 });
+    for (const invalid of ['01', '-1', '+1', '1.5', '1e2', '9007199254740992']) {
+      const bad = [...args]; bad[1] = invalid;
+      assert.throws(() => parseArgs(bad), { code: 'cli' });
+    }
+    for (const profile of ['smoke', 'calibration']) {
+      const bad = [...args]; bad[7] = profile;
+      assert.throws(() => parseArgs(bad), { code: 'cli' });
+    }
+  });
+}
+test('R48 CLI: both selections, repeated flags, absent selection and unknown flags refuse', () => {
+  const base = ['--profile', 'development', '--out', 'x'];
+  for (const extra of [[], ['--shard', '0', '--timing-n', '100'], ['--shard', '0', '--shard', '1'],
+    ['--shard', '0', '--other', '1'], ['--shard', '0', '--out', 'y']]) {
+    assert.throws(() => parseArgs([...base, ...extra]), { code: 'cli' });
+  }
+});
+for (const refused of [false, true]) {
+  test(`R48 block times: ${refused ? 'host-contention refusal' : 'run'} writes exclusive ordered times`, async () => {
+    const directory = await temporary(), c = { ...context(), directory, writeBlock: undefined };
+    let now = 0;
+    c.clock = { now: () => now, wall: () => new Date(4102444800000 + now).toISOString(), wait: async () => {} };
+    const sample = async () => { now += 1000; return { ...startSample, psi_cpu_some_avg10: refused ? 31 : 30 }; };
+    const save = async () => { now += 2000; };
+    const cell = async () => { now += 3000; return { status: 'completed' }; };
+    try {
+      await runBlock({ ...block, ordinal: 3 }, c, { prepare: async () => {}, sample, cell, save });
+      const time = JSON.parse(await io(() => readFile(resolve(directory, 'blocks/3.json'), 'utf8')));
+      assert.equal(time.ordinal, 3); assert.equal(time.n, block.n); assert.equal(time.seed, block.seed);
+      assert.equal(time.heterogeneity, block.heterogeneity); assert.equal(time.started_unix_ms, 4102444800000);
+      assert.equal(time.ended_unix_ms, 4102444800000 + now); assert.equal(time.wall_s, now / 1000);
+      assert.deepEqual(time.units, block.run_units.map((unit) => ({ id: unit.id,
+        status: refused ? 'not_run' : 'completed', wall_s: refused ? 2 : 3 })));
+      await assert.rejects(runBlock({ ...block, ordinal: 3 }, c, { prepare: async () => {}, sample, cell, save }), { code: 'block_time' });
+    } finally { await io(() => rm(directory, { recursive: true })); }
+  });
+}
+for (const preflightFails of [false, true]) {
+  test(`R48 profile shard: ${preflightFails ? 'preflight refusal' : 'run'} retains only selected blocks`, async () => {
+    const parent = await temporary(), out = resolve(parent, 'run'), frozen = { ...config, lambda_pods_s: [20, 50, 90] };
+    const executed = [], c = context(), selection = { kind: 'shard', index: 2 };
+    try {
+      const result = await runProfile({ profile: 'development', out, selection }, {
+        load: async () => frozen, sources: async (dir) => writeExclusive(resolve(dir, 'source-manifest.json'), '[]'),
+        binaries: async () => { if (preflightFails) throw new HarnessError('arm_binary_mismatch', 'fixture'); return armBinaries; },
+        pins: async () => [], runner: async () => assert.fail('no VM'), clock: c.clock, sample: c.sample,
+        blockRunner: async (planned) => executed.push(planned.ordinal),
+      });
+      assert.deepEqual(result.receipt.selection.ordinals, [12, 13, 14, 15, 16, 17]);
+      assert.equal(result.receipt.selection.shard_blocks, 6); assert.equal(result.receipt.selection.shard_count, 4);
+      assert.equal(result.receipt.selection.kind, 'shard'); assert.equal(result.receipt.selection.index, 2);
+      assert.equal(result.receipt.selection.n, null);
+      const { planSha256 } = await import('./plan.mjs');
+      assert.equal(result.receipt.selection.plan_sha256, planSha256(frozen, 'development'));
+      if (preflightFails) {
+        assert.equal(result.outputs.length, 720); assert.ok(result.outputs.every((row) => row.status === 'not_run'));
+        assert.ok(result.outputs.every((row) => row.cell.n === frozen.grid.node_counts[2]));
+        assert.deepEqual(executed, []);
+      } else assert.deepEqual(executed, [12, 13, 14, 15, 16, 17]);
+    } finally { await io(() => rm(parent, { recursive: true })); }
+  });
+}
