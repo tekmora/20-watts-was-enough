@@ -161,6 +161,7 @@ async function createFixture(t) {
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(path.join(root, "public", "downloads"), { recursive: true });
   await mkdir(path.join(root, "LICENSES"));
+  await mkdir(path.join(root, "third_party", "licenses"), { recursive: true });
   await mkdir(path.join(root, "research", "disclosures"), { recursive: true });
   await mkdir(path.join(root, "tooling", "pdf-renderer"), { recursive: true });
 
@@ -179,6 +180,7 @@ async function createFixture(t) {
     writeFile(path.join(root, "THIRD_PARTY_NOTICES.txt"), "Notices fixture\n"),
     writeFile(path.join(root, "LICENSES", "CC-BY-SA-4.0.txt"), "CC fixture\n"),
     writeFile(path.join(root, "LICENSES", "OFL-1.1.txt"), "OFL fixture\n"),
+    writeFile(path.join(root, "third_party", "licenses", "package-MIT.txt"), "MIT fixture\n"),
     writeFile(path.join(root, disclosureRelativePath), fixtureDisclosure()),
     writeFile(path.join(root, "tooling", "pdf-renderer", "lock.json"), rendererLock),
   ]);
@@ -225,6 +227,7 @@ test("release preparation binds versions, the locked graph, licence material, no
     "LICENSING.md",
     "CC-BY-SA-4.0.txt",
     "OFL-1.1.txt",
+    "package-MIT.txt",
     disclosureAssetName,
     "THIRD_PARTY_NOTICES.txt",
     "sbom.spdx.json",

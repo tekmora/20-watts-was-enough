@@ -539,6 +539,29 @@ export async function verifyReleaseChecksums(assetsRoot) {
   return records;
 }
 
+// LICENSES/ holds the texts REUSE.toml names; third_party/licenses/ holds the
+// byte-exact notices of packages the project redistributes. Releases ship both.
+const licenseTextDirectories = ["LICENSES", "third_party/licenses"];
+
+async function readLicenseTexts(root, directory, bytesByPath) {
+  const licensesRoot = path.join(root, ...directory.split("/"));
+  const initialSnapshot = await directorySnapshot(licensesRoot, directory);
+  invariant(initialSnapshot.entries.length > 0, `${directory} must contain at least one licence text`);
+  invariant(
+    initialSnapshot.entries.every((entry) => entry.regular),
+    `${directory} may contain only regular files for release packaging`,
+  );
+  for (const entry of initialSnapshot.entries) {
+    const relativePath = `${directory}/${entry.name}`;
+    bytesByPath.set(relativePath, await readRegularFile(root, relativePath));
+  }
+  const finalSnapshot = await directorySnapshot(licensesRoot, directory);
+  invariant(
+    sameDirectorySnapshot(initialSnapshot, finalSnapshot),
+    `${directory} inventory changed while release inputs were read`,
+  );
+}
+
 async function loadReleaseInputs(root, version) {
   const paths = [
     "package.json",
@@ -557,23 +580,9 @@ async function loadReleaseInputs(root, version) {
     relativePath,
     await readRegularFile(root, relativePath),
   ])));
-  const licensesRoot = path.join(root, "LICENSES");
-  const initialLicenseSnapshot = await directorySnapshot(licensesRoot, "LICENSES");
-  const licenseEntries = initialLicenseSnapshot.entries;
-  invariant(licenseEntries.length > 0, "LICENSES must contain at least one licence text");
-  invariant(
-    licenseEntries.every((entry) => entry.regular),
-    "LICENSES may contain only regular files for release packaging",
-  );
-  for (const entry of licenseEntries) {
-    const relativePath = `LICENSES/${entry.name}`;
-    bytesByPath.set(relativePath, await readRegularFile(root, relativePath));
+  for (const directory of licenseTextDirectories) {
+    await readLicenseTexts(root, directory, bytesByPath);
   }
-  const finalLicenseSnapshot = await directorySnapshot(licensesRoot, "LICENSES");
-  invariant(
-    sameDirectorySnapshot(initialLicenseSnapshot, finalLicenseSnapshot),
-    "LICENSES inventory changed while release inputs were read",
-  );
   return bytesByPath;
 }
 
@@ -633,7 +642,7 @@ async function collectAssetRecords({ bytesByPath, disclosureAssetName, disclosur
     { name: "THIRD_PARTY_NOTICES.txt", bytes: bytesByPath.get("THIRD_PARTY_NOTICES.txt") },
     { name: disclosureAssetName, bytes: disclosureBytes },
     ...[...bytesByPath.entries()]
-      .filter(([relativePath]) => relativePath.startsWith("LICENSES/"))
+      .filter(([relativePath]) => licenseTextDirectories.some((directory) => relativePath.startsWith(`${directory}/`)))
       .map(([relativePath, bytes]) => ({ name: path.basename(relativePath), bytes })),
     ...await loadAdditionalAssetRecords({
       repositoryRoot: root,
