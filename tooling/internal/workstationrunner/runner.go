@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	expectedArtifactJobs         = 20
+	expectedArtifactJobs         = 21
 	maximumSuiteJobs             = 32
 	defaultConcurrency           = 4
 	maximumConcurrency           = 8

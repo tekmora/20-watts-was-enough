@@ -19,11 +19,11 @@
     "start": "vite preview --config vite.pages.config.ts",
     "check": "npm test",
     "pretest": "npm run validate:runtime",
-    "test": "npm run test:go && npm run validate:tooling && npm run validate:policy && npm run validate:topics && npm run validate:impact && npm run test:runtime && npm run test:policy && npm run test:release && npm run check:code-shape && npm run test:code-shape && npm run check:prose && npm run test:prose && npm run typecheck && npm run lint && npm run test:site-unit && npm run test:site-browser && npm run validate:translations && npm run test:translations && npm run validate:docs && npm run test:sources && npm run validate:coverage && npm run validate:plots && npm run validate:mechanism-index && npm run test:mechanism-index && npm run validate:taxonomies && npm run validate:math && npm run validate:workstation && npm run test:workstation && npm run check:test-coverage && npm run test:readiness && npm run test:research-gates && npm run build && npm run validate:site-build && npm run test:site-build",
-    "check:full-without-workstation": "npm run validate:runtime && npm run test:go && npm run validate:tooling && npm run validate:policy && npm run validate:topics && npm run validate:impact && npm run test:runtime && npm run test:policy && npm run test:release && npm run check:code-shape && npm run test:code-shape && npm run check:prose && npm run test:prose && npm run typecheck && npm run lint && npm run test:site-unit && npm run test:site-browser && npm run validate:translations && npm run test:translations && npm run validate:docs && npm run test:sources && npm run validate:coverage && npm run validate:plots && npm run validate:mechanism-index && npm run test:mechanism-index && npm run validate:taxonomies && npm run validate:math && npm run check:test-coverage && npm run test:readiness && npm run test:research-gates && npm run build && npm run validate:site-build && npm run test:site-build",
+    "test": "npm run test:go && npm run validate:tooling && npm run validate:policy && npm run validate:topics && npm run validate:impact && npm run test:runtime && npm run test:policy && npm run test:release && npm run check:code-shape && npm run test:code-shape && npm run check:prose && npm run test:prose && npm run typecheck && npm run lint && npm run test:site-unit && npm run test:site-browser && npm run validate:translations && npm run test:translations && npm run validate:docs && npm run test:sources && npm run validate:coverage && npm run validate:plots && npm run validate:mechanism-index && npm run test:mechanism-index && npm run validate:stage0-conditions && npm run test:stage0-conditions && npm run validate:taxonomies && npm run validate:math && npm run validate:workstation && npm run test:workstation && npm run check:test-coverage && npm run test:readiness && npm run test:research-gates && npm run build && npm run validate:site-build && npm run test:site-build",
+    "check:full-without-workstation": "npm run validate:runtime && npm run test:go && npm run validate:tooling && npm run validate:policy && npm run validate:topics && npm run validate:impact && npm run test:runtime && npm run test:policy && npm run test:release && npm run check:code-shape && npm run test:code-shape && npm run check:prose && npm run test:prose && npm run typecheck && npm run lint && npm run test:site-unit && npm run test:site-browser && npm run validate:translations && npm run test:translations && npm run validate:docs && npm run test:sources && npm run validate:coverage && npm run validate:plots && npm run validate:mechanism-index && npm run test:mechanism-index && npm run validate:stage0-conditions && npm run test:stage0-conditions && npm run validate:taxonomies && npm run validate:math && npm run check:test-coverage && npm run test:readiness && npm run test:research-gates && npm run build && npm run validate:site-build && npm run test:site-build",
     "check:impact-common": "npm run validate:runtime && npm run validate:policy && npm run validate:topics && npm run validate:impact && npm run test:runtime && npm run test:policy && npm run check:code-shape && npm run test:code-shape && npm run check:prose && npm run test:prose && npm run typecheck && npm run lint",
     "check:lane-release": "npm run validate:tooling && npm run test:release && npm run validate:book-pdf",
-    "check:lane-research": "npm run validate:docs && npm run test:sources && npm run validate:coverage && npm run validate:plots && npm run validate:taxonomies && npm run validate:math && npm run check:test-coverage && npm run test:readiness && npm run test:research-gates && npm run validate:mechanism-index && npm run test:mechanism-index",
+    "check:lane-research": "npm run validate:docs && npm run test:sources && npm run validate:coverage && npm run validate:plots && npm run validate:taxonomies && npm run validate:math && npm run check:test-coverage && npm run test:readiness && npm run test:research-gates && npm run validate:mechanism-index && npm run test:mechanism-index && npm run validate:stage0-conditions && npm run test:stage0-conditions",
     "check:lane-site": "npm run test:site-unit && npm run validate:translations && npm run test:translations && npm run build && npm run validate:site-build && npm run test:site-build",
     "check:lane-site-browser": "npm run test:site-browser",
     "validate:runtime": "node scripts/validate-node-runtime.mjs",
@@ -67,6 +67,7 @@
     "test:github-pages": "node scripts/run-in-loopback-netns.mjs node --test --experimental-test-isolation=none scripts/github-pages.test.mjs scripts/book-edition-surface.test.mjs scripts/language-access.test.mjs scripts/pages-base.test.mjs scripts/pages-seo.test.mjs scripts/publication-unification.test.mjs scripts/research-object-header.test.mjs scripts/translation-pages.test.mjs scripts/translation-vite-build.test.mjs && npm run build:github-pages && npm run validate:github-pages",
     "workstation:candidate-010": "node experiments/workstation/candidate-010/runner.mjs",
     "workstation:fixture-007": "node experiments/workstation/fixture-007/runner.mjs",
+    "workstation:fixture-009": "node experiments/workstation/fixture-009/runner.mjs",
     "workstation:fixture-012": "node experiments/workstation/fixture-012/runner.mjs",
     "workstation:fixture-019": "node experiments/workstation/fixture-019/runner.mjs",
     "workstation:fixture-020": "node experiments/workstation/fixture-020/runner.mjs",
@@ -79,6 +80,7 @@
     "workstation:fixture-029": "node experiments/workstation/fixture-029/suite-runner.mjs",
     "test:workstation:candidate-010": "node --test --experimental-test-isolation=none --test-concurrency=1 experiments/workstation/candidate-010/*.test.mjs",
     "test:workstation:fixture-007": "node --test --experimental-test-isolation=none experiments/workstation/fixture-007/*.test.mjs",
+    "test:workstation:fixture-009": "node --test --experimental-test-isolation=none experiments/workstation/fixture-009/*.test.mjs",
     "test:workstation:fixture-012": "node --test --experimental-test-isolation=none experiments/workstation/fixture-012/*.test.mjs",
     "test:workstation:fixture-019": "node --test --experimental-test-isolation=none --test-concurrency=1 experiments/workstation/fixture-019/*.test.mjs",
     "test:workstation:fixture-020": "node --test --experimental-test-isolation=none experiments/workstation/fixture-020/*.test.mjs",
@@ -119,7 +121,10 @@
     "check:test-coverage": "node scripts/audit-test-coverage.mjs --check",
     "generate:mechanism-index": "node scripts/generate-mechanism-index.mjs",
     "validate:mechanism-index": "node scripts/generate-mechanism-index.mjs --check",
-    "test:mechanism-index": "node --test --experimental-test-isolation=none scripts/lib/research-ledger.test.mjs scripts/generate-mechanism-index.test.mjs"
+    "test:mechanism-index": "node --test --experimental-test-isolation=none scripts/lib/research-ledger.test.mjs scripts/generate-mechanism-index.test.mjs",
+    "generate:stage0-conditions": "node scripts/generate-stage0-conditions.mjs",
+    "validate:stage0-conditions": "node scripts/generate-stage0-conditions.mjs --check",
+    "test:stage0-conditions": "node --test --experimental-test-isolation=none scripts/generate-stage0-conditions.test.mjs"
   },
   "dependencies": {
     "github-slugger": "2.0.0",
@@ -146,7 +151,7 @@
       "katex": "$katex"
     },
     "@typescript-eslint/typescript-estree": {
-      "minimatch": "11.0.1"
+      "minimatch": "11.0.10"
     }
   },
   "devDependencies": {

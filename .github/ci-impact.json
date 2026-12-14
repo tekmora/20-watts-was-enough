@@ -106,6 +106,15 @@
       ]
     },
     {
+      "id": "global-dated-exceptions",
+      "paths": [
+        "scripts/dated-exceptions.json"
+      ],
+      "lanes": [
+        "full"
+      ]
+    },
+    {
       "id": "global-file-identity",
       "paths": [
         "tooling/internal/fileidentity/**"
@@ -600,6 +609,26 @@
         "research",
         "site",
         "workstation-fixture-007"
+      ]
+    },
+    {
+      "id": "workstation-fixture-009",
+      "paths": [
+        "experiments/workstation/fixture-009/**"
+      ],
+      "lanes": [
+        "workstation-fixture-009"
+      ]
+    },
+    {
+      "id": "workstation-fixture-009-manifest",
+      "paths": [
+        "experiments/workstation/manifests/fixture-009.json"
+      ],
+      "lanes": [
+        "research",
+        "site",
+        "workstation-fixture-009"
       ]
     },
     {

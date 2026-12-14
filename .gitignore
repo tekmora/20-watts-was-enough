@@ -25,6 +25,8 @@ dist-github-pages/
 public/repository-files/
 .vite/
 experiments/workstation/runs/
+# The F-009 containment test's temporary base directly below the root.
+/..fixture-009-base-*/
 experiments/workstation/fixture-012/configs/*.local.json
 *.tsbuildinfo
 .next/
