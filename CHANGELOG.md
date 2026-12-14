@@ -45,6 +45,10 @@ the exact diff; this file records why the project changed.
   `TestNoUnboundedFileReads` refuses every use of `os.ReadFile` below
   `tooling/`, as a call or as a value.
 
+- Require Node.js 26.15.0 instead of 26.13.0 in the workstation runtime
+  policy, the fixture manifests and images, the CI and release image checks,
+  and the contributor guide.
+
 - `TestPrivateCommandDependencyClosures` gives each `go list` subtest its own
   30 s deadline and names that deadline when it ends the run. Both subtests
   used to share one 30 s context, and `os/exec` reports a deadline kill only as

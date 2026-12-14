@@ -5,7 +5,7 @@
   "source_ref": "main",
   "source_revision": null,
   "pdf": "public/downloads/20-watts-was-enough-full-concept-book.pdf",
-  "source_digest": "88f00eadd55976fac41bf9506f12f96034d0b60d0a064f576edd3bfe1f3e15e1",
+  "source_digest": "13a1fd56a0d444e8cde2957a3c89a51572271139015397cb1475485f8d8f25ea",
   "source_files": [
     "app/book-content.ts",
     "app/components/book-edition.tsx",
@@ -327,7 +327,6 @@
     "tooling/go.sum",
     "tooling/internal/boundedexec/boundedexec.go",
     "tooling/internal/boundedexec/process_group_unix.go",
-    "tooling/internal/boundedfile/boundedfile.go",
     "tooling/internal/buildinfo/buildinfo.go",
     "tooling/internal/ciplancli/cli.go",
     "tooling/internal/clrscontext/context.go",

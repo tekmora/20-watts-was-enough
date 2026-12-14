@@ -80,7 +80,7 @@
     {
       "role": "node-runtime-policy",
       "path": "../lib/node-runtime-policy.mjs",
-      "sha256_exact_bytes": "a982bd62b2ec9e9aa4fb1ebaed672903eeca0de8255476fae1e9d79353e72e9e"
+      "sha256_exact_bytes": "4d66ed61a3653d9dcf20d5d0ff588e6697c7a6652c34c8cc17c009e27e13db50"
     },
     {
       "role": "population-contract",

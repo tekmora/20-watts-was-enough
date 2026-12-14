@@ -1,4 +1,4 @@
-FROM node:26.13.0-trixie-slim@sha256:5adad64f9a1fca2d51972caa65983634c8a774eb300d72b20f7f2a0f60368072
+FROM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818
 
 ARG EXPERIMENT_ARTIFACT
 ARG IMAGE_NAME=ghcr.io/cordanallm/20-watts-was-enough-fixture-007
@@ -42,7 +42,7 @@ COPY . /workspace/
 
 RUN set -eu; \
     test "${EXPERIMENT_ARTIFACT}" = "fixture-007"; \
-    test "$(node --version)" = "v26.13.0"; \
+    test "$(node --version)" = "v26.15.0"; \
     rm -r /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx; \
     printf '%s\n' "${IMAGE_NAME}" > /tmp/image-name; \
     grep -Eq '^[a-z0-9][a-z0-9._/-]{0,199}$' /tmp/image-name; \
