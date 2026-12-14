@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 const workflowPath = "../../../.github/workflows/soak.yml"
@@ -31,7 +33,7 @@ var (
 // duration and its test timeout inside the bounds Requested enforces, so a
 // drifted value fails here instead of on the weekly run.
 func TestWorkflowDurationsFitBounds(t *testing.T) {
-	body, err := os.ReadFile(workflowPath)
+	body, err := boundedfile.Read(workflowPath, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +70,7 @@ func TestWorkflowDurationsRejectDrift(t *testing.T) {
 // exactly the reports produced by every consumer soak test.
 func TestWorkflowRequiresEveryReport(t *testing.T) {
 	reports := collectConsumerReports(t)
-	body, err := os.ReadFile(workflowPath)
+	body, err := boundedfile.Read(workflowPath, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +125,7 @@ func TestWorkflowReportStepRejectsMissingOrEmptyReport(t *testing.T) {
 		t.Skipf("workflow report step requires bash: %v", err)
 	}
 	reports := collectConsumerReports(t)
-	body, err := os.ReadFile(workflowPath)
+	body, err := boundedfile.Read(workflowPath, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

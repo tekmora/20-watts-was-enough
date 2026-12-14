@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/ciplan"
 )
 
@@ -162,7 +163,7 @@ func planFixture(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
-	body, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "ci-impact.json"))
+	body, err := boundedfile.Read(filepath.Join("..", "..", "..", ".github", "ci-impact.json"), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

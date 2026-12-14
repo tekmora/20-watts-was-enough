@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/strictjson"
 )
 
@@ -33,7 +34,7 @@ func readDatedExceptions(root, relative string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("dated exceptions: %w", err)
 	}
-	body, err := readBoundedMermaidFile(path, maximumDatedExceptionsBytes)
+	body, err := boundedfile.Read(path, maximumDatedExceptionsBytes)
 	if err != nil {
 		return nil, fmt.Errorf("dated exceptions: %w", err)
 	}

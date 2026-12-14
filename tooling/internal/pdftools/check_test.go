@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func TestCheckAcceptsCommittedAuthority(t *testing.T) {
@@ -268,7 +270,7 @@ func copyAuthority(t *testing.T) string {
 		"tooling/pdf-tools/upstream/wolfi-poppler.yaml",
 	}
 	for _, relative := range files {
-		body, err := os.ReadFile(filepath.Join(source, filepath.FromSlash(relative)))
+		body, err := boundedfile.Read(filepath.Join(source, filepath.FromSlash(relative)), boundedfile.RepositoryFileLimit)
 		if err != nil {
 			t.Fatal(err)
 		}

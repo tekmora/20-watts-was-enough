@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func TestRendererProofSelectionKeepsTheRenderGate(t *testing.T) {
@@ -48,7 +50,7 @@ func TestRendererProofSelectionKeepsTheRenderGate(t *testing.T) {
 func TestRenderFreeBookSourcesSelectTheIndependentBuildProof(t *testing.T) {
 	t.Parallel()
 	root := filepath.Clean(filepath.Join("..", "..", ".."))
-	body, err := os.ReadFile(filepath.Join(root, "scripts", "book-render-free-sources.json"))
+	body, err := boundedfile.Read(filepath.Join(root, "scripts", "book-render-free-sources.json"), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

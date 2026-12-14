@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 // linkException admits one broken link in one file that the Praetor engine
@@ -133,6 +135,10 @@ func isRenderedSkillCopy(root, relative string, content []byte) bool {
 	if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(content)) {
 		return false
 	}
-	original, err := os.ReadFile(canonical) //#nosec G304 -- canonical skill path within repository root verified regular file
+	if len(content) == 0 {
+		// The size comparison above already proves the canonical file is empty too.
+		return true
+	}
+	original, err := boundedfile.Read(canonical, int64(len(content)))
 	return err == nil && bytes.Equal(original, content)
 }

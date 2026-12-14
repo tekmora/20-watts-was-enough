@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func TestMain(testingMain *testing.M) {
@@ -260,7 +262,7 @@ func TestProductionJobsUseTheCompleteClosedCatalogue(t *testing.T) {
 	}
 
 	root := filepath.Clean(filepath.Join("..", "..", ".."))
-	body, err := os.ReadFile(filepath.Join(root, "package.json"))
+	body, err := boundedfile.Read(filepath.Join(root, "package.json"), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

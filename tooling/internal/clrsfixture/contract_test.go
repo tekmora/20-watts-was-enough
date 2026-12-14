@@ -2,12 +2,13 @@ package clrsfixture
 
 import (
 	"bytes"
-	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 const expectedContractIdentity = "sha256:cc14fce405e8fa7d4719f1fc906e28d5e4b73235085c8f0722795efded2891a8"
@@ -142,7 +143,7 @@ func trackedGenerationContractBytes(t *testing.T) []byte {
 	if !ok {
 		t.Fatal("locate generation contract test")
 	}
-	body, err := os.ReadFile(filepath.Join(filepath.Dir(filename), "..", "..", "clrs-generator", "contract.json"))
+	body, err := boundedfile.Read(filepath.Join(filepath.Dir(filename), "..", "..", "clrs-generator", "contract.json"), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatalf("read tracked generation contract: %v", err)
 	}

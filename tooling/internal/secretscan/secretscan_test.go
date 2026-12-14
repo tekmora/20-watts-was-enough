@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 type call struct {
@@ -137,7 +139,7 @@ func TestWithoutVariablesDropsOnlyTheNamedEntries(t *testing.T) {
 }
 
 func TestToolsModulePinsGitleaks(t *testing.T) {
-	content, err := os.ReadFile(filepath.Join("..", "..", "tools", "go.mod"))
+	content, err := boundedfile.Read(filepath.Join("..", "..", "tools", "go.mod"), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

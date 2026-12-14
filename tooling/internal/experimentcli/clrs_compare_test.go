@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/clrsfixture"
 )
 
@@ -92,7 +93,7 @@ func cliComparisonFixture(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	for _, name := range []string{"upstream.json", "contract.json"} {
-		body, err := os.ReadFile(filepath.Join("..", "..", "clrs-generator", name))
+		body, err := boundedfile.Read(filepath.Join("..", "..", "clrs-generator", name), boundedfile.RepositoryFileLimit)
 		if err != nil {
 			t.Fatal(err)
 		}
