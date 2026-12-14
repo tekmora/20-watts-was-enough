@@ -38,14 +38,15 @@ func Uniform(rng BoundedSource, n, d int) ([]int, error) {
 		return index
 	}
 	for i := range d {
-		draw, err := rng.Bounded(uint64(n - i))
+		bound := uint64(n - i) //#nosec G115 -- dimensions gives 1 <= d <= n and i < d, so n-i >= 1
+		draw, err := rng.Bounded(bound)
 		if err != nil {
 			return nil, fmt.Errorf("uniform sample draw %d: %w", i, err)
 		}
-		if draw >= uint64(n-i) {
+		if draw >= bound {
 			return nil, fmt.Errorf("uniform sample draw %d: source exceeded bound", i)
 		}
-		j := i + int(draw)
+		j := i + int(draw) //#nosec G115 -- draw < bound = n-i <= MaxNodes is checked just above
 		result = append(result, at(j))
 		swaps[j] = at(i)
 		delete(swaps, i)

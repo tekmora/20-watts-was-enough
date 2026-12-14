@@ -34,7 +34,15 @@ func (c *counts) snapshot() Snapshot {
 func (c *counts) occupancy(n int) {
 	c.queueMu.Lock()
 	defer c.queueMu.Unlock()
-	c.queueMax.Store(max(c.queueMax.Load(), uint64(n)))
+	c.queueMax.Store(max(c.queueMax.Load(), byteCount(n)))
+}
+
+// byteCount converts an io byte or queue count to uint64; a negative count, which the io contracts exclude, counts 0.
+func byteCount(n int) uint64 {
+	if n < 0 {
+		return 0
+	}
+	return uint64(n)
 }
 
 // Stop records why and when the process stopped.
@@ -74,7 +82,7 @@ func WriteCounters(path string, record Record) error {
 	if err != nil {
 		return fmt.Errorf("runner counters encode: %w", err)
 	}
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600) //#nosec G304 -- absolute path checked above; O_EXCL refuses any existing file, so nothing is read or overwritten
 	if err != nil {
 		return fmt.Errorf("runner counters create: %w", err)
 	}

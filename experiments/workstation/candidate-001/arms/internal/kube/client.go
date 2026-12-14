@@ -101,9 +101,17 @@ type countBody struct {
 
 func (b *countBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
-	b.count.Add(uint64(n))
+	b.count.Add(byteCount(n))
 	// R30(b): client-go compares this error by identity (IsProbableEOF); do not wrap.
 	return n, err
+}
+
+// byteCount converts an io byte or queue count to uint64; a negative count, which the io contracts exclude, counts 0.
+func byteCount(n int) uint64 {
+	if n < 0 {
+		return 0
+	}
+	return uint64(n)
 }
 
 func (b *countBody) Close() error {

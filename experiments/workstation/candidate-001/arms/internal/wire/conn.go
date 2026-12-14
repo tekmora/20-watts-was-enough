@@ -79,14 +79,14 @@ func (c *Conn) Send(msg Envelope) error {
 		return c.refuse(fmt.Errorf("body length %d", len(body)))
 	}
 	frame := make([]byte, 4+len(body))
-	binary.BigEndian.PutUint32(frame, uint32(len(body)))
+	binary.BigEndian.PutUint32(frame, uint32(len(body))) //#nosec G115 -- 1 <= len(body) <= MaxBody (65536) is checked just above
 	copy(frame[4:], body)
 	if err := c.socket.SetWriteDeadline(time.Now().Add(c.deadline)); err != nil {
 		return fmt.Errorf("wire write deadline: %w", err)
 	}
 	n, err := c.socket.Write(frame)
 	metric := c.metric(channel)
-	metric.sentBytes.Add(uint64(n))
+	metric.sentBytes.Add(byteCount(n))
 	if err != nil {
 		return errors.Join(fmt.Errorf("wire write frame: %w", err), c.Close())
 	}
@@ -101,28 +101,37 @@ func (c *Conn) Recv() (Envelope, error) {
 	defer c.readMu.Unlock()
 	body, size, err := c.readFrame()
 	if err != nil {
-		c.metric(c.channel).receivedBytes.Add(uint64(size))
+		c.metric(c.channel).receivedBytes.Add(byteCount(size))
 		return Envelope{}, err
 	}
 	var msg Envelope
 	if err := strictJSON(body, &msg); err != nil {
-		c.metric(c.channel).receivedBytes.Add(uint64(size))
+		c.metric(c.channel).receivedBytes.Add(byteCount(size))
 		return Envelope{}, c.refuse(err)
 	}
 	channel := messageChannel(msg.Type)
 	if _, err := Decode(msg); err != nil {
-		c.metric(c.channel).receivedBytes.Add(uint64(size))
+		c.metric(c.channel).receivedBytes.Add(byteCount(size))
 		return Envelope{}, c.refuse(err)
 	}
 	if !compatible(c.channel, channel) {
-		c.metric(c.channel).receivedBytes.Add(uint64(size))
+		c.metric(c.channel).receivedBytes.Add(byteCount(size))
 		return Envelope{}, c.refuse(fmt.Errorf("message outside control channel"))
 	}
 	metric := c.metric(channel)
-	metric.receivedBytes.Add(uint64(size))
+	metric.receivedBytes.Add(byteCount(size))
 	metric.received.Add(1)
 	return msg, nil
 }
+
+// byteCount converts an io byte or queue count to uint64; a negative count, which the io contracts exclude, counts 0.
+func byteCount(n int) uint64 {
+	if n < 0 {
+		return 0
+	}
+	return uint64(n)
+}
+
 func (c *Conn) readFrame() ([]byte, int, error) {
 	if err := c.socket.SetReadDeadline(time.Now().Add(c.idleDeadline)); err != nil {
 		return nil, 0, fmt.Errorf("wire read deadline: %w", err)

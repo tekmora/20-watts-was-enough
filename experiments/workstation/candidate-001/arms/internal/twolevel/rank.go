@@ -47,13 +47,13 @@ func LeastAllocated(alloc, allocated, pod res.Resources) (int64, error) {
 
 func resourceScore(alloc, used, request int64) int64 {
 	// This is requested > alloc without overflowing used+request.
-	if request > alloc || used > alloc-request {
+	if alloc <= 0 || request > alloc || used > alloc-request {
 		return 0
 	}
 	// Exact integer product/division, also safe for MaxInt64 capacities.
-	hi, lo := bits.Mul64(uint64(alloc-used-request), uint64(MaxScore))
-	score, _ := bits.Div64(hi, lo, uint64(alloc))
-	return int64(score)
+	hi, lo := bits.Mul64(uint64(alloc-used-request), uint64(MaxScore)) //#nosec G115 -- request <= alloc and used <= alloc-request above, so alloc-used-request >= 0; MaxScore = 100
+	score, _ := bits.Div64(hi, lo, uint64(alloc))                      //#nosec G115 -- alloc > 0 is checked above
+	return int64(score)                                                //#nosec G115 -- score = (alloc-used-request)*MaxScore/alloc <= MaxScore = 100
 }
 
 type scored struct {

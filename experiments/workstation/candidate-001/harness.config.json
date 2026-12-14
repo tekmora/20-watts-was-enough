@@ -516,9 +516,9 @@
     ],
     "go_sum": "3d826bf981fdda32fc776e31546d5d33302c4f2eb922a2fc2ddb81b49f62fa7c",
     "binaries": {
-      "c001-replica": "09cbef9e2f29863f9767df18ddcd644d7509268edd8db5e899d5a24495a7c233",
-      "c001-agent": "f6ed5adf73f8d99a38f0332a7624cf908b184c54ef6831da1f99b5810402064c",
-      "c001-aggregator": "1ce72216d1fa61b9aa44144792f6a904082bae7c2ea4aa2c91cda5c1c8a99bbb"
+      "c001-replica": "924e5699c882e973807ef1f85fbfbad3e38266bc3fad3d3bcdf2182a29fa513d",
+      "c001-agent": "07fafbd4423dedac6451cc8b056e76ac1bf05a68a72de743f3e562d0346d5a5c",
+      "c001-aggregator": "d69812afb4a8a6f301f9973de817f1f236fbdb2a40387fb24a6ed7eebd6098bb"
     }
   }
 }

@@ -2,6 +2,7 @@ package runner
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/cordanaLLM/20-watts-was-enough/experiments/workstation/candidate-001/arms/internal/agent"
 	"github.com/cordanaLLM/20-watts-was-enough/experiments/workstation/candidate-001/arms/internal/driver"
@@ -39,6 +40,14 @@ func (c Config) PeerLimit() int {
 	}
 }
 
+// seed32 returns the seed as the uint32 that stream labels take, refusing a seed above math.MaxUint32.
+func seed32(seed uint64) (uint32, error) {
+	if seed > math.MaxUint32 {
+		return 0, fmt.Errorf("seed %d exceeds uint32", seed)
+	}
+	return uint32(seed), nil
+}
+
 // ReplicaConfig builds the driver config from a verified, dense frozen node set.
 func (c Config) ReplicaConfig(nodes []agent.Node) (driver.ReplicaConfig, error) {
 	canonical, err := stream.ArmCanonicalID(c.TraceID, c.Scenario, c.Index)
@@ -49,7 +58,11 @@ func (c Config) ReplicaConfig(nodes []agent.Node) (driver.ReplicaConfig, error) 
 	if c.Kind == driver.ArmA2 || c.Contextual() {
 		scope = "shard"
 	}
-	label, err := stream.Label(uint32(c.Seed), c.Phase, scope, canonical)
+	seed, err := seed32(c.Seed)
+	if err != nil {
+		return driver.ReplicaConfig{}, fmt.Errorf("replica stream label: %w", err)
+	}
+	label, err := stream.Label(seed, c.Phase, scope, canonical)
 	if err != nil {
 		return driver.ReplicaConfig{}, fmt.Errorf("replica stream label: %w", err)
 	}

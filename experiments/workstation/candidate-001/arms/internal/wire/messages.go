@@ -66,7 +66,7 @@ func EncodeVersioned(v scarcity.Versioned) (VersionedCode, error) {
 	if err != nil {
 		return VersionedCode{}, fmt.Errorf("wire versioned encode: %w", err)
 	}
-	return VersionedCode{Code: code, VersionHi: uint8(v.Version >> 8), VersionLo: uint8(v.Version)}, nil
+	return VersionedCode{Code: code, VersionHi: uint8(v.Version >> 8), VersionLo: uint8(v.Version & 0xff)}, nil //#nosec G115 -- Version is uint16: v.Version >> 8 <= 0xff and the low byte is masked
 }
 func (v VersionedCode) Versioned() (scarcity.Versioned, error) {
 	code, err := scarcity.Decode(v.Code)
