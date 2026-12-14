@@ -650,14 +650,14 @@ jobs:
           fixture_007_node="$(docker run --rm --pull never --network none --read-only \
             --cap-drop ALL --security-opt no-new-privileges \
             --entrypoint node "$fixture_007" --version)"
-          if [[ "$fixture_007_node" != "v26.13.0" ]]; then
-            echo "::error::admitted Fixture 007 Node.js runtime is $fixture_007_node, want v26.13.0"
+          if [[ "$fixture_007_node" != "v26.15.0" ]]; then
+            echo "::error::admitted Fixture 007 Node.js runtime is $fixture_007_node, want v26.15.0"
             exit 1
           fi
           docker run --rm --pull never --network none --read-only \
             --cap-drop ALL --security-opt no-new-privileges \
             --entrypoint sh "$fixture_019" -c \
-            'test "$(node --version)" = "v26.13.0" && test "$(python --version)" = "Python 3.15.2" && python -c "import numpy; assert numpy.__version__ == \"2.5.4\""'
+            'test "$(node --version)" = "v26.15.0" && test "$(python --version)" = "Python 3.15.2" && python -c "import numpy; assert numpy.__version__ == \"2.5.4\""'
           volume_007="20w-release-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-007"
           volume_019="20w-release-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-019"
           docker volume create "$volume_007"
