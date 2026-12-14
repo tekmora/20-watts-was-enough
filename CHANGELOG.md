@@ -495,6 +495,10 @@ the exact diff; this file records why the project changed.
 
 ### Fixed
 
+- The research-watch publisher takes its target from the checkout's `origin`
+  so scheduled runs follow the fork or renamed organisation. Failure messages
+  now distinguish errors before publication from failures during GitHub writes
+  and name a missing `--repo` or `--token-file` value.
 - The held-pipe image-proof subprocess test starts its 200 ms cancellation
   deadline once the helper confirms that its grandchild runs, instead of at
   the call. Start-up of the two test binaries has its own 10 s bound, so host
