@@ -289,7 +289,7 @@ func TestSourceEntriesPinnedArchive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, err := boundedfile.Read(archivePath, boundedfile.RepositoryFileLimit)
+	body, err := boundedfile.Read(archivePath, sourceArchiveBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
