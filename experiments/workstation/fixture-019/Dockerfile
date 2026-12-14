@@ -67,7 +67,7 @@ RUN set -eu; \
     python -m pip install --no-deps --require-hashes -r requirements-ci.txt; \
     python -m pip uninstall --yes pip; \
     ln -sf libatomic.so.1.2.0 /usr/lib/x86_64-linux-gnu/libatomic.so.1; \
-    test "$(node --version)" = "v26.13.0"; \
+    test "$(node --version)" = "v26.15.0"; \
     test "$(python --version)" = "Python 3.15.2"; \
     python -c 'import numpy; assert numpy.__version__ == "2.5.4"'; \
     groupadd --gid 1000 experiment; \

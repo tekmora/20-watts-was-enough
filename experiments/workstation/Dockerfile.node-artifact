@@ -42,7 +42,7 @@ COPY . /workspace/
 
 RUN set -eu; \
     test "${EXPERIMENT_ARTIFACT}" = "fixture-007"; \
-    test "$(node --version)" = "v26.13.0"; \
+    test "$(node --version)" = "v26.15.0"; \
     rm -r /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx; \
     printf '%s\n' "${IMAGE_NAME}" > /tmp/image-name; \
     grep -Eq '^[a-z0-9][a-z0-9._/-]{0,199}$' /tmp/image-name; \

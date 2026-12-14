@@ -29,7 +29,7 @@ assignment exactly.
 
 A v0.3.0 or later release whose source contains and passes the release workflow
 publishes the scoped Linux `amd64` image at
-`ghcr.io/cordanallm/20-watts-was-enough-fixture-019`. It binds Node.js 26.13.0,
+`ghcr.io/cordanallm/20-watts-was-enough-fixture-019`. It binds Node.js 26.15.0,
 CPython 3.15.2 and NumPy 2.5.4 for this fixture only at this source revision;
 an earlier release binds the versions in its own
 `python-environment.lock.json`. The Go packager gives the
