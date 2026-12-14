@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 var relativeModuleSpecifier = regexp.MustCompile(`(?:\bfrom|\bimport)\s*\(?\s*"(\.{1,2}/[^"]+)"`)
@@ -74,7 +76,7 @@ func missingModuleImports(t *testing.T, repositoryRoot string, files []string) [
 		if !strings.HasSuffix(file, ".mjs") {
 			continue
 		}
-		body, err := os.ReadFile(filepath.Join(repositoryRoot, filepath.FromSlash(file)))
+		body, err := boundedfile.Read(filepath.Join(repositoryRoot, filepath.FromSlash(file)), boundedfile.RepositoryFileLimit)
 		if err != nil {
 			t.Fatalf("read %s: %v", file, err)
 		}

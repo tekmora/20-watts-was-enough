@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func TestLoadedImageInvalidInputsHaveNoDockerOrOutput(t *testing.T) {
@@ -112,7 +114,7 @@ func TestLoadedImagePendingPublicationRechecksCancellationAndFiles(t *testing.T)
 			}
 			report, err := prepareGeneratorLoadedImage(ctx, options, fake.execute, hook)
 			assertLoadedImageFailure(t, report, err)
-			body, readErr := os.ReadFile(filepath.Join(options.OutputDirectory, "receipt.json"))
+			body, readErr := boundedfile.Read(filepath.Join(options.OutputDirectory, "receipt.json"), boundedfile.RepositoryFileLimit)
 			var receipt GeneratorLoadedImageReport
 			if readErr != nil || json.Unmarshal(body, &receipt) != nil || receipt.State != "incomplete" || receipt.Error == "" {
 				t.Fatalf("final failure receipt: %q %v", body, readErr)

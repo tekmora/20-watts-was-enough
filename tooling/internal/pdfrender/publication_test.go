@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func TestPublicationBackupCleanupCoversPreflightFailure(t *testing.T) {
@@ -39,7 +41,7 @@ func TestPublicationBackupCleanupCoversPreflightFailure(t *testing.T) {
 	if len(backups) != 0 {
 		t.Fatalf("preflight failure retained backups: %v", backups)
 	}
-	observed, err := os.ReadFile(destinations[0])
+	observed, err := boundedfile.Read(destinations[0], boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

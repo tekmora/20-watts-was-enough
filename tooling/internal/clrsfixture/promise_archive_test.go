@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 type promiseTestTarMember struct {
@@ -365,7 +367,7 @@ func promiseTestSource(t *testing.T) ([]promiseTestTarMember, GeneratorWheelSour
 
 func promiseTestLicense(t *testing.T) []byte {
 	t.Helper()
-	body, err := os.ReadFile(filepath.Join(trackedRepositoryRoot(t), promiseLicensePath))
+	body, err := boundedfile.Read(filepath.Join(trackedRepositoryRoot(t), promiseLicensePath), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

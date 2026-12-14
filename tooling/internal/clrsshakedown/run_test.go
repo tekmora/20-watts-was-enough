@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/specialistcontrol"
 )
 
@@ -92,7 +93,7 @@ func TestRunFailureAndCancellationRetainPartialJournal(t *testing.T) {
 			t.Fatalf("cancellation lost: %v", err)
 		}
 		var retained Report
-		body, readErr := os.ReadFile(filepath.Join(options.OutputDirectory, "receipt.json"))
+		body, readErr := boundedfile.Read(filepath.Join(options.OutputDirectory, "receipt.json"), boundedfile.RepositoryFileLimit)
 		if readErr != nil || json.Unmarshal(body, &retained) != nil || retained.State != "incomplete" || len(retained.Events) != 4 {
 			t.Fatalf("partial receipt missing: %s %v", body, readErr)
 		}
@@ -107,7 +108,7 @@ func assertTerminalWindow(t *testing.T, directory string, report Report, want ti
 	t.Helper()
 	terminals := 0
 	for _, artifact := range report.Events {
-		body, err := os.ReadFile(filepath.Join(directory, artifact.Path))
+		body, err := boundedfile.Read(filepath.Join(directory, artifact.Path), boundedfile.RepositoryFileLimit)
 		var e event
 		if err != nil || json.Unmarshal(body, &e) != nil {
 			t.Fatalf("event %s unreadable: %v", artifact.Path, err)
@@ -135,7 +136,7 @@ func TestRunRejectsZeroOrNegativeBudget(t *testing.T) {
 			t.Fatalf("invalid budget %v accepted: %+v %v", invalidBudget, report, err)
 		}
 		var retained Report
-		body, readErr := os.ReadFile(filepath.Join(options.OutputDirectory, "receipt.json"))
+		body, readErr := boundedfile.Read(filepath.Join(options.OutputDirectory, "receipt.json"), boundedfile.RepositoryFileLimit)
 		if readErr != nil || json.Unmarshal(body, &retained) != nil || retained.State != "incomplete" {
 			t.Fatalf("retained receipt missing or not incomplete for budget %v: %s %v", invalidBudget, body, readErr)
 		}
@@ -157,7 +158,7 @@ func TestRunElapsedBudgetRetainsIncompleteReceiptAndJournal(t *testing.T) {
 		t.Fatalf("elapsed budget retained no events: %+v", report)
 	}
 	var retained Report
-	body, readErr := os.ReadFile(filepath.Join(options.OutputDirectory, "receipt.json"))
+	body, readErr := boundedfile.Read(filepath.Join(options.OutputDirectory, "receipt.json"), boundedfile.RepositoryFileLimit)
 	if readErr != nil || json.Unmarshal(body, &retained) != nil || retained.State != "incomplete" || len(retained.Events) != len(report.Events) {
 		t.Fatalf("incomplete receipt missing or event count differs: %s %v", body, readErr)
 	}
@@ -213,7 +214,7 @@ func TestInputMutationDuringRunInvalidatesCompletedWork(t *testing.T) {
 		report, err = run(context.Background(), options, func(bound *boundInputs, _ *journal) {
 			changedPath = bound.tree.Files[0].Path
 			path := filepath.Join(options.DatasetDirectory, changedPath)
-			body, err := os.ReadFile(path)
+			body, err := boundedfile.Read(path, boundedfile.RepositoryFileLimit)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 type cacheFixtureExecutor struct {
@@ -54,7 +56,7 @@ func TestRendererCacheColdWarmAndIndependentBuildProof(t *testing.T) {
 		t.Fatalf("cold proof did not build once and render twice: %+v", coldBuilds)
 	}
 	identityPath := filepath.Join(configuration.RepositoryRoot, RendererCacheDirectory, "identity.json")
-	before, err := os.ReadFile(identityPath)
+	before, err := boundedfile.Read(identityPath, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +90,7 @@ func TestRendererCacheColdWarmAndIndependentBuildProof(t *testing.T) {
 			}
 		}
 	}
-	after, err := os.ReadFile(identityPath)
+	after, err := boundedfile.Read(identityPath, boundedfile.RepositoryFileLimit)
 	if err != nil || !bytes.Equal(before, after) {
 		t.Fatal("existing cache was overwritten")
 	}
@@ -146,7 +148,7 @@ func TestRendererCacheRejectsWrongSeedImageBeforeRendering(t *testing.T) {
 		t.Fatal(err)
 	}
 	identityPath := filepath.Join(configuration.RepositoryRoot, RendererCacheDirectory, "identity.json")
-	body, err := os.ReadFile(identityPath)
+	body, err := boundedfile.Read(identityPath, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

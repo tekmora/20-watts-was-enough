@@ -24,7 +24,7 @@ func fakeRunner(calls *[]call, canary, scan func() (int, []byte, error)) Runner 
 			return scan()
 		}
 		for name, content := range canaryFiles {
-			got, err := os.ReadFile(filepath.Join(target, name))
+			got, err := boundedfile.Read(filepath.Join(target, name), boundedfile.RepositoryFileLimit)
 			if err != nil || string(got) != content {
 				return 0, nil, errors.New("planted module not written: " + name)
 			}

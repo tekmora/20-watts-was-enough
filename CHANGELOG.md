@@ -40,11 +40,10 @@ the exact diff; this file records why the project changed.
 
 ### Changed
 
-- The tooling module reads repository files through one size-limited reader,
-  `tooling/internal/boundedfile`, instead of `os.ReadFile`, and
-  `TestNoUnboundedRepositoryFileReads` refuses a new unbounded read: any
-  `os.ReadFile` in non-test code, and any test read of a path that climbs out
-  of its package directory, including one named by a constant or variable.
+- The tooling module reads files through one size-limited reader,
+  `tooling/internal/boundedfile`, instead of `os.ReadFile`, in tests too.
+  `TestNoUnboundedFileReads` refuses every use of `os.ReadFile` below
+  `tooling/`, as a call or as a value.
 
 - `TestPrivateCommandDependencyClosures` gives each `go list` subtest its own
   30 s deadline and names that deadline when it ends the run. Both subtests

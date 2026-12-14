@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 const installedTestPackage = "node_modules/katex"
@@ -79,7 +81,7 @@ func writeDependencyBytes(t *testing.T, root, relative string, body []byte) {
 
 func mutateDependencyFile(t *testing.T, root, relative, old, replacement string) {
 	t.Helper()
-	body, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(relative)))
+	body, err := boundedfile.Read(filepath.Join(root, filepath.FromSlash(relative)), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

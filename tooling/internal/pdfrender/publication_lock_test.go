@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func publicationLockFixture(t *testing.T, body string) (string, string) {
@@ -48,7 +50,7 @@ func TestPublicationLockRecoversALockWhoseOwnerExited(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stale lock was not recovered: %v", err)
 	}
-	body, err := os.ReadFile(lockPath)
+	body, err := boundedfile.Read(lockPath, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +88,7 @@ func TestPublicationLockKeepsEveryLockItCannotProveStale(t *testing.T) {
 			if !strings.Contains(err.Error(), "already locked") {
 				t.Fatalf("acquirePublicationLock() error = %v", err)
 			}
-			kept, readErr := os.ReadFile(lockPath)
+			kept, readErr := boundedfile.Read(lockPath, boundedfile.RepositoryFileLimit)
 			if readErr != nil || string(kept) != body {
 				t.Fatalf("kept lock changed: %q, %v", kept, readErr)
 			}

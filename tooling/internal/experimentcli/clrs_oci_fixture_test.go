@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/clrsfixture"
 )
 
@@ -34,7 +35,7 @@ func TestCLRSOCIEndToEndReadOnlyJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, err := os.ReadFile(filepath.Join(root, "tooling/clrs-generator/image-contract.json"))
+	body, err := boundedfile.Read(filepath.Join(root, "tooling/clrs-generator/image-contract.json"), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

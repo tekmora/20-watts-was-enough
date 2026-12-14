@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func TestCandidateSourceEntriesContainTheDeclaredClosure(t *testing.T) {
@@ -57,7 +59,7 @@ func TestCandidateSourceEntriesRejectMaintainedSourceReadRestoreRace(t *testing.
 			t.Parallel()
 			fixture := newCandidateSourceFixture(t)
 			maintainedPath := filepath.Join(fixture.authority.root, "tooling", "pdf-tools", filepath.FromSlash(relative))
-			original, err := os.ReadFile(maintainedPath)
+			original, err := boundedfile.Read(maintainedPath, boundedfile.RepositoryFileLimit)
 			if err != nil {
 				t.Fatal(err)
 			}

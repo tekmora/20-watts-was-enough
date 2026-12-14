@@ -7,7 +7,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -31,14 +30,15 @@ func TestReadFileOfExactlyLimitBytes(t *testing.T) {
 }
 
 func TestReadRefusesOneByteOverLimit(t *testing.T) {
-	body, err := Read(writeSized(t, 65), 64)
+	path := writeSized(t, 65)
+	body, err := Read(path, 64)
 	if err == nil {
 		t.Fatal("a file of limit+1 bytes was read")
 	}
 	if body != nil {
 		t.Fatalf("refused read returned %d bytes", len(body))
 	}
-	if want := "file exceeds 64 bytes"; err.Error() != want {
+	if want := "read " + path + ": file exceeds 64 bytes"; err.Error() != want {
 		t.Fatalf("error %q, want %q", err, want)
 	}
 }
@@ -57,9 +57,9 @@ func TestReadRefusesUnusableLimits(t *testing.T) {
 		maximum int64
 		want    string
 	}{
-		{"zero", 0, "read limit must be positive, got 0"},
-		{"negative", -1, "read limit must be positive, got -1"},
-		{"max-int64", math.MaxInt64, "read limit must be below math.MaxInt64"},
+		{"zero", 0, "limit must be positive, got 0"},
+		{"negative", -1, "limit must be positive, got -1"},
+		{"max-int64", math.MaxInt64, "limit must be below math.MaxInt64"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			body, err := Read(path, test.maximum)
@@ -69,8 +69,8 @@ func TestReadRefusesUnusableLimits(t *testing.T) {
 			if body != nil {
 				t.Fatalf("refused limit returned %d bytes", len(body))
 			}
-			if !strings.Contains(err.Error(), test.want) {
-				t.Fatalf("error %q, want %q", err, test.want)
+			if want := "read " + path + ": " + test.want; err.Error() != want {
+				t.Fatalf("error %q, want %q", err, want)
 			}
 		})
 	}

@@ -24,7 +24,7 @@ func fakeRunner(calls *[]call, status int, report, output string, err error) Run
 	return func(_ context.Context, toolsDir string, args []string) (int, []byte, error) {
 		*calls = append(*calls, call{toolsDir, args})
 		source := args[len(args)-1]
-		content, readErr := os.ReadFile(filepath.Join(source, CanaryFile))
+		content, readErr := boundedfile.Read(filepath.Join(source, CanaryFile), boundedfile.RepositoryFileLimit)
 		if readErr != nil || !strings.Contains(string(content), canaryToken()) {
 			return 0, nil, errors.New("planted secret not written")
 		}

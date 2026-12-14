@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func TestTrackedGeneratorWheelhouseManifestLocksEveryRuntimePackage(t *testing.T) {
@@ -442,7 +444,7 @@ func TestWriteNewGeneratorWheelhouseManifestAnchorsParentAndPreservesReplacement
 		if _, statErr := os.Lstat(output); !os.IsNotExist(statErr) {
 			t.Fatalf("failed write populated replacement parent %s: %v", output, statErr)
 		}
-		retained, readErr := os.ReadFile(filepath.Join(parked, "candidate.json"))
+		retained, readErr := boundedfile.Read(filepath.Join(parked, "candidate.json"), boundedfile.RepositoryFileLimit)
 		if readErr != nil || !bytes.Equal(retained, body) {
 			t.Fatalf("failed write did not retain its anchored candidate: %q, %v", retained, readErr)
 		}
@@ -461,7 +463,7 @@ func TestWriteNewGeneratorWheelhouseManifestAnchorsParentAndPreservesReplacement
 		if err == nil || !strings.Contains(err.Error(), "not the expected regular file") || !strings.Contains(err.Error(), "was left untouched") {
 			t.Fatalf("write after name replacement error = %v", err)
 		}
-		retained, readErr := os.ReadFile(output)
+		retained, readErr := boundedfile.Read(output, boundedfile.RepositoryFileLimit)
 		if readErr != nil || !bytes.Equal(retained, replacement) {
 			t.Fatalf("replacement was not preserved: %q, %v", retained, readErr)
 		}
@@ -477,7 +479,7 @@ func TestWriteNewGeneratorWheelhouseManifestAnchorsParentAndPreservesReplacement
 		if err == nil || !strings.Contains(err.Error(), "bytes do not match") || !strings.Contains(err.Error(), "was left untouched") {
 			t.Fatalf("write after same-inode byte replacement error = %v", err)
 		}
-		retained, readErr := os.ReadFile(output)
+		retained, readErr := boundedfile.Read(output, boundedfile.RepositoryFileLimit)
 		if readErr != nil || !bytes.Equal(retained, replacement) {
 			t.Fatalf("same-inode replacement was not preserved: %q, %v", retained, readErr)
 		}

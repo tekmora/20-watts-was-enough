@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func TestContainerRejectsWrongImageOrWritableMountBeforeStart(t *testing.T) {
@@ -79,7 +81,7 @@ func TestContainerRunsThenChecksExactFrozenBundleWithHostWrittenWitness(t *testi
 			}
 		}
 	}
-	body, err := os.ReadFile(filepath.Join(report.OutputDirectory, "witness", "receipt.json"))
+	body, err := boundedfile.Read(filepath.Join(report.OutputDirectory, "witness", "receipt.json"), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

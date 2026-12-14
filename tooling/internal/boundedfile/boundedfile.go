@@ -3,7 +3,6 @@
 package boundedfile
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -11,7 +10,7 @@ import (
 )
 
 // RepositoryFileLimit is the byte limit for reading a tracked repository file
-// in tests and in checks that name no tighter limit of their own.
+// or a small generated one in code that names no tighter limit of its own.
 const RepositoryFileLimit int64 = 4 << 20
 
 // Read returns the content of filename. It refuses a file of more than maximum
@@ -20,10 +19,10 @@ const RepositoryFileLimit int64 = 4 << 20
 // refused by name.
 func Read(filename string, maximum int64) (body []byte, returnedErr error) {
 	if maximum <= 0 {
-		return nil, fmt.Errorf("read limit must be positive, got %d", maximum)
+		return nil, fmt.Errorf("read %s: limit must be positive, got %d", filename, maximum)
 	}
 	if maximum == math.MaxInt64 {
-		return nil, errors.New("read limit must be below math.MaxInt64")
+		return nil, fmt.Errorf("read %s: limit must be below math.MaxInt64", filename)
 	}
 	file, err := os.Open(filename) //#nosec G304 -- callers pass repository paths they validated; the read is bounded by maximum
 	if err != nil {
@@ -39,7 +38,7 @@ func Read(filename string, maximum int64) (body []byte, returnedErr error) {
 		return nil, err
 	}
 	if int64(len(body)) > maximum {
-		return nil, fmt.Errorf("file exceeds %d bytes", maximum)
+		return nil, fmt.Errorf("read %s: file exceeds %d bytes", filename, maximum)
 	}
 	return body, nil
 }

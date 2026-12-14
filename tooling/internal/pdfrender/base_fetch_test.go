@@ -4,13 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func TestMaximumBaseFetchDurationMatchesPolicy(t *testing.T) {
@@ -156,7 +157,7 @@ func TestBaseFetchRetrySuccess(t *testing.T) {
 		{label: "browser-environment", image: configuration.Lock.BrowserEnvironment.Image},
 	} {
 		dockerfilePath := filepath.Join(fetchRoot, target.label, "Dockerfile")
-		body, err := os.ReadFile(dockerfilePath)
+		body, err := boundedfile.Read(dockerfilePath, boundedfile.RepositoryFileLimit)
 		if err != nil {
 			t.Fatalf("read %s Dockerfile: %v", target.label, err)
 		}

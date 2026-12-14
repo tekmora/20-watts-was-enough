@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 const generationTestIdentity = "0123456789abcdef01234567"
@@ -32,7 +34,7 @@ func TestGenerationRetentionPreservesCompletedFilesOnLaterFailure(t *testing.T) 
 				pair := index / 2
 				artifact := pairs[pair][index%2]
 				file := filepath.Join(root, location, fmt.Sprintf("render-%d", pair+1), artifact.name)
-				body, readError := os.ReadFile(file)
+				body, readError := boundedfile.Read(file, boundedfile.RepositoryFileLimit)
 				if index < failedWrite-1 {
 					if readError != nil || string(body) != string(artifact.body) {
 						t.Fatalf("completed evidence file lost: %s: %q %v", file, body, readError)
@@ -60,7 +62,7 @@ func TestGenerationRetentionNeverOverwritesExistingEvidence(t *testing.T) {
 	if second != "" || !errors.Is(err, os.ErrExist) {
 		t.Fatalf("existing evidence must refuse a second write: %q %v", second, err)
 	}
-	body, err := os.ReadFile(sentinel)
+	body, err := boundedfile.Read(sentinel, boundedfile.RepositoryFileLimit)
 	if err != nil || string(body) != "existing evidence sentinel" {
 		t.Fatalf("existing evidence replaced: %q %v", body, err)
 	}

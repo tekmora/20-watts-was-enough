@@ -194,7 +194,7 @@ func TestCheckRejectsSymlinkedAuthority(t *testing.T) {
 	t.Parallel()
 	root := copyAuthority(t)
 	path := filepath.Join(root, "tooling/pdf-tools/notices/AUTHORS")
-	body, err := os.ReadFile(path)
+	body, err := boundedfile.Read(path, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +287,7 @@ func copyAuthority(t *testing.T) string {
 
 func readCanonical[T any](t *testing.T, path string, depth int, label string) T {
 	t.Helper()
-	body, err := os.ReadFile(path)
+	body, err := boundedfile.Read(path, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +335,7 @@ func removeFile(t *testing.T, path string) {
 
 func removeDeclaredLicence(t *testing.T, path string) {
 	t.Helper()
-	body, err := os.ReadFile(path)
+	body, err := boundedfile.Read(path, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +347,7 @@ func removeDeclaredLicence(t *testing.T, path string) {
 
 func changeRendererBuildxRevision(t *testing.T, path string) {
 	t.Helper()
-	body, err := os.ReadFile(path)
+	body, err := boundedfile.Read(path, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
