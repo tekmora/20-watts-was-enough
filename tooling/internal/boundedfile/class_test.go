@@ -15,10 +15,9 @@ import (
 	"testing"
 )
 
-// The class this file refuses: Go code below tooling/ that reads a file without a byte
-// limit. tooling/AGENTS.md puts finite limits on file size, and boundedfile.Read is the
-// one reader that applies one. So no Go file, test or not, refers to os.ReadFile at all:
-// the rule does not depend on which path a call is given. It does not cover
+// The scan rejects references to os.ReadFile in Go sources and tests below
+// tooling/ outside testdata directories. tooling/AGENTS.md requires finite file
+// size limits, which boundedfile.Read applies. The scan does not cover
 // io/ioutil.ReadFile or io.ReadAll on an opened file.
 const (
 	classMaximumEntries   = 5000
@@ -114,8 +113,8 @@ func listDirectory(directory string, maximum int) (entries []os.DirEntry, return
 	return entries, nil
 }
 
-// scanTree applies unboundedReads to every regular .go file below root, skipping testdata
-// directories. Directories and files alike count against maximumEntries, so a tree above
+// scanTree skips testdata directories and rejects non-regular .go sources.
+// Directories and files alike count against maximumEntries, so a tree above
 // that bound, or a Go file of more than maximumBytes, is an error and not a partial scan.
 func scanTree(root string, maximumEntries int, maximumBytes int64) ([]classFinding, error) {
 	var findings []classFinding
@@ -125,24 +124,30 @@ func scanTree(root string, maximumEntries int, maximumBytes int64) ([]classFindi
 		pending = pending[1:]
 		entries, err := listDirectory(filepath.Join(root, directory), remaining)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("scan directory %s: %w", directory, err)
 		}
 		remaining -= len(entries)
 		for _, entry := range entries {
 			relative := filepath.Join(directory, entry.Name())
-			if entry.IsDir() && entry.Name() != "testdata" {
-				pending = append(pending, relative)
-			}
-			if !entry.Type().IsRegular() || filepath.Ext(relative) != ".go" {
+			if entry.IsDir() {
+				if entry.Name() != "testdata" {
+					pending = append(pending, relative)
+				}
 				continue
+			}
+			if filepath.Ext(relative) != ".go" {
+				continue
+			}
+			if !entry.Type().IsRegular() {
+				return nil, fmt.Errorf("scan %s: Go source must be a regular file", relative)
 			}
 			source, err := Read(filepath.Join(root, relative), maximumBytes)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("read Go source %s: %w", relative, err)
 			}
 			fileFindings, err := unboundedReads(filepath.ToSlash(relative), source)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("parse Go source %s: %w", relative, err)
 			}
 			findings = append(findings, fileFindings...)
 		}
@@ -150,7 +155,6 @@ func scanTree(root string, maximumEntries int, maximumBytes int64) ([]classFindi
 	return findings, nil
 }
 
-// Every Go file below tooling/ reads files through boundedfile.Read.
 func TestNoUnboundedFileReads(t *testing.T) {
 	findings, err := scanTree(filepath.Join("..", ".."), classMaximumEntries, classMaximumFileBytes)
 	if err != nil {
@@ -233,6 +237,16 @@ func TestScanTreeFindsViolationsInOrderAndSkipsTestdata(t *testing.T) {
 }
 
 func TestScanTreeBounds(t *testing.T) {
+	t.Run("symlinked Go source", func(t *testing.T) {
+		root := writeTree(t, map[string]string{"read.src": "package p\nimport \"os\"\nvar read = os.ReadFile\n"})
+		if err := os.Symlink("read.src", filepath.Join(root, "read.go")); err != nil {
+			t.Skip(err)
+		}
+		if _, err := scanTree(root, 2, 64); err == nil || !strings.Contains(err.Error(), "read.go") {
+			t.Fatalf("scanTree() error = %v, want an error naming read.go", err)
+		}
+	})
+
 	for _, test := range []struct {
 		name    string
 		files   map[string]string
@@ -243,6 +257,7 @@ func TestScanTreeBounds(t *testing.T) {
 		{"files above the bound", map[string]string{"a.go": "package a\n", "b.go": "package a\n"}, 1, "scan budget"},
 		{"directories count", map[string]string{"a/b/c/d.txt": ""}, 3, "scan budget"},
 		{"directories at the bound", map[string]string{"a/b/c/d.txt": ""}, 4, ""},
+		{"directory ending in .go", map[string]string{"a.go/b.go": "package b\n"}, 2, ""},
 		{"oversized Go file", map[string]string{"a.go": "package a\n" + strings.Repeat("// padding\n", 100)}, 9, "a.go: file exceeds 64 bytes"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

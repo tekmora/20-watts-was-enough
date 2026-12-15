@@ -135,10 +135,6 @@ func isRenderedSkillCopy(root, relative string, content []byte) bool {
 	if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(content)) {
 		return false
 	}
-	if len(content) == 0 {
-		// The size comparison above already proves the canonical file is empty too.
-		return true
-	}
-	original, err := boundedfile.Read(canonical, int64(len(content)))
+	original, err := boundedfile.Read(canonical, int64(len(content))+1)
 	return err == nil && bytes.Equal(original, content)
 }
