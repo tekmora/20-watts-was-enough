@@ -7,6 +7,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,15 +16,15 @@ import (
 	"testing"
 )
 
-// The scan rejects references to os.ReadFile in Go sources and tests below
-// tooling/ outside testdata directories. tooling/AGENTS.md requires finite file
+// The scan requires named os imports and checks references to the package's
+// ReadFile function outside testdata. tooling/AGENTS.md requires finite file
 // size limits, which boundedfile.Read applies. The scan does not cover
 // io/ioutil.ReadFile or io.ReadAll on an opened file.
 const (
 	classMaximumEntries   = 5000
 	classMaximumFileBytes = 2 << 20
 	classDirectoryBatch   = 256
-	classMessage          = "os.ReadFile has no byte limit: use boundedfile.Read"
+	classMessage          = "import os by name and use boundedfile.Read for byte-limited reads"
 )
 
 type classFinding struct {
@@ -35,27 +36,23 @@ func (finding classFinding) String() string {
 	return fmt.Sprintf("%s:%d: %s", finding.File, finding.Line, classMessage)
 }
 
-// unboundedReads parses one source file and returns each reference to os.ReadFile, as a
-// call or as a value. The parser resolves every name declared in the file, so a name in
-// file.Unresolved is an import, a name of another package file or a predeclared one; a
-// parameter or variable called "os" is therefore not mistaken for the package.
+// unboundedReads checks selectors against unresolved package names to exclude
+// shadowing locals. Bare composite literal keys can be absent from Unresolved,
+// so a dot import itself must be reported.
 func unboundedReads(filename string, source []byte) ([]classFinding, error) {
 	fileSet := token.NewFileSet()
 	file, err := parser.ParseFile(fileSet, filename, source, 0)
 	if err != nil {
 		return nil, err
 	}
-	packageNames, dotImport := osImportNames(file)
-	imported := map[*ast.Ident]bool{}
 	var findings []classFinding
 	report := func(position token.Pos) {
 		findings = append(findings, classFinding{File: filename, Line: fileSet.Position(position).Line})
 	}
+	packageNames := osImportNames(file, report)
+	imported := map[*ast.Ident]bool{}
 	for _, name := range file.Unresolved {
 		imported[name] = slices.Contains(packageNames, name.Name)
-		if dotImport && name.Name == "ReadFile" {
-			report(name.Pos())
-		}
 	}
 	ast.Inspect(file, func(node ast.Node) bool {
 		if selector, ok := node.(*ast.SelectorExpr); ok && selector.Sel.Name == "ReadFile" {
@@ -68,9 +65,8 @@ func unboundedReads(filename string, source []byte) ([]classFinding, error) {
 	return findings, nil
 }
 
-// osImportNames returns every local name the file gives the "os" package and whether a
-// dot import puts its names into the file scope.
-func osImportNames(file *ast.File) (names []string, dotImport bool) {
+func osImportNames(file *ast.File, report func(token.Pos)) []string {
+	var names []string
 	for _, imported := range file.Imports {
 		importPath, err := strconv.Unquote(imported.Path.Value)
 		if err != nil || importPath != "os" {
@@ -79,13 +75,13 @@ func osImportNames(file *ast.File) (names []string, dotImport bool) {
 		switch {
 		case imported.Name == nil:
 			names = append(names, "os")
-		case imported.Name.Name == ".":
-			dotImport = true
-		case imported.Name.Name != "_":
+		case token.IsIdentifier(imported.Name.Name) && imported.Name.Name != "_":
 			names = append(names, imported.Name.Name)
+		default:
+			report(imported.Pos())
 		}
 	}
-	return names, dotImport
+	return names
 }
 
 // listDirectory returns the entries of directory in name order. It reads them in batches
@@ -111,6 +107,45 @@ func listDirectory(directory string, maximum int) (entries []os.DirEntry, return
 	}
 	slices.SortFunc(entries, func(left, right os.DirEntry) int { return strings.Compare(left.Name(), right.Name()) })
 	return entries, nil
+}
+
+// readGoSource verifies the current directory entry against the open file
+// and reads that same descriptor even if the path changes again.
+func readGoSource(path string, maximumBytes int64) (body []byte, returnedErr error) {
+	if maximumBytes <= 0 || maximumBytes == math.MaxInt64 {
+		return nil, fmt.Errorf("read %s: invalid byte limit %d", path, maximumBytes)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open Go source %s: %w", path, err)
+	}
+	defer func() {
+		if err := file.Close(); err != nil {
+			returnedErr = errors.Join(returnedErr, fmt.Errorf("close Go source %s: %w", path, err))
+		}
+	}()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("stat open Go source %s: %w", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("scan %s: Go source must be a regular file", path)
+	}
+	entry, err := os.Lstat(path)
+	if err != nil {
+		return nil, fmt.Errorf("lstat Go source %s: %w", path, err)
+	}
+	if !os.SameFile(info, entry) || !entry.Mode().IsRegular() {
+		return nil, fmt.Errorf("scan %s: directory entry does not match open Go source", path)
+	}
+	body, err = io.ReadAll(io.LimitReader(file, maximumBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	if int64(len(body)) > maximumBytes {
+		return nil, fmt.Errorf("read %s: file exceeds %d bytes", path, maximumBytes)
+	}
+	return body, nil
 }
 
 // scanTree skips testdata directories and rejects non-regular .go sources.
@@ -141,7 +176,7 @@ func scanTree(root string, maximumEntries int, maximumBytes int64) ([]classFindi
 			if !entry.Type().IsRegular() {
 				return nil, fmt.Errorf("scan %s: Go source must be a regular file", relative)
 			}
-			source, err := Read(filepath.Join(root, relative), maximumBytes)
+			source, err := readGoSource(filepath.Join(root, relative), maximumBytes)
 			if err != nil {
 				return nil, fmt.Errorf("read Go source %s: %w", relative, err)
 			}
@@ -186,7 +221,8 @@ func TestUnboundedReadsPlantedSources(t *testing.T) {
 		{"variable named os", "import \"os\"\n" + reader + "func read() { os := reader{}; _, _ = os.ReadFile(\"x\") }\nvar home = os.Getenv(\"HOME\")", 0},
 		{"method of another value", "import \"os\"\n" + reader + "func read(other reader) { _, _ = other.ReadFile(os.Args[0]) }", 0},
 		{"another package", "import \"io/fs\"\nfunc read(system fs.FS) { _, _ = fs.ReadFile(system, \"x\") }", 0},
-		{"blank import", "import _ \"os\"\nfunc read() {}", 0},
+		{"blank import", "import _ \"os\"\nfunc read() {}", 1},
+		{"ordinary map key", "import \"os\"\nconst ReadFile = 1\nvar _ = map[any]int{ReadFile: len(os.Args)}", 0},
 		{"comment and string", "import \"os\"\n// os.ReadFile(path)\nvar text = \"os.ReadFile\" + os.Args[0]", 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -200,6 +236,21 @@ func TestUnboundedReadsPlantedSources(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestUnboundedReadsReportsDotImportAtSpec(t *testing.T) {
+	const source = `package a
+import . "os"
+import "unsafe"
+var _ = unsafe.Sizeof(map[any]int{ReadFile: 1})
+`
+	findings, err := unboundedReads("a.go", []byte(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(findings) != 1 || findings[0].File != "a.go" || findings[0].Line != 2 {
+		t.Fatalf("findings %v, want one at the import on a.go:2", findings)
 	}
 }
 
@@ -234,6 +285,45 @@ func TestScanTreeFindsViolationsInOrderAndSkipsTestdata(t *testing.T) {
 	if err != nil || !slices.Equal(findings, want) {
 		t.Fatalf("findings %v, error %v; want %v", findings, err, want)
 	}
+}
+
+func TestReadGoSource(t *testing.T) {
+	const source = "package a\n"
+	root := writeTree(t, map[string]string{"a.go": source})
+	path := filepath.Join(root, "a.go")
+	limit := int64(len(source))
+	body, err := readGoSource(path, limit)
+	if err != nil || string(body) != source {
+		t.Fatalf("read at limit = %q, %v, want %q", body, err, source)
+	}
+	for _, test := range []struct {
+		name  string
+		path  string
+		limit int64
+		want  string
+	}{
+		{"directory", root, limit, "regular file"},
+		{"one byte over", path, limit - 1, "file exceeds"},
+		{"zero limit", path, 0, "invalid byte limit"},
+		{"negative limit", path, -1, "invalid byte limit"},
+		{"overflowing limit", path, math.MaxInt64, "invalid byte limit"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			body, err := readGoSource(test.path, test.limit)
+			if body != nil || err == nil || !strings.Contains(err.Error(), test.path) || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("read %s = %q, %v, want no bytes and an error containing %q", test.path, body, err, test.want)
+			}
+		})
+	}
+	t.Run("symlink to regular source", func(t *testing.T) {
+		link := filepath.Join(root, "link.go")
+		if err := os.Symlink(path, link); err != nil {
+			t.Skip(err)
+		}
+		if body, err := readGoSource(link, limit); err == nil || !strings.Contains(err.Error(), link) || body != nil {
+			t.Fatalf("read symlink = %q, %v, want no bytes and an error naming %s", body, err, link)
+		}
+	})
 }
 
 func TestScanTreeBounds(t *testing.T) {

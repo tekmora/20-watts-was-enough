@@ -66,8 +66,14 @@ func TestWriteIsDeterministicAndRefusesReplacement(t *testing.T) {
 	if err := Write(second, options); err != nil {
 		t.Fatal(err)
 	}
-	left, _ := boundedfile.Read(first, boundedfile.RepositoryFileLimit)
-	right, _ := boundedfile.Read(second, boundedfile.RepositoryFileLimit)
+	left, err := boundedfile.Read(first, boundedfile.RepositoryFileLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	right, err := boundedfile.Read(second, boundedfile.RepositoryFileLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if string(left) != string(right) {
 		t.Fatal("fixed release identity produced different manifest bytes")
 	}
