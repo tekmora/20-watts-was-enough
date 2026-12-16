@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func TestGenerationMismatchJoinsRetentionCleanupAndDiagnosticFailures(t *testing.T) {
@@ -32,7 +34,7 @@ func TestGenerationMismatchJoinsRetentionCleanupAndDiagnosticFailures(t *testing
 	if strings.Contains(err.Error(), "renders retained at") || writer.calls != 2 {
 		t.Fatalf("false complete retention or altered diagnostics: %v, writes=%d", err, writer.calls)
 	}
-	body, readError := os.ReadFile(blockedParent)
+	body, readError := boundedfile.Read(blockedParent, boundedfile.RepositoryFileLimit)
 	if readError != nil || string(body) != "existing user file" {
 		t.Fatalf("blocking user file changed: %q %v", body, readError)
 	}

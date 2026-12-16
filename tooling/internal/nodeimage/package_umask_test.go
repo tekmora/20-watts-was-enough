@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"syscall"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 const (
@@ -75,7 +77,7 @@ func packageInUmaskSubprocess(t *testing.T, mask string) string {
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("package subprocess under umask %s: %v\n%s", mask, err, output)
 	}
-	snapshot, err := os.ReadFile(snapshotPath)
+	snapshot, err := boundedfile.Read(snapshotPath, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatalf("read umask %s snapshot: %v", mask, err)
 	}

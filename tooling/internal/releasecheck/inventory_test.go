@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func TestValidateAssetInventoryAcceptsClosedSourceAssets(t *testing.T) {
@@ -356,7 +358,7 @@ func writeChecksums(t *testing.T, root string, names []string) {
 	slices.Sort(sortedNames)
 	lines := make([]string, 0, len(sortedNames))
 	for _, name := range sortedNames {
-		body, err := os.ReadFile(filepath.Join(root, name))
+		body, err := boundedfile.Read(filepath.Join(root, name), boundedfile.RepositoryFileLimit)
 		if err != nil {
 			t.Fatal(err)
 		}

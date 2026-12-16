@@ -5,10 +5,11 @@ import (
 	"context"
 	"errors"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 const testRetryWarning = `Headless Chrome returned "Printing failed"; retrying Page.printToPDF once after 1000 ms with 280000 ms left in the original print budget.`
@@ -117,7 +118,7 @@ func TestRendererDiagnosticWritesAreBoundedAndDeferred(t *testing.T) {
 }
 
 func TestRetryDiagnosticGrammarRemainsBoundToGenerator(t *testing.T) {
-	body, err := os.ReadFile(filepath.Join("../../..", "scripts/generate-book-pdf.mjs"))
+	body, err := boundedfile.Read(filepath.Join("../../..", "scripts/generate-book-pdf.mjs"), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

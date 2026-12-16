@@ -13,6 +13,7 @@ import (
 	"testing"
 	"text/template"
 
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/buildinfo"
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/strictjson"
 )
@@ -29,7 +30,7 @@ func copyPromiseProcedureRoot(t *testing.T, version string) string {
 		if path == "tooling/cmd/20w/clrs_promise.go" {
 			body = []byte("package main\n// Isolated legacy layout fixture, not historical evidence.\n")
 		} else {
-			body, err = os.ReadFile(filepath.Join(trackedRepositoryRoot(t), path))
+			body, err = boundedfile.Read(filepath.Join(trackedRepositoryRoot(t), path), boundedfile.RepositoryFileLimit)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -283,7 +284,7 @@ func TestPromiseReceiptDetectsInvokedHelperSourceDrift(t *testing.T) {
 	inputs, receipt := promiseReceiptFixture(t)
 	root := copyGeneratorFoundation(t)
 	for _, identity := range receipt.Procedure.Sources {
-		body, err := os.ReadFile(filepath.Join(trackedRepositoryRoot(t), identity.Path))
+		body, err := boundedfile.Read(filepath.Join(trackedRepositoryRoot(t), identity.Path), boundedfile.RepositoryFileLimit)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -371,7 +372,7 @@ func TestPromiseRetainedInputsExerciseCompleteFakeConsumer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wheel, err := os.ReadFile(wheelPath)
+	wheel, err := boundedfile.Read(wheelPath, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -433,7 +434,7 @@ func TestPromiseRetainedFourInputsFailBeforeEffectsWhenTampered(t *testing.T) {
 	for _, path := range paths {
 		t.Run(path, func(t *testing.T) {
 			target := filepath.Join(copyRoot, path)
-			original, err := os.ReadFile(target)
+			original, err := boundedfile.Read(target, boundedfile.RepositoryFileLimit)
 			if err != nil {
 				t.Fatal(err)
 			}

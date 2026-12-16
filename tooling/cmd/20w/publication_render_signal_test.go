@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/pdfrender"
 )
 
@@ -60,7 +61,7 @@ func TestPublicationRenderSignalsCancelOperationBeforeExit(t *testing.T) {
 			if !strings.Contains(stderr.String(), "Render PDF publication: context canceled") {
 				t.Fatalf("missing cancellation diagnostic: %s", &stderr)
 			}
-			body, err := os.ReadFile(filepath.Join(root, "cleanup-complete"))
+			body, err := boundedfile.Read(filepath.Join(root, "cleanup-complete"), boundedfile.RepositoryFileLimit)
 			if err != nil || string(body) != "context canceled\n" {
 				t.Fatalf("renderer cleanup did not complete before CLI exit: %q, %v", body, err)
 			}

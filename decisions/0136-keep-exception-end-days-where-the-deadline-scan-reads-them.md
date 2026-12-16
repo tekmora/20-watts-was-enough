@@ -25,7 +25,7 @@
 ## Context
 
 The fleet deadline scan warns a few days before a dated exception ends. It
-reads key-value rows such as `"expires": "2026-12-17"` in YAML, JSON, TOML
+reads key-value rows such as `"expires": "YYYY-MM-DD"` in YAML, JSON, TOML
 and Markdown files, Python comments and shell scripts. It reads no
 JavaScript or Go.
 

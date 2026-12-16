@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func TestGenerationMismatchRetainsExactComparedPairs(t *testing.T) {
@@ -104,7 +106,7 @@ func assertGenerationEvidence(t *testing.T, repositoryRoot, relative string, exe
 			}
 		}
 		for artifact, name := range []string{bookPDFName, bookManifestName} {
-			body, err := os.ReadFile(filepath.Join(root, label, name))
+			body, err := boundedfile.Read(filepath.Join(root, label, name), boundedfile.RepositoryFileLimit)
 			if err != nil || !bytes.Equal(body, want[artifact]) {
 				t.Fatalf("retained %s/%s differs from compared bytes: %q %v", label, name, body, err)
 			}

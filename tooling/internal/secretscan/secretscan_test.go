@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 type call struct {
@@ -22,7 +24,7 @@ func fakeRunner(calls *[]call, status int, report, output string, err error) Run
 	return func(_ context.Context, toolsDir string, args []string) (int, []byte, error) {
 		*calls = append(*calls, call{toolsDir, args})
 		source := args[len(args)-1]
-		content, readErr := os.ReadFile(filepath.Join(source, CanaryFile))
+		content, readErr := boundedfile.Read(filepath.Join(source, CanaryFile), boundedfile.RepositoryFileLimit)
 		if readErr != nil || !strings.Contains(string(content), canaryToken()) {
 			return 0, nil, errors.New("planted secret not written")
 		}
@@ -137,7 +139,7 @@ func TestWithoutVariablesDropsOnlyTheNamedEntries(t *testing.T) {
 }
 
 func TestToolsModulePinsGitleaks(t *testing.T) {
-	content, err := os.ReadFile(filepath.Join("..", "..", "tools", "go.mod"))
+	content, err := boundedfile.Read(filepath.Join("..", "..", "tools", "go.mod"), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

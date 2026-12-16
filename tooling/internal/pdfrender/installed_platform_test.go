@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 const linuxBindingPackage = "node_modules/@rolldown/binding-linux-x64-gnu"
@@ -22,7 +23,7 @@ func addPlatformDependency(t *testing.T, root, relative string, constraints map[
 		if file != "package-lock.json" && !installed {
 			continue
 		}
-		body, err := os.ReadFile(filepath.Join(root, file))
+		body, err := boundedfile.Read(filepath.Join(root, file), boundedfile.RepositoryFileLimit)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -97,7 +98,7 @@ func TestRendererPlatformRefusalBeforeDocker(t *testing.T) {
 			root := configuration.RepositoryRoot
 			addPlatformDependency(t, root, linuxBindingPackage, map[string]any{"os": []string{"linux"}, "cpu": []string{"x64"}, "libc": []string{"glibc"}}, false)
 			addPlatformDependency(t, root, "node_modules/@rolldown/binding-win32-x64-msvc", map[string]any{"os": []string{"win32"}, "cpu": []string{"x64"}}, true)
-			npmLock, err := os.ReadFile(filepath.Join(projectRoot(t), "scripts/npm-runtime-lock.json"))
+			npmLock, err := boundedfile.Read(filepath.Join(projectRoot(t), "scripts/npm-runtime-lock.json"), boundedfile.RepositoryFileLimit)
 			if err != nil {
 				t.Fatal(err)
 			}

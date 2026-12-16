@@ -15,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 var loadedImageExitFixture struct {
@@ -131,7 +133,7 @@ func TestLoadedImagePreparationAndExactMetadataHandoff(t *testing.T) {
 				t.Fatal("handoff lost original identities or retained file inventory")
 			}
 			for path, expected := range map[string][]byte{report.ManifestFile: fake.proof.ManifestBytes, report.ConfigFile: fake.proof.ConfigBytes} {
-				body, err := os.ReadFile(path)
+				body, err := boundedfile.Read(path, boundedfile.RepositoryFileLimit)
 				if err != nil || !bytes.Equal(body, expected) {
 					t.Fatalf("original metadata %s: %v", path, err)
 				}
@@ -139,13 +141,13 @@ func TestLoadedImagePreparationAndExactMetadataHandoff(t *testing.T) {
 			if _, err := parseGenerationRunImage(fake.proof.ManifestBytes, fake.proof.ConfigBytes, report.FixtureImage(), fake.runtime); err != nil {
 				t.Fatalf("generation rejected emitted handoff: %v", err)
 			}
-			body, err := os.ReadFile(filepath.Join(options.OutputDirectory, "receipt.json"))
+			body, err := boundedfile.Read(filepath.Join(options.OutputDirectory, "receipt.json"), boundedfile.RepositoryFileLimit)
 			var retained GeneratorLoadedImageReport
 			if err != nil || json.Unmarshal(body, &retained) != nil || !reflect.DeepEqual(report, retained) {
 				t.Fatalf("retained report differs: %v", err)
 			}
 			for _, file := range report.Files {
-				body, err := os.ReadFile(filepath.Join(options.OutputDirectory, file.Path))
+				body, err := boundedfile.Read(filepath.Join(options.OutputDirectory, file.Path), boundedfile.RepositoryFileLimit)
 				if err != nil || rawSHA256(body) != file.SHA256 || int64(len(body)) != file.SizeBytes {
 					t.Fatalf("file identity differs: %s %v", file.Path, err)
 				}
@@ -187,7 +189,7 @@ func TestLoadedImageMissingOrAmbiguousAndEveryCommandFailure(t *testing.T) {
 			}
 			report, err := prepareGeneratorLoadedImage(context.Background(), options, fake.execute, nil)
 			assertLoadedImageFailure(t, report, err)
-			body, readErr := os.ReadFile(filepath.Join(options.OutputDirectory, "receipt.json"))
+			body, readErr := boundedfile.Read(filepath.Join(options.OutputDirectory, "receipt.json"), boundedfile.RepositoryFileLimit)
 			var receipt GeneratorLoadedImageReport
 			if readErr != nil || json.Unmarshal(body, &receipt) != nil || receipt.State != "incomplete" || receipt.Error == "" || len(fake.calls) > 4 {
 				t.Fatalf("failure evidence: %s %v", body, readErr)

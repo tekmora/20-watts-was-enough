@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/clrsfixture"
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/clrsrunner"
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/specialistcontrol"
@@ -24,13 +25,13 @@ func fixtureOptions(t *testing.T) Options {
 	}
 	root := t.TempDir()
 	for _, name := range []string{"upstream.json", "contract.json"} {
-		body, err := os.ReadFile(filepath.Join(repository, "tooling/clrs-generator", name))
+		body, err := boundedfile.Read(filepath.Join(repository, "tooling/clrs-generator", name), boundedfile.RepositoryFileLimit)
 		if err != nil {
 			t.Fatal(err)
 		}
 		writeTestFile(t, filepath.Join(root, "tooling/clrs-generator", name), body)
 	}
-	sourceBytes, err := os.ReadFile(filepath.Join(root, "tooling/clrs-generator/upstream.json"))
+	sourceBytes, err := boundedfile.Read(filepath.Join(root, "tooling/clrs-generator/upstream.json"), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +39,7 @@ func fixtureOptions(t *testing.T) Options {
 	if err != nil {
 		t.Fatal(err)
 	}
-	contractBytes, err := os.ReadFile(filepath.Join(root, "tooling/clrs-generator/contract.json"))
+	contractBytes, err := boundedfile.Read(filepath.Join(root, "tooling/clrs-generator/contract.json"), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +142,7 @@ func snapshot(t *testing.T, root string) map[string]fileSnapshot {
 		if entry.IsDir() {
 			return nil
 		}
-		body, err := os.ReadFile(path)
+		body, err := boundedfile.Read(path, boundedfile.RepositoryFileLimit)
 		if err != nil {
 			return err
 		}

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/clrsshakedown"
 )
 
@@ -91,11 +92,11 @@ func checkShakedownSignal(t *testing.T, mode string, received os.Signal) {
 	if _, err := os.Lstat(filepath.Join(root, "action-owned.lock")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("action-owned resource survived orderly cancellation: %v", err)
 	}
-	cleanup, err := os.ReadFile(filepath.Join(root, "cleanup-complete"))
+	cleanup, err := boundedfile.Read(filepath.Join(root, "cleanup-complete"), boundedfile.RepositoryFileLimit)
 	if err != nil || string(cleanup) != mode+" context canceled\n" {
 		t.Fatalf("action cleanup did not finish before exit: %q, %v", cleanup, err)
 	}
-	body, err := os.ReadFile(retained)
+	body, err := boundedfile.Read(retained, boundedfile.RepositoryFileLimit)
 	if err != nil || string(body) != "previous NO_RESULT evidence\n" {
 		t.Fatalf("cancellation changed unrelated retained evidence: %q, %v", body, err)
 	}

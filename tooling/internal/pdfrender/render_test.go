@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedexec"
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 const testImageID = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -545,7 +546,7 @@ func writePublicationFixture(t *testing.T, root string, pdf, manifest []byte) {
 func assertPublicationFixture(t *testing.T, root string, pdf, manifest []byte) {
 	t.Helper()
 	for name, expected := range map[string][]byte{bookPDFName: pdf, bookManifestName: manifest} {
-		observed, err := os.ReadFile(filepath.Join(root, "public", "downloads", name))
+		observed, err := boundedfile.Read(filepath.Join(root, "public", "downloads", name), boundedfile.RepositoryFileLimit)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func TestSupportedArtifactsIsClosedAndSorted(t *testing.T) {
@@ -149,7 +151,7 @@ func assertPackageWritesOnlyRuntimeClosure(t *testing.T, artifact string) {
 	assertFileBody(t, filepath.Join(outputRoot, ".experiment-artifact"), artifact+"\n")
 	assertFileBody(t, filepath.Join(outputRoot, ".experiment-runner"), descriptors[artifact].runner+"\n")
 
-	manifest, err := os.ReadFile(filepath.Join(outputRoot, "closure.sha256"))
+	manifest, err := boundedfile.Read(filepath.Join(outputRoot, "closure.sha256"), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatalf("read checksum manifest: %v", err)
 	}
@@ -346,7 +348,7 @@ func writeArtifactDescriptorFiles(t *testing.T, repositoryRoot, artifact string)
 
 func assertFileBody(t *testing.T, path, expected string) {
 	t.Helper()
-	body, err := os.ReadFile(path)
+	body, err := boundedfile.Read(path, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatalf("read %s: %v", filepath.Base(path), err)
 	}
@@ -372,7 +374,7 @@ func snapshotContext(t *testing.T, root string) string {
 		}
 		digest := "directory"
 		if information.Mode().IsRegular() {
-			body, err := os.ReadFile(path)
+			body, err := boundedfile.Read(path, boundedfile.RepositoryFileLimit)
 			if err != nil {
 				return err
 			}

@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func TestLoadFixtureTreeReusesComparisonIdentityAndSeparatedImports(t *testing.T) {
@@ -43,7 +45,7 @@ func TestLoadFixtureTreeReusesComparisonIdentityAndSeparatedImports(t *testing.T
 		t.Fatal("loader or recheck changed input files")
 	}
 	path := filepath.Join(tree.DatasetDirectory, tree.Files[0].Path)
-	body, err := os.ReadFile(path)
+	body, err := boundedfile.Read(path, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

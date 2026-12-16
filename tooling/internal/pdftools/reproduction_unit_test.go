@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 type recordingDockerExecutor struct {
@@ -244,14 +246,14 @@ func TestReproductionReceiptIsBoundedAtomicAndNoReplace(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	body, err := os.ReadFile(path)
+	body, err := boundedfile.Read(path, boundedfile.RepositoryFileLimit)
 	if err != nil || !strings.Contains(string(body), `"authority": "NO_RESULT"`) {
 		t.Fatalf("receipt = %q, error = %v", body, err)
 	}
 	if err := writeReproductionReceipt(root, path, receipt, 64*1024); err == nil {
 		t.Fatal("receipt replacement was accepted")
 	}
-	after, err := os.ReadFile(path)
+	after, err := boundedfile.Read(path, boundedfile.RepositoryFileLimit)
 	if err != nil || string(after) != string(body) {
 		t.Fatal("existing receipt changed after replacement attempt")
 	}
@@ -287,7 +289,7 @@ func TestReproductionReceiptAtomicLinkDoesNotOverwriteConcurrentDestination(t *t
 	if err == nil {
 		t.Fatal("atomic receipt publication overwrote a concurrent destination")
 	}
-	retained, readError := os.ReadFile(path)
+	retained, readError := boundedfile.Read(path, boundedfile.RepositoryFileLimit)
 	if readError != nil || !bytes.Equal(retained, foreign) {
 		t.Fatalf("concurrent receipt destination changed: %q, %v", retained, readError)
 	}
@@ -340,7 +342,7 @@ func TestReproductionReceiptRejectsPrewriteSymlinkSwapsWithoutOutsideWrite(t *te
 				t.Fatal("writeReproductionReceipt() accepted a pre-write parent symlink swap")
 			}
 			assertNoReceiptFiles(t, path, outsideReceiptDirectory, parkedReceiptDirectory)
-			body, err := os.ReadFile(sentinel)
+			body, err := boundedfile.Read(sentinel, boundedfile.RepositoryFileLimit)
 			if err != nil || string(body) != "outside-owned" {
 				t.Fatalf("outside sentinel changed: %q, %v", body, err)
 			}
@@ -380,7 +382,7 @@ func TestReproductionReceiptRejectsLateParentSwapWithoutOutsideWrite(t *testing.
 		t.Fatalf("write after receipt parent swap error = %v", err)
 	}
 	assertNoReceiptFiles(t, path, outside, parked)
-	body, err := os.ReadFile(sentinel)
+	body, err := boundedfile.Read(sentinel, boundedfile.RepositoryFileLimit)
 	if err != nil || string(body) != "outside-owned" {
 		t.Fatalf("outside sentinel changed: %q, %v", body, err)
 	}
@@ -403,7 +405,7 @@ func TestReproductionReceiptDoesNotUseOrReplaceLegacyStagingNames(t *testing.T) 
 	if err := writeReproductionReceipt(root, path, receipt, 64*1024); err != nil {
 		t.Fatalf("legacy staging-shaped file blocked unnamed publication: %v", err)
 	}
-	current, err := os.ReadFile(temporaryPath)
+	current, err := boundedfile.Read(temporaryPath, boundedfile.RepositoryFileLimit)
 	if err != nil || string(current) != string(foreign) {
 		t.Fatalf("pre-existing staging file changed: %q, %v", current, err)
 	}
@@ -458,7 +460,7 @@ func TestReproductionReceiptRetainsPublishedPathAfterPostLinkFailure(t *testing.
 			if err == nil {
 				t.Fatal("receipt publication accepted the injected post-link failure")
 			}
-			retained, readError := os.ReadFile(path)
+			retained, readError := boundedfile.Read(path, boundedfile.RepositoryFileLimit)
 			if readError != nil || !bytes.Equal(retained, test.want) {
 				t.Fatalf("published receipt path was removed or changed: %q, %v", retained, readError)
 			}

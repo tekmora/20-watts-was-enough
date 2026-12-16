@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedexec"
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func TestKillProcessGroupOnCancel(t *testing.T) {
@@ -53,7 +54,7 @@ func TestKillProcessGroupOnCancel(t *testing.T) {
 		if err := syscall.Kill(childPID, 0); err == syscall.ESRCH {
 			return
 		}
-		body, readErr := os.ReadFile(fmt.Sprintf("/proc/%d/stat", childPID))
+		body, readErr := boundedfile.Read(fmt.Sprintf("/proc/%d/stat", childPID), boundedfile.RepositoryFileLimit)
 		if os.IsNotExist(readErr) {
 			return
 		}

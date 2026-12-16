@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func TestRendererCachePromotionRejectsCancelledContextBeforeWriting(t *testing.T) {
@@ -62,7 +64,7 @@ func TestRendererCacheCancellationDuringCleanupDoesNotPromoteSeed(t *testing.T) 
 			if executor.cleanupCount != wantBuilds || executor.cancelledCleanupContext || len(executor.loadedTags) != 0 || executor.renderCount != 2 {
 				t.Fatalf("cleanup did not finish independently: count=%d cancelled=%t tags=%v renders=%d", executor.cleanupCount, executor.cancelledCleanupContext, executor.loadedTags, executor.renderCount)
 			}
-			body, err := os.ReadFile(filepath.Join(configuration.RepositoryRoot, receiptPath))
+			body, err := boundedfile.Read(filepath.Join(configuration.RepositoryRoot, receiptPath), boundedfile.RepositoryFileLimit)
 			if err != nil {
 				t.Fatal(err)
 			}

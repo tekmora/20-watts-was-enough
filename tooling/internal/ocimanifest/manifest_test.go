@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func validOptions() Options {
@@ -32,7 +34,7 @@ func TestWriteAndLoadCanonicalManifest(t *testing.T) {
 	if err := Write(path, options); err != nil {
 		t.Fatal(err)
 	}
-	body, err := os.ReadFile(path)
+	body, err := boundedfile.Read(path, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,8 +66,14 @@ func TestWriteIsDeterministicAndRefusesReplacement(t *testing.T) {
 	if err := Write(second, options); err != nil {
 		t.Fatal(err)
 	}
-	left, _ := os.ReadFile(first)
-	right, _ := os.ReadFile(second)
+	left, err := boundedfile.Read(first, boundedfile.RepositoryFileLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	right, err := boundedfile.Read(second, boundedfile.RepositoryFileLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if string(left) != string(right) {
 		t.Fatal("fixed release identity produced different manifest bytes")
 	}

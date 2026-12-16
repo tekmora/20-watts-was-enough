@@ -2,11 +2,12 @@ package clrsfixture
 
 import (
 	"bytes"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 const (
@@ -97,7 +98,7 @@ func trackedSourceRecordBytes(t *testing.T) []byte {
 		t.Fatal("locate source test")
 	}
 	path := filepath.Join(filepath.Dir(filename), "..", "..", "clrs-generator", "upstream.json")
-	body, err := os.ReadFile(path)
+	body, err := boundedfile.Read(path, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatalf("read tracked source record: %v", err)
 	}

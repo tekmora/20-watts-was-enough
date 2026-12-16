@@ -157,6 +157,7 @@ const bookSupportSourcePaths = [
   "tooling/go.sum",
   "tooling/internal/boundedexec/boundedexec.go",
   "tooling/internal/boundedexec/process_group_unix.go",
+  "tooling/internal/boundedfile/boundedfile.go",
   "tooling/internal/buildinfo/buildinfo.go",
   "tooling/internal/ciplancli/cli.go",
   "tooling/internal/docscheck/check.go",

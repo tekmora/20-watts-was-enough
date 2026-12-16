@@ -12,6 +12,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 type ociTestMember struct {
@@ -251,7 +253,7 @@ func TestGeneratorOCIRechecksAuthorityAndBoundsFailureReport(t *testing.T) {
 				return cause
 			}
 			filename := filepath.Join(options.RepositoryRoot, trackedGenerationPath)
-			body, err := os.ReadFile(filename)
+			body, err := boundedfile.Read(filename, boundedfile.RepositoryFileLimit)
 			if err != nil {
 				return err
 			}

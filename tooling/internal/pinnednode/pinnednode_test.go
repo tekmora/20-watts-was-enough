@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 type outputResult struct {
@@ -333,7 +335,7 @@ func TestGateArgvMatchesRepositoryPins(t *testing.T) {
 		{"lefthook-local.yml", "run: go -C tooling run ./cmd/20w hooks pre-push-gate --root .."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			body, err := os.ReadFile(filepath.Join("..", "..", "..", tc.name))
+			body, err := boundedfile.Read(filepath.Join("..", "..", "..", tc.name), boundedfile.RepositoryFileLimit)
 			if err != nil {
 				t.Fatal(err)
 			}

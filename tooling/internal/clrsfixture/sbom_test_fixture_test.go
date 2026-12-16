@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 type sbomTestFixture struct {
@@ -110,7 +112,7 @@ func readSBOMTestFiles(t *testing.T, root string) map[string][]byte {
 	t.Helper()
 	files := make(map[string][]byte)
 	for _, spec := range sbomBundleFiles {
-		body, err := os.ReadFile(filepath.Join(root, spec.name))
+		body, err := boundedfile.Read(filepath.Join(root, spec.name), boundedfile.RepositoryFileLimit)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -19,7 +19,7 @@
     "validate": "node experiments/workstation/fixture-007/runner.mjs validate --output <run-directory>"
   },
   "environment": {
-    "runtime": "Node.js 26.13.0 in the release-admitted Linux amd64 scoped OCI image; published only by a passing v0.3.0 or later release workflow",
+    "runtime": "Node.js 26.15.0 in the release-admitted Linux amd64 scoped OCI image; published only by a passing v0.3.0 or later release workflow",
     "lockfiles": ["package-lock.json"]
   },
   "hardware": {

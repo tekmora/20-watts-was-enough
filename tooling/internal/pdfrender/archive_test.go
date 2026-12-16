@@ -17,6 +17,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func TestExtractedBuildContextMetadataIsDeterministic(t *testing.T) {
@@ -88,7 +90,7 @@ func TestCopyVerifiedArchiveStagesOnlyLockedBytes(t *testing.T) {
 	if err := copyVerifiedArchive(source, destination, chrome); err != nil {
 		t.Fatalf("copyVerifiedArchive() error = %v", err)
 	}
-	staged, err := os.ReadFile(destination)
+	staged, err := boundedfile.Read(destination, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +237,7 @@ func contextMetadataDigest(t *testing.T, root string, epoch int64) string {
 		writeDigestField(digest, filepath.ToSlash(relative))
 		writeDigestField(digest, information.Mode().String())
 		if information.Mode().IsRegular() {
-			body, err := os.ReadFile(file)
+			body, err := boundedfile.Read(file, boundedfile.RepositoryFileLimit)
 			if err != nil {
 				return err
 			}

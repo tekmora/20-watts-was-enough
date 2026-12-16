@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func TestCandidatePublicationBundleIsDeterministicAndRehashesEveryMember(t *testing.T) {
@@ -158,7 +160,7 @@ func TestCandidatePublicationBundleAtomicLinkNeverOverwrites(t *testing.T) {
 	if err == nil {
 		t.Fatal("candidate publication bundle replaced a competing destination")
 	}
-	retained, readError := os.ReadFile(plan.publicationBundle.absolute)
+	retained, readError := boundedfile.Read(plan.publicationBundle.absolute, boundedfile.RepositoryFileLimit)
 	if readError != nil || !bytes.Equal(retained, foreign) {
 		t.Fatalf("competing destination changed: %q, %v", retained, readError)
 	}
@@ -184,12 +186,12 @@ func TestCandidatePublicationBundleFailureRetainsConveniencePrefixWithoutSuccess
 		t.Fatal("candidate publication replaced an existing bundle")
 	}
 	for _, artifact := range staged.artifacts {
-		body, err := os.ReadFile(artifact.destination.absolute)
+		body, err := boundedfile.Read(artifact.destination.absolute, boundedfile.RepositoryFileLimit)
 		if err != nil || digestRaw(body) != artifact.identity.SHA256 {
 			t.Fatalf("exact convenience output %s was not retained: %v", artifact.destination.relative, err)
 		}
 	}
-	retained, err := os.ReadFile(plan.publicationBundle.absolute)
+	retained, err := boundedfile.Read(plan.publicationBundle.absolute, boundedfile.RepositoryFileLimit)
 	if err != nil || !bytes.Equal(retained, foreign) {
 		t.Fatalf("competing bundle changed: %q, %v", retained, err)
 	}
@@ -231,11 +233,11 @@ func TestCandidatePublicationBundleMovedParentRetainsPinnedOutputOutsideProducer
 	if _, err := os.Lstat(filepath.Join(outside, publication.destinationName)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("candidate publication followed the replacement symlink: %v", err)
 	}
-	retained, err := os.ReadFile(filepath.Join(parked, publication.destinationName))
+	retained, err := boundedfile.Read(filepath.Join(parked, publication.destinationName), boundedfile.RepositoryFileLimit)
 	if err != nil || digestRaw(retained) != publication.identity.SHA256 {
 		t.Fatalf("exact pinned output was not retained in the moved directory: %v", err)
 	}
-	outsideBody, err := os.ReadFile(sentinel)
+	outsideBody, err := boundedfile.Read(sentinel, boundedfile.RepositoryFileLimit)
 	if err != nil || string(outsideBody) != "outside-owned" {
 		t.Fatalf("outside sentinel changed: %q, %v", outsideBody, err)
 	}

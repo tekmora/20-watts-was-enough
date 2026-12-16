@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func TestCheckAcceptsCommittedAuthority(t *testing.T) {
@@ -192,7 +194,7 @@ func TestCheckRejectsSymlinkedAuthority(t *testing.T) {
 	t.Parallel()
 	root := copyAuthority(t)
 	path := filepath.Join(root, "tooling/pdf-tools/notices/AUTHORS")
-	body, err := os.ReadFile(path)
+	body, err := boundedfile.Read(path, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +270,7 @@ func copyAuthority(t *testing.T) string {
 		"tooling/pdf-tools/upstream/wolfi-poppler.yaml",
 	}
 	for _, relative := range files {
-		body, err := os.ReadFile(filepath.Join(source, filepath.FromSlash(relative)))
+		body, err := boundedfile.Read(filepath.Join(source, filepath.FromSlash(relative)), boundedfile.RepositoryFileLimit)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -285,7 +287,7 @@ func copyAuthority(t *testing.T) string {
 
 func readCanonical[T any](t *testing.T, path string, depth int, label string) T {
 	t.Helper()
-	body, err := os.ReadFile(path)
+	body, err := boundedfile.Read(path, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,7 +335,7 @@ func removeFile(t *testing.T, path string) {
 
 func removeDeclaredLicence(t *testing.T, path string) {
 	t.Helper()
-	body, err := os.ReadFile(path)
+	body, err := boundedfile.Read(path, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,7 +347,7 @@ func removeDeclaredLicence(t *testing.T, path string) {
 
 func changeRendererBuildxRevision(t *testing.T, path string) {
 	t.Helper()
-	body, err := os.ReadFile(path)
+	body, err := boundedfile.Read(path, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
