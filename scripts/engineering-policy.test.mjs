@@ -688,6 +688,16 @@ test("full-mode lanes cover every non-workstation check and lane-go satisfies Go
     "package.json: full-mode lanes drop npm run lint:go from check:full-without-workstation",
   ]);
 
+  const narrowedReadGuard = structuredClone(validCi);
+  const guard = narrowedReadGuard.jobs["lane-go"].steps.find(
+    (step) => step.name === "Require bounded Go file reads",
+  );
+  assert.equal(guard.run, manifest.scripts["lint:go"]);
+  guard.run = guard.run.replaceAll("./...", "./cmd/...");
+  assert.deepEqual(validateFullCiFanOutCoverageObject(manifest, narrowedReadGuard), [
+    "package.json: full-mode lanes drop npm run lint:go from check:full-without-workstation",
+  ]);
+
   const detachedLane = structuredClone(validCi);
   detachedLane.jobs["lane-site"].steps = detachedLane.jobs["lane-site"].steps.filter(
     (step) => step.run?.trim() !== "npm run check:lane-site",
@@ -1976,13 +1986,32 @@ test("CI builds and executes the native release binary in the Go lane", () => {
   assert.deepEqual(validateCiNativeReleaseWorkflowObject(beforeFuzz), [finding("lane-go")]);
 });
 
-test("Go gates run under the race detector and type-check the Windows and macOS builds", () => {
+test("the read guard checks suppressions and lints the full module for each target", () => {
   const scripts = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts;
   assert.deepEqual(validateGoGateScriptObject(scripts), []);
+  const commands = scripts["lint:go"].split(" && ");
+  const finding = "package.json: lint:go must run the pinned read guard over the tooling module";
+  assert.equal(commands[0], "go -C tooling test -count=1 ./internal/readguard/");
   assert.deepEqual(validateGoGateScriptObject({
     ...scripts,
-    "lint:go": scripts["lint:go"].replace("./...", "./cmd/..."),
-  }), ["package.json: lint:go must run the pinned read guard over the tooling module"]);
+    "lint:go": commands.slice(1).join(" && "),
+  }), [finding]);
+  for (const target of ["linux", "windows", "darwin"]) {
+    const index = commands.findIndex((command) => command.startsWith(`GOOS=${target} `));
+    assert.notEqual(index, -1, `missing read guard for ${target}`);
+    const dropped = commands.toSpliced(index, 1);
+    const narrowed = commands.with(index, commands[index].replace("./...", "./cmd/..."));
+    for (const mutation of [dropped, narrowed]) {
+      assert.deepEqual(validateGoGateScriptObject({
+        ...scripts,
+        "lint:go": mutation.join(" && "),
+      }), [finding]);
+    }
+  }
+});
+
+test("Go gates run under the race detector and type-check the Windows and macOS builds", () => {
+  const scripts = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts;
   assert.deepEqual(validateGoGateScriptObject({
     ...scripts,
     "test:go": "go -C tooling test ./... && go -C tooling vet ./...",

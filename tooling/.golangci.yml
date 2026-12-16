@@ -2,6 +2,8 @@ version: "2"
 
 run:
   timeout: 2m
+  relative-path-mode: gomod
+  tests: true
 
 linters:
   default: none
