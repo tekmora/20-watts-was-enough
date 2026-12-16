@@ -42,10 +42,6 @@ the exact diff; this file records why the project changed.
 
 - The tooling module reads files through one size-limited reader,
   `tooling/internal/boundedfile`, instead of `os.ReadFile`, in tests too.
-  `TestNoUnboundedFileReads` rejects calls and references to `os.ReadFile`
-  in Go files below `tooling/`. It also rejects symlinks and other non-regular
-  files ending in `.go`. The scan skips `testdata` directories, as Go does
-  when matching `./...`.
 
 - Require Node.js 26.15.0 instead of 26.13.0 in the workstation runtime
   policy, the fixture manifests and images, the CI and release image checks,
