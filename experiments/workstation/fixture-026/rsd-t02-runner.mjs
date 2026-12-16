@@ -1,16 +1,12 @@
 import { createHash } from "node:crypto";
 import {
   access,
-  constants,
   link,
   lstat,
   mkdir,
-  mkdtemp,
   open,
   readFile,
   realpath,
-  rename,
-  rmdir,
   stat,
   unlink,
   writeFile,
@@ -425,42 +421,15 @@ async function readCanonicalJsonArtifact(file, label) {
   });
 }
 
-async function verifyPendingQuarantine(quarantine, opened) {
-  const named = await lstat(quarantine, { bigint: true });
-  if (!named.isDirectory() || named.isSymbolicLink()) {
-    throw new Error(`Invalid pending quarantine at ${quarantine}.`);
-  }
-  if (opened && (named.uid !== opened.uid || named.dev !== opened.dev
-    || named.ino !== opened.ino || (named.mode & 0o7777n) !== 0o700n)) {
-    throw new Error(`Unsafe pending quarantine at ${quarantine}.`);
-  }
-}
-
-// Another process under the same uid can still enter a 0700 directory.
-// Cleanup relies on the run lease to exclude such writers.
-async function securePendingQuarantine(quarantine) {
-  if (process.platform === "win32") return verifyPendingQuarantine(quarantine);
-  const directory = await open(quarantine, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
-  try {
-    const opened = await directory.stat({ bigint: true });
-    if (opened.uid !== BigInt(process.getuid())) {
-      throw new Error(`Foreign pending quarantine at ${quarantine}.`);
-    }
-    await directory.chmod(0o700);
-    await verifyPendingQuarantine(quarantine, opened);
-  } finally {
-    await directory.close();
-  }
-}
-
-async function movePendingForDiscard(pendingPath, quarantine) {
-  const entry = path.join(quarantine, "entry");
-  try {
-    await rename(pendingPath, entry);
-    return entry;
-  } catch (error) {
-    if (error.code === "ENOENT") return null;
-    throw error;
+async function assertPublishDirectory(file) {
+  // On Windows, the checkout ACL must restrict writers to this user.
+  if (process.platform === "win32") return;
+  const directory = path.dirname(file);
+  const info = await lstat(directory);
+  if (!info.isDirectory() || info.uid !== process.getuid() || (info.mode & 0o022) !== 0) {
+    throw new Error(
+      `Refusing to publish ${path.basename(file)}: output directory ${directory} must be owned by this user and not writable by group or others.`,
+    );
   }
 }
 
@@ -469,41 +438,19 @@ function ownsPendingEntry(opened, named) {
     && opened.dev === named.dev && opened.ino === named.ino;
 }
 
-async function discardOrRestorePending(opened, entry, pendingPath) {
-  const named = await lstat(entry, { bigint: true });
-  if (ownsPendingEntry(opened, named)) {
-    await unlink(entry);
-    return;
-  }
-  // The lease covers the gap between checking the shared name and renaming.
-  if (await informationOrNull(pendingPath)) {
-    throw Object.assign(new Error(`Pending path is occupied: ${pendingPath}.`), { code: "EEXIST" });
-  }
-  await rename(entry, pendingPath);
-}
-
 async function discardIncompletePending(handle, pendingPath, failure) {
   const errors = [failure];
-  let quarantine;
-  let entry;
   try {
     const opened = await handle.stat({ bigint: true });
-    quarantine = await mkdtemp(`${pendingPath}.discard-`);
-    await securePendingQuarantine(quarantine);
-    entry = await movePendingForDiscard(pendingPath, quarantine);
-    if (entry) {
-      await discardOrRestorePending(opened, entry, pendingPath);
-      entry = null;
+    const named = await lstat(pendingPath, { bigint: true });
+    if (ownsPendingEntry(opened, named)) {
+      // The run lease excludes a same-user writer swapping the name between lstat and unlink.
+      await unlink(pendingPath);
+    } else {
+      errors.push(new Error(`Refusing to remove a replacement at ${pendingPath}.`));
     }
   } catch (error) {
-    errors.push(error);
-  }
-  if (quarantine && !entry) {
-    try {
-      await rmdir(quarantine);
-    } catch (error) {
-      errors.push(error);
-    }
+    if (error.code !== "ENOENT") errors.push(error);
   }
   try {
     await handle.close();
@@ -511,20 +458,11 @@ async function discardIncompletePending(handle, pendingPath, failure) {
     errors.push(error);
   }
   if (errors.length > 1) {
-    const retained = entry ? ` Retained entry at ${entry}.` : "";
-    throw new AggregateError(errors, `Failed to clean up ${path.basename(pendingPath)}.${retained}`, {
-      cause: failure,
-    });
+    throw new AggregateError(errors, `Failed to clean up ${pendingPath}.`, { cause: failure });
   }
 }
 
-async function publishCanonicalJsonAtomic(file, value, label) {
-  const pendingPath = `${file}.pending`;
-  const pendingLabel = `${label} pending publication`;
-  const fileOptions = { allowMissing: true, finalType: "file" };
-  await assertSafeRepositoryPath(file, { ...fileOptions, label });
-  await assertSafeRepositoryPath(pendingPath, { ...fileOptions, label: pendingLabel });
-  const body = `${canonicalize(value)}\n`;
+async function writePendingJson(pendingPath, pendingLabel, body) {
   let handle;
   let completed = false;
   let failure;
@@ -548,6 +486,17 @@ async function publishCanonicalJsonAtomic(file, value, label) {
     if (handle && !completed) await discardIncompletePending(handle, pendingPath, failure);
     else await handle?.close();
   }
+}
+
+async function publishCanonicalJsonAtomic(file, value, label) {
+  const pendingPath = `${file}.pending`;
+  const pendingLabel = `${label} pending publication`;
+  const fileOptions = { allowMissing: true, finalType: "file" };
+  await assertSafeRepositoryPath(file, { ...fileOptions, label });
+  await assertSafeRepositoryPath(pendingPath, { ...fileOptions, label: pendingLabel });
+  const body = `${canonicalize(value)}\n`;
+  await assertPublishDirectory(file);
+  await writePendingJson(pendingPath, pendingLabel, body);
   try {
     await link(pendingPath, file);
   } catch (error) {

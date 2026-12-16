@@ -502,6 +502,13 @@ the exact diff; this file records why the project changed.
 
 ### Fixed
 
+- On POSIX, the fixture-026 RSD-T02 runner refuses to publish into an output
+  directory owned by another user or writable by the group or others. It reports
+  `Refusing to publish <basename of FILE>: output directory <dir> must be owned by this user and not writable by group or others.`
+  If a pending write or sync fails, the runner removes its own partial file
+  without creating a temporary directory, so the run can retry after space
+  becomes available (#597).
+
 - The research-watch publisher takes its target from the checkout's `origin`
   so scheduled runs follow the fork or renamed organisation. Failure messages
   now distinguish errors before publication from failures during GitHub writes

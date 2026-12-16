@@ -163,16 +163,17 @@ test("policy-boundary failure is durably abstained before evaluator open and rep
   }
 });
 
-function failPendingWrite(t, pendingPath, beforeOpen) {
-  const failure = new Error("injected partial pending write");
+function failPendingWrite(t, pendingPath, { beforeOpen, beforeFailure, operation = "writeFile" } = {}) {
+  const failure = Object.assign(new Error("injected partial pending write"), { code: "ENOSPC" });
   const openFile = fs.open;
   t.mock.method(fs, "open", async (...args) => {
     if (args[1] === "wx") await beforeOpen?.(args[0]);
     const handle = await openFile(...args);
     if (args[0] === pendingPath && args[1] === "wx") {
       const write = handle.writeFile.bind(handle);
-      t.mock.method(handle, "writeFile", async () => {
-        await write("{");
+      t.mock.method(handle, operation, async () => {
+        if (operation === "writeFile") await write("{");
+        await beforeFailure?.(handle);
         throw failure;
       });
     }
@@ -182,10 +183,44 @@ function failPendingWrite(t, pendingPath, beforeOpen) {
   return failure;
 }
 
-async function assertNoQuarantine(pendingPath) {
-  const names = await fs.readdir(path.dirname(pendingPath));
-  assert.deepEqual(names.filter((name) => name.startsWith(`${path.basename(pendingPath)}.discard-`)), []);
+function restoreFs(t) {
+  t.mock.restoreAll();
+  syncBuiltinESMExports();
 }
+
+test("a group-writable output directory refuses publication before any write", {
+  skip: process.platform === "win32" && "Windows relies on the checkout ACL instead of POSIX mode bits",
+}, async (t) => {
+  const fixture = await temporaryOutput("fixture-026-rsd-t02-group-writable-");
+  t.after(() => cleanup(fixture));
+  await mkdir(fixture.output);
+  await fs.chmod(fixture.output, 0o775);
+  await assert.rejects(
+    () => executeFixture026RsdT02({ profile: "smoke", output: fixture.output, resume: true, policyTimeoutMs: 1 }),
+    { message: `Refusing to publish ${ARM_ABSTENTION_FILE}: output directory ${fixture.output} must be owned by this user and not writable by group or others.` },
+  );
+  assert.deepEqual(await fs.readdir(fixture.output), []);
+});
+
+test("ENOSPC removes the partial pending file without allocating another directory entry", async (t) => {
+  const fixture = await temporaryOutput("fixture-026-rsd-t02-no-space-");
+  t.after(() => cleanup(fixture));
+  await mkdir(fixture.output);
+  const before = await fs.readdir(fixture.output);
+  const pendingPath = path.join(fixture.output, ARM_ABSTENTION_PENDING_FILE);
+  const allocations = t.mock.method(fs, "mkdtemp");
+  const failure = failPendingWrite(t, pendingPath);
+  try {
+    await assert.rejects(
+      () => executeFixture026RsdT02({ profile: "smoke", output: fixture.output, resume: true, policyTimeoutMs: 1 }),
+      (error) => error === failure,
+    );
+    assert.deepEqual(await fs.readdir(fixture.output), before);
+    assert.equal(allocations.mock.callCount(), 0);
+  } finally {
+    restoreFs(t);
+  }
+});
 
 test("a failed pending write permits retry and a conflicting earlier publication survives", async (t) => {
   const fixture = await temporaryOutput("fixture-026-rsd-t02-pending-write-");
@@ -195,9 +230,11 @@ test("a failed pending write permits retry and a conflicting earlier publication
   const otherOutput = path.join(fixture.parent, "other");
   const otherPending = path.join(otherOutput, ARM_ABSTENTION_PENDING_FILE);
   const earlier = '{"earlier":true}\n';
-  const failure = failPendingWrite(t, pendingPath, async (file) => {
-    // Let another writer win after preflight but before the exclusive open.
-    if (file === otherPending) await writeFile(file, earlier, { flag: "wx" });
+  const failure = failPendingWrite(t, pendingPath, {
+    async beforeOpen(file) {
+      // Let another writer win after preflight but before the exclusive open.
+      if (file === otherPending) await writeFile(file, earlier, { flag: "wx" });
+    },
   });
   try {
     await assert.rejects(
@@ -207,10 +244,8 @@ test("a failed pending write permits retry and a conflicting earlier publication
     assert.equal(await readFile(otherPending, "utf8"), earlier);
     await assert.rejects(() => executeFixture026RsdT02(options), (error) => error === failure);
     await assert.rejects(() => lstat(pendingPath), { code: "ENOENT" });
-    await assertNoQuarantine(pendingPath);
   } finally {
-    t.mock.restoreAll();
-    syncBuiltinESMExports();
+    restoreFs(t);
   }
   const retried = await executeFixture026RsdT02({ ...options, resume: true });
   assertBoundaryAbstention(retried);
@@ -218,107 +253,56 @@ test("a failed pending write permits retry and a conflicting earlier publication
   assertStoredAbstention(published, JSON.parse(published), retried);
 });
 
-async function preparePendingSwap(t, { directory = false, afterMove, restoreError } = {}) {
+test("failed write cleanup keeps a swapped regular file and reports its path", async (t) => {
   const fixture = await temporaryOutput("fixture-026-rsd-t02-pending-swap-");
-  t.after(async () => {
-    t.mock.restoreAll();
-    syncBuiltinESMExports();
-    await cleanup(fixture);
-  });
+  t.after(() => cleanup(fixture));
   const pendingPath = path.join(fixture.output, ARM_ABSTENTION_PENDING_FILE);
   const replacement = path.join(fixture.parent, "replacement");
-  if (directory) await mkdir(replacement);
-  const payload = directory ? path.join(replacement, "child") : replacement;
-  await writeFile(payload, "another writer\n", { flag: "wx" });
-  const identity = await lstat(replacement, { bigint: true });
-  const rename = fs.rename;
-  const unlink = fs.unlink;
-  // Swap at the first destructive operation on the shared name, after the write failed.
-  let swapped = false;
-  async function swapOnce(file) {
-    if (file !== pendingPath || swapped) return;
-    if (directory) await rename(pendingPath, path.join(fixture.parent, "partial"));
-    await rename(replacement, pendingPath);
-    swapped = true;
+  const payload = Buffer.from("another writer\n");
+  await writeFile(replacement, payload, { flag: "wx" });
+  const failure = failPendingWrite(t, pendingPath, {
+    beforeFailure: () => fs.rename(replacement, pendingPath),
+  });
+  try {
+    await assert.rejects(
+      () => executeFixture026RsdT02({ profile: "smoke", output: fixture.output, policyTimeoutMs: 1 }),
+      (error) => {
+        assert.ok(error instanceof AggregateError);
+        assert.equal(error.cause, failure);
+        assert.equal(error.errors[0], failure);
+        assert.ok(error.errors[1].message.includes(pendingPath));
+        assert.ok(error.message.includes(pendingPath));
+        return true;
+      },
+    );
+    assert.deepEqual(await readFile(pendingPath), payload);
+  } finally {
+    restoreFs(t);
   }
-  t.mock.method(fs, "rename", async (source, destination) => {
-    await swapOnce(source);
-    if (destination === pendingPath && restoreError) throw restoreError;
-    await rename(source, destination);
-    if (source === pendingPath) await afterMove?.(destination, pendingPath);
-  });
-  t.mock.method(fs, "unlink", async (file) => {
-    await swapOnce(file);
-    return unlink(file);
-  });
-  const failure = failPendingWrite(t, pendingPath);
-  const run = () => executeFixture026RsdT02({ profile: "smoke", output: fixture.output, policyTimeoutMs: 1 });
-  return { run, failure, pendingPath, identity };
-}
-
-test("failed write cleanup restores a swapped pending file without leaving a private copy", async (t) => {
-  const { run, failure, pendingPath, identity } = await preparePendingSwap(t);
-  await assert.rejects(run, (error) => error === failure);
-  const restored = await lstat(pendingPath, { bigint: true });
-  assert.equal(restored.dev, identity.dev);
-  assert.equal(restored.ino, identity.ino);
-  assert.equal(await readFile(pendingPath, "utf8"), "another writer\n");
-  await assertNoQuarantine(pendingPath);
 });
 
-test("failed write cleanup restores a swapped non-empty directory", async (t) => {
-  const { run, failure, pendingPath } = await preparePendingSwap(t, { directory: true });
-  await assert.rejects(run, (error) => error === failure);
-  assert.ok((await lstat(pendingPath)).isDirectory());
-  assert.equal(await readFile(path.join(pendingPath, "child"), "utf8"), "another writer\n");
-  await assertNoQuarantine(pendingPath);
-});
-
-test("the pending quarantine is private before the entry is inspected", {
-  skip: process.platform === "win32" && "Windows does not expose POSIX ownership and mode bits",
-}, async (t) => {
-  let info;
-  const { run, failure, pendingPath } = await preparePendingSwap(t, {
-    afterMove: async (entry) => { info = await lstat(path.dirname(entry)); },
-  });
-  await assert.rejects(run, (error) => error === failure);
-  assert.ok(info.isDirectory());
-  assert.equal(info.uid, process.getuid());
-  assert.equal(info.mode & 0o7777, 0o700);
-  await assertNoQuarantine(pendingPath);
-});
-
-async function assertRetainedSwap(t, { reoccupy, restoreError }) {
-  let retained;
-  const { run, failure, pendingPath } = await preparePendingSwap(t, {
-    restoreError,
-    afterMove: async (entry, pending) => {
-      retained = entry;
-      if (reoccupy) await writeFile(pending, "new writer\n", { flag: "wx" });
+test("a missing pending file leaves the sync error intact and the handle closed", async (t) => {
+  const fixture = await temporaryOutput("fixture-026-rsd-t02-pending-missing-");
+  t.after(() => cleanup(fixture));
+  const pendingPath = path.join(fixture.output, ARM_ABSTENTION_PENDING_FILE);
+  let opened;
+  const failure = failPendingWrite(t, pendingPath, {
+    operation: "sync",
+    async beforeFailure(handle) {
+      opened = handle;
+      await fs.unlink(pendingPath);
     },
   });
-  await assert.rejects(run, (error) => {
-    assert.ok(error instanceof AggregateError);
-    assert.equal(error.cause, failure);
-    assert.equal(error.errors[0], failure);
-    if (restoreError) assert.equal(error.errors[1], restoreError);
-    else assert.equal(error.errors[1].code, "EEXIST");
-    assert.ok(error.message.includes(retained));
-    return true;
-  });
-  assert.equal(path.basename(retained), "entry");
-  assert.ok(path.dirname(retained).startsWith(`${pendingPath}.discard-`));
-  if (reoccupy) assert.equal(await readFile(pendingPath, "utf8"), "new writer\n");
-  else await assert.rejects(() => lstat(pendingPath), { code: "ENOENT" });
-  assert.equal(await readFile(retained, "utf8"), "another writer\n");
-}
-
-test("a contested restore keeps both writers' files and reports the quarantine path", async (t) => {
-  await assertRetainedSwap(t, { reoccupy: true });
-});
-
-test("a failed restore leaves the foreign entry in the reported quarantine", async (t) => {
-  await assertRetainedSwap(t, { restoreError: new Error("injected restore failure") });
+  try {
+    await assert.rejects(
+      () => executeFixture026RsdT02({ profile: "smoke", output: fixture.output, policyTimeoutMs: 1 }),
+      (error) => error === failure,
+    );
+    assert.equal(opened.fd, -1);
+    assert.deepEqual(await fs.readdir(fixture.output), []);
+  } finally {
+    restoreFs(t);
+  }
 });
 
 test("whole-system arm responses are committed before any evaluator-bearing raw record", async () => {
