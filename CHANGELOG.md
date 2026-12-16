@@ -144,6 +144,13 @@ the exact diff; this file records why the project changed.
 
 ### Security
 
+- vite moves from 8.3.6 to 8.3.7 (GHSA-p4f5-76q4-ffq7, critical: a
+  development server exposed on the network permits remote code
+  execution). Its Rolldown range moves Rolldown from 1.2.16 to 1.2.19 and
+  adds optional WebAssembly packages to the lock. The PDF renderer's
+  installed-dependency check now skips a missing optional package once
+  every package that depends on it is excluded for the renderer platform.
+  The third-party notices are regenerated and the book is rendered again.
 - minimatch moves from 11.0.8 to 11.0.10 through the existing override
   under `@typescript-eslint/typescript-estree` (GHSA-3924-r96c-gp9w,
   CVE-2026-141514), the low advisory the 11.0.8 update left open. Only
