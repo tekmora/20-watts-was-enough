@@ -1256,6 +1256,7 @@ export function validateCiNativeReleaseWorkflowObject(
 // Windows and macOS sources compile nowhere else (decision 0037 keeps the
 // Windows implementation authoritative).
 const goRaceTestCommand = "go -C tooling test -race -count=1 ./... && go -C tooling vet ./...";
+const goLintCommand = "go -C tooling tool -modfile=tools/go.mod golangci-lint run --config .golangci.yml ./...";
 const goCrossPlatformVetStep = "Type-check the Windows and macOS builds";
 const goCrossPlatformVetCommand = [
   "GOOS=windows GOARCH=amd64 go -C tooling vet ./...",
@@ -1265,6 +1266,9 @@ const goCrossPlatformVetCommand = [
 export function validateGoGateScriptObject(scripts, relativePath = "package.json") {
   if (scripts?.["test:go"] !== goRaceTestCommand) {
     return [`${relativePath}: test:go must run the complete tooling test gate under the race detector and vet, bypassing the test cache with -count=1`];
+  }
+  if (scripts?.["lint:go"] !== goLintCommand) {
+    return [`${relativePath}: lint:go must run the pinned read guard over the tooling module`];
   }
   return [];
 }
@@ -4286,7 +4290,7 @@ function workstationShardCommand(files) {
 }
 
 const aggregateTestScripts = Object.freeze([
-  "test:go", "validate:tooling", "validate:policy", "validate:topics", "validate:impact", "test:runtime", "test:policy",
+  "test:go", "lint:go", "validate:tooling", "validate:policy", "validate:topics", "validate:impact", "test:runtime", "test:policy",
   "test:release", "check:code-shape", "test:code-shape", "check:prose", "test:prose",
   "typecheck", "lint", "test:site-unit", "test:site-browser", "validate:translations", "test:translations",
   "validate:docs", "test:sources", "validate:coverage", "validate:plots", "validate:mechanism-index", "test:mechanism-index",
@@ -4595,9 +4599,9 @@ function validatePackageScripts(manifest, relativePath) {
   findings.push(...validateToolingValidationScript(scripts["validate:tooling"], relativePath));
   if (
     typeof scripts.test !== "string"
-    || !scripts.test.startsWith("npm run test:go && npm run validate:tooling && ")
+    || !scripts.test.startsWith("npm run test:go && npm run lint:go && npm run validate:tooling && ")
   ) {
-    findings.push(`${relativePath}: the aggregate test gate must begin with Go tests and real catalogue validation`);
+    findings.push(`${relativePath}: the aggregate test gate must begin with Go tests, the read guard and real catalogue validation`);
   }
   if (scripts.pretest !== "npm run validate:runtime") {
     findings.push(`${relativePath}: pretest must fail fast on the exact Node runtime policy`);
@@ -4678,13 +4682,11 @@ export function validateFullCiFanOutCoverageObject(
 
   const goJob = workflow?.jobs?.["lane-go"];
   const goSteps = Array.isArray(goJob?.steps) ? goJob.steps : [];
-  const hasGoTestStep = continueOnErrorIsDisabled(goJob)
-    && unconditionalStepIndex(
-      goSteps,
-      (step) => step?.run?.trim() === goRaceTestCommand,
-    ) >= 0;
-  if (hasGoTestStep) {
-    coveredEntries.add("npm run test:go");
+  for (const [script, command] of [["test:go", goRaceTestCommand], ["lint:go", goLintCommand]]) {
+    if (continueOnErrorIsDisabled(goJob)
+      && unconditionalStepIndex(goSteps, (step) => step?.run?.trim() === command) >= 0) {
+      coveredEntries.add(`npm run ${script}`);
+    }
   }
 
   const fullEntries = String(scripts["check:full-without-workstation"] ?? "")

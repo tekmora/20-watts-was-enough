@@ -680,6 +680,14 @@ test("full-mode lanes cover every non-workstation check and lane-go satisfies Go
     "package.json: full-mode lanes drop npm run test:go from check:full-without-workstation",
   ]);
 
+  const skippedReadGuard = structuredClone(validCi);
+  skippedReadGuard.jobs["lane-go"].steps.find(
+    (step) => step.run === manifest.scripts["lint:go"],
+  ).if = "false";
+  assert.deepEqual(validateFullCiFanOutCoverageObject(manifest, skippedReadGuard), [
+    "package.json: full-mode lanes drop npm run lint:go from check:full-without-workstation",
+  ]);
+
   const detachedLane = structuredClone(validCi);
   detachedLane.jobs["lane-site"].steps = detachedLane.jobs["lane-site"].steps.filter(
     (step) => step.run?.trim() !== "npm run check:lane-site",
@@ -1971,6 +1979,10 @@ test("CI builds and executes the native release binary in the Go lane", () => {
 test("Go gates run under the race detector and type-check the Windows and macOS builds", () => {
   const scripts = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts;
   assert.deepEqual(validateGoGateScriptObject(scripts), []);
+  assert.deepEqual(validateGoGateScriptObject({
+    ...scripts,
+    "lint:go": scripts["lint:go"].replace("./...", "./cmd/..."),
+  }), ["package.json: lint:go must run the pinned read guard over the tooling module"]);
   assert.deepEqual(validateGoGateScriptObject({
     ...scripts,
     "test:go": "go -C tooling test ./... && go -C tooling vet ./...",
