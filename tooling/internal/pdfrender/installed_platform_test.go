@@ -123,6 +123,36 @@ func TestRendererHoistedDependencies(t *testing.T) {
 	}
 }
 
+func TestRendererHoistedPeerDependencies(t *testing.T) {
+	t.Parallel()
+	const runtimePath = "node_modules/runtime"
+	for _, tc := range []struct {
+		name     string
+		optional bool
+		want     []string
+	}{
+		{"optional-peer", true, nil},
+		{"required-peer", false, []string{runtimePath}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeInstalledDependencyFixture(t, root)
+			deps := map[string]string{"runtime": "*"}
+			addPlatformDependency(t, root, "node_modules/wasm", map[string]any{
+				"cpu": []string{"wasm32"}, "dependencies": deps,
+			}, false)
+			addPlatformDependency(t, root, runtimePath, nil, false)
+			addPlatformDependency(t, root, linuxBindingPackage, map[string]any{
+				"os": []string{"linux"}, "cpu": []string{"x64"},
+				"peerDependencies":     deps,
+				"peerDependenciesMeta": map[string]any{"runtime": map[string]bool{"optional": tc.optional}},
+			}, true)
+			checkMissingRendererPackages(t, root, tc.want)
+		})
+	}
+}
+
 func TestRendererHoistedTransitiveDependencies(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -151,13 +181,18 @@ func TestRendererHoistedTransitiveDependencies(t *testing.T) {
 
 func TestRendererRejectsMalformedDependencyMap(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
-	writeInstalledDependencyFixture(t, root)
-	addPlatformDependency(t, root, linuxBindingPackage, map[string]any{"dependencies": []string{"core"}}, true)
-	_, err := inspectInstalledDependencies(context.Background(), root)
-	var invalid *json.UnmarshalTypeError
-	if !errors.As(err, &invalid) || !strings.Contains(err.Error(), linuxBindingPackage) {
-		t.Fatalf("inspection = %v, want dependency decode error with package path", err)
+	for _, field := range []string{"dependencies", "peerDependenciesMeta"} {
+		t.Run(field, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeInstalledDependencyFixture(t, root)
+			addPlatformDependency(t, root, linuxBindingPackage, map[string]any{field: []string{"core"}}, true)
+			_, err := inspectInstalledDependencies(context.Background(), root)
+			var invalid *json.UnmarshalTypeError
+			if !errors.As(err, &invalid) || invalid.Field != field || !strings.Contains(err.Error(), linuxBindingPackage) {
+				t.Fatalf("inspection = %v, want %s decode error with package path", err, field)
+			}
+		})
 	}
 }
 

@@ -237,6 +237,9 @@ type rendererPackageMetadata struct {
 	Dependencies         map[string]string `json:"dependencies"`
 	OptionalDependencies map[string]string `json:"optionalDependencies"`
 	PeerDependencies     map[string]string `json:"peerDependencies"`
+	PeerDependenciesMeta map[string]struct {
+		Optional bool `json:"optional"`
+	} `json:"peerDependenciesMeta"`
 }
 
 type rendererPackage struct {
@@ -300,6 +303,12 @@ func buildRendererGraph(declared dependencyLock, actual map[string]bool, paths [
 		}
 		packages.linkDependencies(relative, metadata.Dependencies)
 		packages.linkDependencies(relative, metadata.OptionalDependencies)
+		// npm does not automatically install optional peers.
+		for name, peer := range metadata.PeerDependenciesMeta {
+			if peer.Optional {
+				delete(metadata.PeerDependencies, name)
+			}
+		}
 		packages.linkDependencies(relative, metadata.PeerDependencies)
 	}
 	propagateRendererExclusions(excluded)
