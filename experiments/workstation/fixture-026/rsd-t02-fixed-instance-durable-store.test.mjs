@@ -253,6 +253,58 @@ test("raw open and replay retain close failures alongside the primary error and 
   }
 });
 
+async function assertInvalidRawRecovery(t, closeFailure, checkError) {
+  const temporary = await mkdtemp(path.join(os.tmpdir(), "20w-f026-decode-"));
+  const open = fs.open;
+  let closeRaw;
+  let closed = false;
+  try {
+    const identity = await prepareFixture026RsdT02SafeOutputDirectory(temporary);
+    const options = ledgerOptions(identity);
+    const rawPath = path.join(identity.path, options.rawFilename);
+    await writeFile(rawPath, Buffer.from([0xff]));
+    t.mock.method(fs, "open", async (...args) => {
+      const handle = await open(...args);
+      if (args[0] !== rawPath) return handle;
+      closeRaw = handle.close.bind(handle);
+      handle.close = async () => {
+        await closeRaw();
+        closed = true;
+        if (closeFailure) throw closeFailure;
+      };
+      return handle;
+    });
+    syncBuiltinESMExports();
+    await assert.rejects(openFixture026RsdT02BoundedCheckpointLedger(options), checkError);
+    assert.equal(closed, true, "raw handle must close before open rejects");
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    if (!closed) await closeRaw?.();
+    await rm(temporary, { recursive: true, force: true });
+  }
+}
+
+test("invalid raw UTF-8 closes the handle and rejects with the decode error", async (t) => {
+  await assertInvalidRawRecovery(t, null, (error) => {
+    assert.ok(error instanceof TypeError);
+    assert.equal(error.code, "ERR_ENCODING_INVALID_ENCODED_DATA");
+    return true;
+  });
+});
+
+test("invalid raw UTF-8 remains the cause when closing the handle also fails", async (t) => {
+  const closeFailure = new Error("raw close failed");
+  await assertInvalidRawRecovery(t, closeFailure, (error) => {
+    assert.ok(error instanceof AggregateError);
+    assert.ok(error.cause instanceof TypeError);
+    assert.equal(error.cause.code, "ERR_ENCODING_INVALID_ENCODED_DATA");
+    assert.equal(error.errors[0], error.cause);
+    assert.equal(error.errors[1], closeFailure);
+    return true;
+  });
+});
+
 test("a hardlink introduced after open blocks the next append", async (t) => {
   const temporary = await mkdtemp(path.join(os.tmpdir(), "20w-f026-late-hardlink-"));
   const outputDirectory = path.join(temporary, "run");

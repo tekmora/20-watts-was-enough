@@ -573,8 +573,8 @@ export async function openFixture026RsdT02BoundedCheckpointLedger({
   const rawPath = leafPath(outputIdentity, rawFilename, "Raw disk ledger path");
   const checkpointPath = leafPath(outputIdentity, checkpointFilename, "Checkpoint path");
   const heldRaw = await openPersistentRaw(rawPath, outputIdentity, maximumRawBytes);
-  const raw = new TextDecoder("utf-8", { fatal: true }).decode(heldRaw.bytes);
   try {
+    const raw = new TextDecoder("utf-8", { fatal: true }).decode(heldRaw.bytes);
     const session = {
       artifact, ledgerFormat, outputIdentity, rawPath, checkpointPath, heldRaw,
       maximumRecords, maximumRawBytes, maximumCheckpointBytes, runIdentity,
