@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {
+import fs, {
   link,
   mkdir,
   mkdtemp,
@@ -9,6 +9,7 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -195,6 +196,59 @@ test("raw and checkpoint recovery reads enforce frozen byte and record bounds", 
       /exceeds its record bound/u,
     );
   } finally {
+    await rm(temporary, { recursive: true, force: true });
+  }
+});
+
+test("raw open and replay retain close failures alongside the primary error and cause", async (t) => {
+  const temporary = await mkdtemp(path.join(os.tmpdir(), "20w-f026-close-"));
+  const open = fs.open;
+  const readFailure = new Error("raw read failed");
+  const closeFailure = new Error("raw close failed");
+  let failRead = true;
+  let ledger;
+  try {
+    const identity = await prepareFixture026RsdT02SafeOutputDirectory(temporary);
+    const recover = () => openFixture026RsdT02BoundedCheckpointLedger(ledgerOptions(identity));
+    ledger = await recover();
+    await ledger.append(event("a", 1, 0));
+    const checkpoint = await ledger.saveCheckpoint();
+    const summary = ledger.summary();
+    assert.equal(await readFile(ledger.paths.checkpointPath, "utf8"), `${JSON.stringify(checkpoint, null, 2)}\n`);
+    await ledger.close();
+    ledger = await recover();
+    assert.deepEqual(ledger.summary(), summary);
+    await ledger.close();
+    await writeFile(ledger.paths.checkpointPath, "{\n");
+    t.mock.method(fs, "open", async (...args) => {
+      const handle = await open(...args);
+      if (args[0] !== ledger.paths.rawPath) return handle;
+      const close = handle.close.bind(handle);
+      if (failRead) handle.read = async () => { throw readFailure; };
+      handle.close = async () => {
+        await close();
+        throw closeFailure;
+      };
+      return handle;
+    });
+    syncBuiltinESMExports();
+    await assert.rejects(recover(), (error) => {
+      assert.equal(error.cause, readFailure);
+      assert.deepEqual(error.errors, [readFailure, closeFailure]);
+      return true;
+    });
+    failRead = false;
+    await assert.rejects(recover(), (error) => {
+      assert.match(error.message, /Checkpoint is invalid JSON/);
+      assert.equal(error.message, error.cause.message);
+      assert.ok(error.cause.cause instanceof SyntaxError);
+      assert.deepEqual(error.errors, [error.cause, closeFailure]);
+      return true;
+    });
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    await ledger?.close();
     await rm(temporary, { recursive: true, force: true });
   }
 });

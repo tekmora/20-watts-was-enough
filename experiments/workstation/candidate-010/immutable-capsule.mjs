@@ -18,6 +18,10 @@ import { discoverCandidate010SourceFiles } from "./source-bundle.mjs";
 
 const executeFile = promisify(execFile);
 const INVENTORY_READ_CONCURRENCY = 8;
+// Match source-bundle.mjs. The inventory has a root, a files array, three
+// summary fields and at most one three-field row per filesystem entry.
+const MAXIMUM_CAPSULE_ENTRIES = 10_000;
+const MAXIMUM_CANONICAL_VALUES = 5 + 4 * MAXIMUM_CAPSULE_ENTRIES;
 const CAPSULE_PREFIX = "candidate-010-capsule-";
 
 export const IMMUTABLE_CAPSULE_VERSION = "candidate-010-immutable-capsule-v1";
@@ -37,18 +41,42 @@ function sha256(body) {
   return createHash("sha256").update(body).digest("hex");
 }
 
-function canonical(value) {
-  if (value === null || typeof value === "boolean" || typeof value === "string") {
-    return JSON.stringify(value);
+function appendCanonical(value, stack, chunks) {
+  if (value !== null && typeof value === "object") {
+    const keys = Array.isArray(value) ? null : Object.keys(value).sort();
+    chunks.push(keys ? "{" : "[");
+    stack.push({ value, keys, index: 0, length: keys ? keys.length : value.length });
+    return;
   }
-  if (typeof value === "number" && Number.isFinite(value)) return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (value && typeof value === "object") {
-    return `{${Object.keys(value).sort().map((key) => (
-      `${JSON.stringify(key)}:${canonical(value[key])}`
-    )).join(",")}}`;
+  if (value === null || typeof value === "boolean" || typeof value === "string" || Number.isFinite(value)) {
+    chunks.push(JSON.stringify(value));
+    return;
   }
   refuse(`inventory contains a non-canonical ${typeof value} value`);
+}
+
+function canonical(value) {
+  const chunks = [];
+  const stack = [];
+  appendCanonical(value, stack, chunks);
+  for (let visited = 1; visited <= MAXIMUM_CANONICAL_VALUES; visited += 1) {
+    while (stack.length > 0 && stack.at(-1).index === stack.at(-1).length) {
+      chunks.push(stack.pop().keys ? "}" : "]");
+    }
+    if (stack.length === 0) return chunks.join("");
+    if (visited === MAXIMUM_CANONICAL_VALUES) refuse(`inventory exceeds ${visited} canonical values`);
+    const frame = stack.at(-1);
+    const index = frame.index++;
+    if (index > 0) chunks.push(",");
+    if (frame.keys) {
+      const key = frame.keys[index];
+      chunks.push(JSON.stringify(key), ":");
+      appendCanonical(frame.value[key], stack, chunks);
+    } else if (index in frame.value) {
+      // Array.map skips holes, but join still emits their separators.
+      appendCanonical(frame.value[index], stack, chunks);
+    }
+  }
 }
 
 function structurallyEqual(left, right) {
@@ -202,28 +230,43 @@ async function mapBounded(values, limit, callback) {
   return results;
 }
 
+async function directoryFrame(directory, prefix, sorted) {
+  const entries = await readdir(directory, { withFileTypes: true });
+  if (sorted) entries.sort((left, right) => left.name.localeCompare(right.name));
+  return { directory, prefix, entries, index: 0 };
+}
+
+// Resume the parent only after its child. Yield before descent so the caller
+// can reject a link or check the resolved directory before we read it.
+async function* capsuleEntries(root, sorted = false) {
+  const stack = [await directoryFrame(root, "", sorted)];
+  for (let visited = 0; visited <= MAXIMUM_CAPSULE_ENTRIES; visited += 1) {
+    while (stack.length > 0 && stack.at(-1).index === stack.at(-1).entries.length) stack.pop();
+    if (stack.length === 0) return;
+    if (visited === MAXIMUM_CAPSULE_ENTRIES) refuse(`capsule exceeds ${visited} filesystem entries`);
+    const frame = stack.at(-1);
+    const entry = frame.entries[frame.index++];
+    const absolute = path.join(frame.directory, entry.name);
+    const relative = frame.prefix ? `${frame.prefix}/${entry.name}` : entry.name;
+    yield { entry, absolute, relative };
+    if (entry.isDirectory()) stack.push(await directoryFrame(absolute, relative, sorted));
+  }
+}
+
 async function inventory(capsuleRoot) {
   const rootReal = await realpath(capsuleRoot);
   const files = [];
-  async function visit(directory, prefix = "") {
-    const entries = await readdir(directory, { withFileTypes: true });
-    entries.sort((left, right) => left.name.localeCompare(right.name));
-    for (const entry of entries) {
-      const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
-      const absolute = path.join(directory, entry.name);
-      if (entry.isSymbolicLink()) refuse(`capsule contains a symbolic link or reparse point: ${relative}`);
-      if (entry.isDirectory()) {
-        const resolved = await realpath(absolute);
-        if (!isInside(rootReal, resolved)) refuse(`capsule directory resolves outside root: ${relative}`);
-        await visit(absolute, relative);
-      } else if (entry.isFile()) {
-        files.push(Object.freeze({ absolute, relative }));
-      } else {
-        refuse(`capsule contains an unsupported filesystem entry: ${relative}`);
-      }
+  for await (const { entry, absolute, relative } of capsuleEntries(rootReal, true)) {
+    if (entry.isSymbolicLink()) refuse(`capsule contains a symbolic link or reparse point: ${relative}`);
+    if (entry.isDirectory()) {
+      const resolved = await realpath(absolute);
+      if (!isInside(rootReal, resolved)) refuse(`capsule directory resolves outside root: ${relative}`);
+    } else if (entry.isFile()) {
+      files.push(Object.freeze({ absolute, relative }));
+    } else {
+      refuse(`capsule contains an unsupported filesystem entry: ${relative}`);
     }
   }
-  await visit(rootReal);
   files.sort((left, right) => left.relative.localeCompare(right.relative));
   const rows = await mapBounded(files, INVENTORY_READ_CONCURRENCY, async ({ absolute, relative }) => {
     const body = await readStableOpenedFile(absolute, {
@@ -246,20 +289,14 @@ async function inventory(capsuleRoot) {
 
 async function makeReadOnly(capsuleRoot) {
   const failures = [];
-  const directories = [];
-  async function visit(directory) {
-    directories.push(directory);
-    const entries = await readdir(directory, { withFileTypes: true });
-    for (const entry of entries) {
-      const absolute = path.join(directory, entry.name);
-      if (entry.isSymbolicLink()) refuse("cannot seal a capsule containing symbolic links or reparse points");
-      if (entry.isDirectory()) await visit(absolute);
-      else if (entry.isFile()) {
-        await chmod(absolute, 0o444).catch((error) => failures.push(`${absolute}:${error.code ?? error.message}`));
-      } else refuse("cannot seal a capsule containing unsupported filesystem entries");
-    }
+  const directories = [capsuleRoot];
+  for await (const { entry, absolute } of capsuleEntries(capsuleRoot)) {
+    if (entry.isSymbolicLink()) refuse("cannot seal a capsule containing symbolic links or reparse points");
+    if (entry.isDirectory()) directories.push(absolute);
+    else if (entry.isFile()) {
+      await chmod(absolute, 0o444).catch((error) => failures.push(`${absolute}:${error.code ?? error.message}`));
+    } else refuse("cannot seal a capsule containing unsupported filesystem entries");
   }
-  await visit(capsuleRoot);
   directories.sort((left, right) => right.length - left.length);
   for (const directory of directories) {
     await chmod(directory, 0o555).catch((error) => failures.push(`${directory}:${error.code ?? error.message}`));
@@ -273,20 +310,14 @@ async function makeReadOnly(capsuleRoot) {
 }
 
 async function makeWritableForRemoval(capsuleRoot) {
-  const directories = [];
-  async function visit(directory) {
-    directories.push(directory);
-    const entries = await readdir(directory, { withFileTypes: true });
-    for (const entry of entries) {
-      const absolute = path.join(directory, entry.name);
-      if (entry.isSymbolicLink()) refuse("destroy refuses a capsule containing symbolic links or reparse points");
-      if (entry.isDirectory()) await visit(absolute);
-      else if (entry.isFile()) await chmod(absolute, 0o600);
-      else refuse("destroy refuses unsupported capsule entries");
-    }
-  }
+  const directories = [capsuleRoot];
   await chmod(capsuleRoot, 0o700);
-  await visit(capsuleRoot);
+  for await (const { entry, absolute } of capsuleEntries(capsuleRoot)) {
+    if (entry.isSymbolicLink()) refuse("destroy refuses a capsule containing symbolic links or reparse points");
+    if (entry.isDirectory()) directories.push(absolute);
+    else if (entry.isFile()) await chmod(absolute, 0o600);
+    else refuse("destroy refuses unsupported capsule entries");
+  }
   for (const directory of directories) await chmod(directory, 0o700);
 }
 
@@ -301,13 +332,7 @@ function validateDescriptor(descriptor) {
   ) refuse("invalid capsule descriptor");
 }
 
-export async function buildImmutableExecutionCapsule({
-  repositoryRoot = process.cwd(),
-  capsuleParent = os.tmpdir(),
-  sourcePaths = null,
-  sourceCommit = null,
-  candidateDirectory = "experiments/workstation/candidate-010",
-} = {}) {
+async function prepareCapsule({ repositoryRoot, capsuleParent, sourcePaths, sourceCommit, candidateDirectory }) {
   const repository = await regularContainedDirectory(repositoryRoot, "repositoryRoot");
   const parent = await regularContainedDirectory(capsuleParent, "capsuleParent");
   if (isInside(repository, parent)) {
@@ -331,29 +356,64 @@ export async function buildImmutableExecutionCapsule({
   ) {
     refuse("new capsule escaped its isolated parent");
   }
+  return { repository, parent, normalized, headCommit, capsuleReal };
+}
+
+async function materializeSources(repository, headCommit, normalized, capsuleReal) {
   const gitObjects = [];
+  for (const relative of normalized) {
+    const committed = await committedBlob(repository, headCommit, relative);
+    const destination = path.resolve(capsuleReal, ...relative.split("/"));
+    if (!isInside(capsuleReal, destination)) refuse(`capsule destination escapes root: ${relative}`);
+    await mkdir(path.dirname(destination), { recursive: true });
+    await writeFile(destination, committed.body, { flag: "wx", mode: 0o600 });
+    gitObjects.push(Object.freeze({
+      path: relative,
+      git_mode: committed.git_mode,
+      git_object_id: committed.git_object_id,
+    }));
+  }
+  return gitObjects;
+}
+
+async function sealCapsule(capsuleReal, normalized) {
+  const preSeal = await inventory(capsuleReal);
+  if (!structurallyEqual(preSeal.files.map((row) => row.path), normalized)) {
+    refuse("materialized capsule inventory differs from selected source paths");
+  }
+  const readOnly = await makeReadOnly(capsuleReal);
+  const postSeal = await inventory(capsuleReal);
+  if (preSeal.inventory_sha256 !== postSeal.inventory_sha256) {
+    refuse("capsule bytes changed while applying the practical read-only seal");
+  }
+  return { preSeal, readOnly, postSeal };
+}
+
+async function cleanupFailedCapsule(capsuleReal, error) {
+  const failures = [];
+  const recordFailure = (failure) => {
+    if (failure?.code !== "ENOENT") failures.push(failure);
+  };
+  await makeWritableForRemoval(capsuleReal).catch(recordFailure);
+  await rm(capsuleReal, { recursive: true, force: true }).catch(recordFailure);
+  if (failures.length > 0) {
+    throw new AggregateError([error, ...failures], error.message, { cause: error });
+  }
+}
+
+export async function buildImmutableExecutionCapsule({
+  repositoryRoot = process.cwd(),
+  capsuleParent = os.tmpdir(),
+  sourcePaths = null,
+  sourceCommit = null,
+  candidateDirectory = "experiments/workstation/candidate-010",
+} = {}) {
+  const { repository, parent, normalized, headCommit, capsuleReal } = await prepareCapsule({
+    repositoryRoot, capsuleParent, sourcePaths, sourceCommit, candidateDirectory,
+  });
   try {
-    for (const relative of normalized) {
-      const committed = await committedBlob(repository, headCommit, relative);
-      const destination = path.resolve(capsuleReal, ...relative.split("/"));
-      if (!isInside(capsuleReal, destination)) refuse(`capsule destination escapes root: ${relative}`);
-      await mkdir(path.dirname(destination), { recursive: true });
-      await writeFile(destination, committed.body, { flag: "wx", mode: 0o600 });
-      gitObjects.push(Object.freeze({
-        path: relative,
-        git_mode: committed.git_mode,
-        git_object_id: committed.git_object_id,
-      }));
-    }
-    const preSeal = await inventory(capsuleReal);
-    if (!structurallyEqual(preSeal.files.map((row) => row.path), normalized)) {
-      refuse("materialized capsule inventory differs from selected source paths");
-    }
-    const readOnly = await makeReadOnly(capsuleReal);
-    const postSeal = await inventory(capsuleReal);
-    if (preSeal.inventory_sha256 !== postSeal.inventory_sha256) {
-      refuse("capsule bytes changed while applying the practical read-only seal");
-    }
+    const gitObjects = await materializeSources(repository, headCommit, normalized, capsuleReal);
+    const { preSeal, readOnly, postSeal } = await sealCapsule(capsuleReal, normalized);
     return Object.freeze({
       schema: 1,
       capsule_version: IMMUTABLE_CAPSULE_VERSION,
@@ -370,8 +430,7 @@ export async function buildImmutableExecutionCapsule({
       limits: IMMUTABLE_CAPSULE_LIMITS,
     });
   } catch (error) {
-    await makeWritableForRemoval(capsuleReal).catch(() => {});
-    await rm(capsuleReal, { recursive: true, force: true }).catch(() => {});
+    await cleanupFailedCapsule(capsuleReal, error);
     throw error;
   }
 }

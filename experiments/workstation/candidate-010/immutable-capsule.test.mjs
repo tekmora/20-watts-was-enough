@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import {
+import fs, {
   access,
   chmod,
   mkdir,
@@ -11,10 +11,12 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
+import { canonicalJson } from "../lib/canonical-json.mjs";
 import {
   IMMUTABLE_CAPSULE_LIMITS,
   buildImmutableExecutionCapsule,
@@ -75,16 +77,6 @@ async function cleanupFixture(value) {
   await rm(value.capsuleParent, { recursive: true, force: true });
 }
 
-function keySortedRoundTrip(value) {
-  if (Array.isArray(value)) return value.map(keySortedRoundTrip);
-  if (value && typeof value === "object") {
-    return Object.fromEntries(Object.keys(value).sort().map((key) => (
-      [key, keySortedRoundTrip(value[key])]
-    )));
-  }
-  return value;
-}
-
 test("capsule materializes exact clean HEAD blobs and verifies a deterministic sealed inventory", async () => {
   const value = await fixture();
   let descriptor;
@@ -131,7 +123,7 @@ test("verification accepts canonical JSON key sorting but preserves exact invent
       sourcePaths,
       candidateDirectory: "candidate",
     });
-    const sortedDescriptor = JSON.parse(JSON.stringify(keySortedRoundTrip(descriptor)));
+    const sortedDescriptor = JSON.parse(canonicalJson(descriptor));
     const verified = await verifyImmutableExecutionCapsule(sortedDescriptor);
     assert.equal(verified.inventory_sha256, descriptor.inventory_sha256);
 
@@ -164,6 +156,80 @@ test("verification accepts canonical JSON key sorting but preserves exact invent
     );
   } finally {
     if (descriptor) await destroyImmutableExecutionCapsule(descriptor);
+    await cleanupFixture(value);
+  }
+});
+
+test("canonical inventory counts every value and refuses the first unsupported leaf in key order", async () => {
+  const value = await fixture();
+  let descriptor;
+  try {
+    descriptor = await buildImmutableExecutionCapsule({ ...value, sourcePaths, candidateDirectory: "candidate" });
+    const verify = (extra) => verifyImmutableExecutionCapsule({
+      ...descriptor,
+      post_seal_inventory: { ...descriptor.post_seal_inventory, extra },
+    });
+    await assert.rejects(verify({ z: undefined, a: [Infinity, 1n] }), {
+      message: "Refusing immutable capsule: inventory contains a non-canonical number value",
+    });
+    // Five inventory values, four per row and one extra array.
+    const items = Array(40_005 - 5 - 4 * sourcePaths.length - 1).fill(null);
+    await assert.rejects(verify(items), /inventory or bytes differ/);
+    items.push(null);
+    await assert.rejects(verify(items), /inventory exceeds 40005 canonical values/);
+  } finally {
+    if (descriptor) await destroyImmutableExecutionCapsule(descriptor);
+    await cleanupFixture(value);
+  }
+});
+
+test("inventory visits sorted subtrees before siblings and counts entries across directories", async (t) => {
+  const value = await fixture();
+  let descriptor;
+  try {
+    descriptor = await buildImmutableExecutionCapsule({ ...value, sourcePaths, candidateDirectory: "candidate" });
+    const directory = { name: "candidate", isSymbolicLink: () => false, isDirectory: () => true };
+    const file = { name: "file", isSymbolicLink: () => false, isDirectory: () => false, isFile: () => true };
+    const link = { name: "link", isSymbolicLink: () => true };
+    const children = [...Array(9_998).fill(file), link];
+    t.mock.method(fs, "readdir", async (root) => (
+      root === descriptor.capsule_root ? [link, directory] : children
+    ));
+    syncBuiltinESMExports();
+    await assert.rejects(verifyImmutableExecutionCapsule(descriptor), /reparse point: candidate\/link$/);
+    children.unshift(file);
+    await assert.rejects(verifyImmutableExecutionCapsule(descriptor), /capsule exceeds 10000 filesystem entries/);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    if (descriptor) await destroyImmutableExecutionCapsule(descriptor);
+    await cleanupFixture(value);
+  }
+});
+
+test("capsule construction retains both cleanup failures in order with the original error", async (t) => {
+  const value = await fixture();
+  const primary = new Error("inventory failed");
+  const writable = new Error("chmod failed");
+  const removal = new Error("removal failed");
+  try {
+    t.mock.method(fs, "readdir", async () => { throw primary; });
+    t.mock.method(fs, "chmod", async () => { throw writable; });
+    t.mock.method(fs, "rm", async () => { throw removal; });
+    syncBuiltinESMExports();
+    const build = () => buildImmutableExecutionCapsule({ ...value, sourcePaths, candidateDirectory: "candidate" });
+    await assert.rejects(build(), (error) => {
+      assert.equal(error.message, primary.message);
+      assert.equal(error.cause, primary);
+      assert.deepEqual(error.errors, [primary, writable, removal]);
+      return true;
+    });
+    writable.code = "ENOENT";
+    removal.code = "ENOENT";
+    await assert.rejects(build(), (error) => error === primary);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
     await cleanupFixture(value);
   }
 });
