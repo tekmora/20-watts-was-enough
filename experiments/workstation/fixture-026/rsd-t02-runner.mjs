@@ -1,13 +1,13 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   access,
-  constants,
   link,
   lstat,
   mkdir,
   open,
   readFile,
   realpath,
+  rename,
   stat,
   unlink,
   writeFile,
@@ -422,37 +422,51 @@ async function readCanonicalJsonArtifact(file, label) {
   });
 }
 
+async function movePendingForDiscard(pendingPath) {
+  const privatePath = `${pendingPath}.discard-${process.pid}-${randomBytes(16).toString("hex")}`;
+  try {
+    await rename(pendingPath, privatePath);
+    return privatePath;
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+function ownsPendingEntry(opened, named) {
+  return named.isFile() && (opened.dev !== 0n || opened.ino !== 0n)
+    && opened.dev === named.dev && opened.ino === named.ino;
+}
+
 async function discardIncompletePending(handle, pendingPath, failure) {
   const errors = [failure];
-  let current;
+  let privatePath;
   try {
     const opened = await handle.stat({ bigint: true });
-    // Refuse a substituted symlink or FIFO without following it or blocking.
-    if (!constants.O_NOFOLLOW || !constants.O_NONBLOCK) {
-      throw new Error(`Cannot safely reopen ${path.basename(pendingPath)} on this platform.`);
-    }
-    current = await open(pendingPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    const named = await current.stat({ bigint: true });
-    if (
-      !named.isFile() || (opened.dev === 0n && opened.ino === 0n)
-      || opened.dev !== named.dev || opened.ino !== named.ino
-    ) {
-      throw new Error(`Cannot verify ownership of ${path.basename(pendingPath)}.`);
-    }
-    await unlink(pendingPath);
-  } catch (error) {
-    if (error?.code !== "ENOENT") errors.push(error);
-  } finally {
-    for (const descriptor of [current, handle]) {
-      try {
-        await descriptor?.close();
-      } catch (error) {
-        errors.push(error);
+    // Move the entry before checking ownership. Never unlink the shared name here.
+    privatePath = await movePendingForDiscard(pendingPath);
+    if (privatePath) {
+      const named = await lstat(privatePath, { bigint: true });
+      if (!ownsPendingEntry(opened, named)) {
+        // Restore without replacing a newer writer. A failed link preserves the private entry.
+        await link(privatePath, pendingPath);
       }
+      await unlink(privatePath);
+      privatePath = null;
     }
+  } catch (error) {
+    errors.push(error);
+  }
+  try {
+    await handle.close();
+  } catch (error) {
+    errors.push(error);
   }
   if (errors.length > 1) {
-    throw new AggregateError(errors, `Failed to clean up ${path.basename(pendingPath)}.`, { cause: failure });
+    const retained = privatePath ? ` Retained entry at ${privatePath}.` : "";
+    throw new AggregateError(errors, `Failed to clean up ${path.basename(pendingPath)}.${retained}`, {
+      cause: failure,
+    });
   }
 }
 
