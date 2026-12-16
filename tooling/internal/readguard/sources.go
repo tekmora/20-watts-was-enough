@@ -1,5 +1,4 @@
-// Package readguard shares bounded source and subprocess handling between
-// the suppression check and the tooling module's lint driver.
+// Package readguard checks tooling sources and runs bounded lint fixtures.
 package readguard
 
 import (
@@ -16,7 +15,7 @@ import (
 
 type visitor func(string, []byte) error
 
-func checkGoSource(root *os.Root, path string, visit visitor) (err error) {
+func checkGoSource(root *os.Root, path string, visit visitor) error {
 	before, err := root.Lstat(path)
 	if err != nil {
 		return err
@@ -24,7 +23,11 @@ func checkGoSource(root *os.Root, path string, visit visitor) (err error) {
 	if !before.Mode().IsRegular() {
 		return fmt.Errorf("%s: expected regular Go source", path)
 	}
-	file, err := root.Open(path)
+	return checkOpenedSource(root, path, before, visit)
+}
+
+func checkOpenedSource(root *os.Root, path string, before os.FileInfo, visit visitor) (err error) {
+	file, err := openSource(root, path)
 	if err != nil {
 		return err
 	}
@@ -32,6 +35,9 @@ func checkGoSource(root *os.Root, path string, visit visitor) (err error) {
 	opened, err := file.Stat()
 	if err != nil {
 		return err
+	}
+	if !opened.Mode().IsRegular() {
+		return fmt.Errorf("%s: expected regular Go source", path)
 	}
 	if !sameSource(before, opened) {
 		return fmt.Errorf("%s: Go source changed before scan", path)
@@ -65,7 +71,7 @@ func sameSource(a, b os.FileInfo) bool {
 }
 
 func sourceEntries(root *os.Root, path string, remaining int) ([]os.DirEntry, error) {
-	dir, err := root.Open(path)
+	dir, err := openSource(root, path)
 	if err != nil {
 		return nil, err
 	}
@@ -81,12 +87,6 @@ func sourceEntries(root *os.Root, path string, remaining int) ([]os.DirEntry, er
 	}
 	slices.SortFunc(entries, func(a, b os.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 	return entries, nil
-}
-
-// WalkModule follows ./... scope. Nested modules and testdata helpers are
-// outside the linter's package set (issue 603). Suppressions still scan both.
-func WalkModule(dir string, visit func(string, []byte) error) error {
-	return walkSources(dir, true, visit)
 }
 
 func walkSources(dir string, moduleOnly bool, visit visitor) (err error) {
@@ -116,8 +116,8 @@ func scanEntries(root *os.Root, dir string, entries []os.DirEntry, moduleOnly bo
 	var dirs []string
 	for _, entry := range entries {
 		path := filepath.Join(dir, entry.Name())
-		if moduleOnly {
-			skip, err := ignored(root, path, entry)
+		if moduleOnly && entry.IsDir() {
+			skip, err := outsideModule(root, path)
 			if err != nil {
 				return nil, err
 			}
@@ -136,15 +136,10 @@ func scanEntries(root *os.Root, dir string, entries []os.DirEntry, moduleOnly bo
 	return dirs, nil
 }
 
-func ignored(root *os.Root, path string, entry os.DirEntry) (bool, error) {
-	name := entry.Name()
-	if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
-		return true, nil
-	}
-	if !entry.IsDir() {
-		return false, nil
-	}
-	if name == "testdata" || name == "vendor" {
+// Issue 603 leaves testdata and nested modules outside the read rule.
+// Suppression checks still visit every Go source.
+func outsideModule(root *os.Root, path string) (bool, error) {
+	if filepath.Base(path) == "testdata" {
 		return true, nil
 	}
 	_, err := root.Lstat(filepath.Join(path, "go.mod"))

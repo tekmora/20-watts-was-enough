@@ -1256,7 +1256,7 @@ export function validateCiNativeReleaseWorkflowObject(
 // Windows and macOS sources compile nowhere else (decision 0037 keeps the
 // Windows implementation authoritative).
 const goRaceTestCommand = "go -C tooling test -race -count=1 ./... && go -C tooling vet ./...";
-const goLintCommand = "go -C tooling test -count=1 ./internal/readguard/ && go -C tooling run ./cmd/lintguard";
+const goLintCommand = "go -C tooling test -count=1 ./internal/readguard/ && semgrep scan --config tooling/.semgrep/read-guard.yml --metrics=off --disable-version-check --error --quiet tooling && go -C tooling tool -modfile=tools/go.mod golangci-lint run --allow-serial-runners --config .golangci.yml ./...";
 const goCrossPlatformVetStep = "Type-check the Windows and macOS builds";
 const goCrossPlatformVetCommand = [
   "GOOS=windows GOARCH=amd64 go -C tooling vet ./...",

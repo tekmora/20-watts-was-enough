@@ -10,7 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -42,6 +42,9 @@ func suppressesReadGuard(comment string) bool {
 	return false
 }
 
+// Semgrep accepts both spellings, including inline and previous-line comments.
+var semgrepSuppression = regexp.MustCompile(`(?i)\bnosem(grep)?\b`)
+
 func validateReadGuardComments(path string, source []byte) error {
 	positions := token.NewFileSet()
 	file, err := parser.ParseFile(positions, path, source, parser.ParseComments|parser.SkipObjectResolution)
@@ -50,6 +53,9 @@ func validateReadGuardComments(path string, source []byte) error {
 	}
 	for _, group := range file.Comments {
 		for _, comment := range group.List {
+			if semgrepSuppression.MatchString(comment.Text) {
+				return fmt.Errorf("%s: nosemgrep must not suppress the read guard", positions.PositionFor(comment.Pos(), false))
+			}
 			if suppressesReadGuard(comment.Text) {
 				return fmt.Errorf("%s: nolint must not suppress forbidigo", positions.PositionFor(comment.Pos(), false))
 			}
@@ -86,6 +92,16 @@ func TestReadGuardSuppressions(t *testing.T) {
 	}
 }
 
+func TestSemgrepSuppressions(t *testing.T) {
+	for _, comment := range []string{"// nosemgrep", "//NOSEMGREP: bounded-go-read", "/* nosem */", "// reason // nosemgrep"} {
+		source := "package planted\nvar _ = 1 " + comment
+		err := validateReadGuardComments("planted.go", []byte(source))
+		if err == nil || !strings.HasPrefix(err.Error(), "planted.go:2:") || !strings.Contains(err.Error(), "nosemgrep") {
+			t.Errorf("%s: expected a line 2 suppression finding, got %v", comment, err)
+		}
+	}
+}
+
 func TestReadGuardSourceLimit(t *testing.T) {
 	const prefix = "package planted\n//"
 	source := prefix + strings.Repeat("x", int(boundedfile.RepositoryFileLimit)-len(prefix))
@@ -94,13 +110,13 @@ func TestReadGuardSourceLimit(t *testing.T) {
 	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := WalkModule(dir, validateReadGuardComments); err != nil {
+	if err := walkSources(dir, true, validateReadGuardComments); err != nil {
 		t.Fatalf("source at the byte limit: %v", err)
 	}
 	if err := os.WriteFile(path, []byte(source+"x"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := WalkModule(dir, validateReadGuardComments); err == nil || !strings.Contains(err.Error(), "limit.go: Go source exceeds") {
+	if err := walkSources(dir, true, validateReadGuardComments); err == nil || !strings.Contains(err.Error(), "limit.go: Go source exceeds") {
 		t.Fatalf("expected refusal one byte over the limit, got %v", err)
 	}
 }
@@ -112,7 +128,7 @@ func TestToolingDoesNotSuppressReadGuard(t *testing.T) {
 }
 
 func lintFixtures(parent context.Context, tool string) ([]byte, error) {
-	return Run(parent, "testdata", runtime.GOOS, runtime.GOARCH, "go", "tool", "-modfile=../../../tools/go.mod",
+	return Run(parent, "testdata", "go", "tool", "-modfile=../../../tools/go.mod",
 		tool, "run", "--allow-serial-runners", "--config", "../../../.golangci.yml", "--output.json.path=stdout",
 		"--show-stats=false", fmt.Sprintf("--issues-exit-code=%d", findingsExit),
 		"--max-same-issues=0", "./...")
@@ -172,7 +188,7 @@ func TestSourceChangedDuringScan(t *testing.T) {
 	if err := os.WriteFile(path, []byte("package before"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	err := WalkModule(dir, func(string, []byte) error {
+	err := walkSources(dir, true, func(string, []byte) error {
 		return os.WriteFile(path, []byte("package after"), 0600)
 	})
 	if err == nil || !strings.Contains(err.Error(), "changed.go: Go source changed during scan") {

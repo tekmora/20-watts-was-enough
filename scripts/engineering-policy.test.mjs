@@ -658,7 +658,9 @@ test("the CI impact authority check runs in the aggregate gate and every impact 
   assert.equal(validateImpactAuthorityScriptsObject({}).length, 2);
 });
 
-const narrowedGoLint = "go -C tooling tool -modfile=tools/go.mod golangci-lint run --config .golangci.yml ./cmd/...";
+const semgrepScan = "semgrep scan --config tooling/.semgrep/read-guard.yml --metrics=off --disable-version-check --error --quiet tooling";
+const goLint = "go -C tooling tool -modfile=tools/go.mod golangci-lint run --allow-serial-runners --config .golangci.yml ./...";
+const narrowedGoLint = goLint.replace("./...", "./cmd/...");
 
 test("full-mode lanes cover every non-workstation check and lane-go satisfies Go tests and vet", () => {
   const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
@@ -695,7 +697,12 @@ test("full-mode lanes cover every non-workstation check and lane-go satisfies Go
     (step) => step.name === "Require bounded Go file reads",
   );
   assert.equal(guard.run, manifest.scripts["lint:go"]);
-  guard.run = guard.run.replace("go -C tooling run ./cmd/lintguard", narrowedGoLint);
+  guard.run = guard.run.replace(goLint, narrowedGoLint);
+  assert.deepEqual(validateFullCiFanOutCoverageObject(manifest, narrowedReadGuard), [
+    "package.json: full-mode lanes drop npm run lint:go from check:full-without-workstation",
+  ]);
+
+  guard.run = manifest.scripts["lint:go"].replace(`${semgrepScan} && `, "");
   assert.deepEqual(validateFullCiFanOutCoverageObject(manifest, narrowedReadGuard), [
     "package.json: full-mode lanes drop npm run lint:go from check:full-without-workstation",
   ]);
@@ -1988,19 +1995,22 @@ test("CI builds and executes the native release binary in the Go lane", () => {
   assert.deepEqual(validateCiNativeReleaseWorkflowObject(beforeFuzz), [finding("lane-go")]);
 });
 
-test("the read guard checks suppressions and lints the full module for each target", () => {
+test("the read guard requires suppression tests, a source scan and typed module lint", () => {
   const scripts = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts;
   assert.deepEqual(validateGoGateScriptObject(scripts), []);
   const commands = scripts["lint:go"].split(" && ");
   const finding = "package.json: lint:go must run the pinned read guard over the tooling module";
   assert.deepEqual(commands, [
     "go -C tooling test -count=1 ./internal/readguard/",
-    "go -C tooling run ./cmd/lintguard",
+    semgrepScan,
+    goLint,
   ]);
   for (const mutation of [
-    commands[0],
-    commands[1],
-    [commands[0], narrowedGoLint].join(" && "),
+    commands.slice(1).join(" && "),
+    commands.slice(0, 2).join(" && "),
+    [commands[0], goLint].join(" && "),
+    [commands[0], semgrepScan, narrowedGoLint].join(" && "),
+    commands.join(" && ").replace("--quiet tooling", "--quiet tooling/cmd"),
     commands.join(" && ").replace("test -count=1", "test -run=^$"),
   ]) {
     assert.deepEqual(validateGoGateScriptObject({

@@ -1,0 +1,21 @@
+rules:
+  - id: bounded-go-read
+    languages: [go]
+    severity: ERROR
+    message: use boundedfile.Read instead of os.ReadFile
+    pattern-either:
+      - patterns:
+          - pattern-inside: |
+              import "os"
+              ...
+          - pattern: os.ReadFile
+      - patterns:
+          - pattern-inside: |
+              import $OS "os"
+              ...
+          - pattern: $OS.ReadFile
+      - patterns:
+          - pattern-inside: |
+              import . "os"
+              ...
+          - pattern: ReadFile

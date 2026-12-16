@@ -219,6 +219,15 @@ jobs:
         with:
           go-version-file: tooling/go.mod
           cache-dependency-path: tooling/go.sum
+      - name: Use the locked Python runtime
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.15.2'
+      - name: Install the pinned Go read guard
+        run: |
+          python -m venv "$RUNNER_TEMP/semgrep"
+          "$RUNNER_TEMP/semgrep/bin/pip" install --require-hashes -r tooling/.semgrep/requirements.txt
+          printf '%s\n' "$RUNNER_TEMP/semgrep/bin" >> "$GITHUB_PATH"
       - name: Fetch the locked CLRS retained inputs
         run: |
           go -C tooling run ./cmd/20w experiment fetch-clrs-retained-inputs --root .. --output "$RUNNER_TEMP/clrs-retained"
@@ -239,7 +248,7 @@ jobs:
       - name: Test and vet Go packages
         run: go -C tooling test -race -count=1 ./... && go -C tooling vet ./...
       - name: Require bounded Go file reads
-        run: go -C tooling test -count=1 ./internal/readguard/ && go -C tooling run ./cmd/lintguard
+        run: go -C tooling test -count=1 ./internal/readguard/ && semgrep scan --config tooling/.semgrep/read-guard.yml --metrics=off --disable-version-check --error --quiet tooling && go -C tooling tool -modfile=tools/go.mod golangci-lint run --allow-serial-runners --config .golangci.yml ./...
       - name: Type-check the Windows and macOS builds
         run: |
           GOOS=windows GOARCH=amd64 go -C tooling vet ./...

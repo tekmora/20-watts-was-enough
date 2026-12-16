@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"time"
 
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedexec"
@@ -12,12 +13,12 @@ import (
 
 // Run isolates both Go tool resolution and linting from caller workspaces,
 // implicit flags and cross-compilation settings. Keep native Windows paths too.
-func Run(parent context.Context, dir, goos, arch, name string, args ...string) ([]byte, error) {
+func Run(parent context.Context, dir, name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, name, args...) //#nosec G204 -- callers pass the go tool or the absolute golangci-lint path that go tool -n resolved from the pinned tools module
+	cmd := exec.CommandContext(ctx, name, args...) //#nosec G204 -- tests invoke only go tool with a pinned module or semgrep with the repository rule
 	cmd.Dir = dir
-	cmd.Env = []string{"GOWORK=off", "GOFLAGS=", "GOENV=off", "GOOS=" + goos, "GOARCH=" + arch}
+	cmd.Env = []string{"GOWORK=off", "GOFLAGS=", "GOENV=off", "GOOS=" + runtime.GOOS, "GOARCH=" + runtime.GOARCH}
 	for _, key := range []string{
 		"PATH", "HOME", "GOCACHE", "GOMODCACHE", "GOPATH", "TMP", "TMPDIR", "TEMP",
 		"SYSTEMROOT", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "PATHEXT",
