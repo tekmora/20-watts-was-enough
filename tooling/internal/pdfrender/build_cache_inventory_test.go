@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 type cacheInventoryTestIndex struct {
@@ -29,7 +31,7 @@ func cacheInventoryFixture(t *testing.T) string {
 
 func readCacheInventoryFixture(t *testing.T, root, relative string) []byte {
 	t.Helper()
-	body, err := os.ReadFile(filepath.Join(root, relative))
+	body, err := boundedfile.Read(filepath.Join(root, relative), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

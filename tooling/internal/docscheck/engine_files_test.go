@@ -1,6 +1,9 @@
 package docscheck
 
 import (
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -153,6 +156,28 @@ func TestRenderedSkillCopyIsReadOnce(t *testing.T) {
 	if result.MarkdownFiles != 5 {
 		t.Fatalf("validateWith() counted %d Markdown files, want the canonical skill only (5)", result.MarkdownFiles)
 	}
+}
+
+func TestRenderedSkillCopyRequiresReadableEmptyCanonicalFile(t *testing.T) {
+	t.Parallel()
+	const canonical = ".agents/skills/example/SKILL.md"
+	const copyPath = ".claude/skills/example/SKILL.md"
+	root := t.TempDir()
+	writeFile(t, root, canonical, "")
+	if !isRenderedSkillCopy(root, copyPath, nil) {
+		t.Fatal("empty copy did not match a readable empty canonical file")
+	}
+	t.Run("unreadable", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("mode 0 does not prevent reading as root or on Windows")
+		}
+		if err := os.Chmod(filepath.Join(root, canonical), 0); err != nil {
+			t.Fatalf("remove permissions from %s: %v", canonical, err)
+		}
+		if isRenderedSkillCopy(root, copyPath, nil) {
+			t.Fatal("empty copy matched an unreadable empty canonical file")
+		}
+	})
 }
 
 func TestSkillCopyThatIsNotARenderingIsRead(t *testing.T) {

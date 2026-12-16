@@ -3,10 +3,11 @@ package pdfrender
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func TestInstalledDependenciesBindBundledChildrenToTheContainingArchive(t *testing.T) {
@@ -52,7 +53,7 @@ type bundledDependencyTestCase struct {
 
 func writeBundledDependencyFixture(t *testing.T, root string, testCase bundledDependencyTestCase) {
 	t.Helper()
-	body, err := os.ReadFile(filepath.Join(root, "package-lock.json"))
+	body, err := boundedfile.Read(filepath.Join(root, "package-lock.json"), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

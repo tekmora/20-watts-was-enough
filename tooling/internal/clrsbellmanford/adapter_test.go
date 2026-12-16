@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -15,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/clrsfixture"
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/specialistcontrol"
 )
@@ -783,7 +783,7 @@ func readGeneratorFile(t *testing.T, name string) []byte {
 	if !ok {
 		t.Fatal("locate Bellman-Ford adapter test")
 	}
-	body, err := os.ReadFile(filepath.Join(filepath.Dir(filename), "..", "..", "clrs-generator", name))
+	body, err := boundedfile.Read(filepath.Join(filepath.Dir(filename), "..", "..", "clrs-generator", name), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func TestPrepareGeneratorInvocationTrackedDeterministic(t *testing.T) {
@@ -124,7 +126,7 @@ func TestPrepareGeneratorInvocationRejectsAuthorityDrift(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			root := copyGeneratorFoundation(t)
 			file := filepath.Join(root, test.file)
-			body, err := os.ReadFile(file)
+			body, err := boundedfile.Read(file, boundedfile.RepositoryFileLimit)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -148,7 +150,7 @@ func TestPrepareGeneratorInvocationPathsBoundsAndRecheck(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			file := filepath.Join(root, trackedGenerationPath)
-			body, err := os.ReadFile(file)
+			body, err := boundedfile.Read(file, boundedfile.RepositoryFileLimit)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -257,7 +259,7 @@ func invocationAuthoritySnapshot(t *testing.T, root string) map[string]string {
 	result := make(map[string]string)
 	for _, name := range []string{trackedSourcePath, trackedGenerationPath, trackedLockInputPath, trackedImageContractPath,
 		trackedGeneratorProjectPath, trackedGeneratorDependencyLockPath, trackedGeneratorWheelhousePath, promiseLicensePath, "tooling/pdf-renderer/lock.json"} {
-		body, err := os.ReadFile(filepath.Join(root, name))
+		body, err := boundedfile.Read(filepath.Join(root, name), boundedfile.RepositoryFileLimit)
 		if err != nil {
 			t.Fatal(err)
 		}

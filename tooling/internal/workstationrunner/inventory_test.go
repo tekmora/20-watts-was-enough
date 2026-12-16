@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func TestRepositoryWorkstationInventoryCoversEveryTestExactlyOnce(t *testing.T) {
@@ -47,7 +49,7 @@ func TestValidateWorkstationInventoryRejectsCoverageAndManifestDrift(t *testing.
 		},
 		"aggregate bypass": func(t *testing.T, root string) {
 			writeInventoryPackage(t, root, coreCommand, fixtureCommand)
-			body, err := os.ReadFile(filepath.Join(root, "package.json"))
+			body, err := boundedfile.Read(filepath.Join(root, "package.json"), boundedfile.RepositoryFileLimit)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -119,14 +121,14 @@ func TestFrozenArgumentsSurvivePackageRewriteAndExcludeLifecycleHooks(t *testing
 	if err := runSuite(t.Context(), root, frozen, options, &summary); err != nil {
 		t.Fatalf("runSuite() error/summary = %v/%q", err, summary.String())
 	}
-	currentPackage, err := os.ReadFile(filepath.Join(root, "package.json"))
+	currentPackage, err := boundedfile.Read(filepath.Join(root, "package.json"), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(currentPackage, originalPackage) {
 		t.Fatal("mutation helper did not restore package.json byte for byte")
 	}
-	safeArguments, err := os.ReadFile(filepath.Join(root, "safe-later.ran"))
+	safeArguments, err := boundedfile.Read(filepath.Join(root, "safe-later.ran"), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +206,7 @@ func frozenMutationFixture(t *testing.T) (string, []job, []byte) {
 	}}
 	writeInventoryJSON(t, filepath.Join(root, "package.json"), document)
 	writeInventoryManifest(t, root, []string{"experiments/workstation/fixture-007/safe-later.test.mjs"})
-	original, err := os.ReadFile(filepath.Join(root, "package.json"))
+	original, err := boundedfile.Read(filepath.Join(root, "package.json"), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +225,7 @@ func runFrozenNodeHelper(arguments []string) error {
 		if err := waitForHelperFile("package.mutated"); err != nil {
 			return err
 		}
-		body, err := os.ReadFile("package.json")
+		body, err := boundedfile.Read("package.json", boundedfile.RepositoryFileLimit)
 		if err != nil {
 			return err
 		}
@@ -243,7 +245,7 @@ func runFrozenNodeHelper(arguments []string) error {
 }
 
 func mutatePackageDuringFrozenRun() error {
-	original, err := os.ReadFile("package.json")
+	original, err := boundedfile.Read("package.json", boundedfile.RepositoryFileLimit)
 	if err != nil {
 		return err
 	}

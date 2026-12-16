@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/strictjson"
 	"github.com/yuin/goldmark/v2/ast"
 	"github.com/yuin/goldmark/v2/extension"
@@ -161,7 +162,7 @@ func loadMermaidSources(diagramRoot string, entries []os.DirEntry, report *colle
 			complete = false
 			break
 		}
-		content, readErr := readBoundedMermaidFile(absolute, maxMarkdownFileBytes)
+		content, readErr := boundedfile.Read(absolute, maxMarkdownFileBytes)
 		if readErr != nil {
 			report.addError("Read %s: %v", relative, readErr)
 			complete = false
@@ -316,26 +317,6 @@ func inspectMermaidRepositoryPath(root, relative string, wantDirectory bool) (st
 	return "", nil, fmt.Errorf("repository path %q is empty", relative)
 }
 
-func readBoundedMermaidFile(filename string, maximum int64) (body []byte, returnedErr error) {
-	file, err := os.Open(filename) //#nosec G304 -- filename within assets/diagrams validated as non-symlink inside repository
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		if closeErr := file.Close(); returnedErr == nil && closeErr != nil {
-			returnedErr = closeErr
-		}
-	}()
-	body, err = io.ReadAll(io.LimitReader(file, maximum+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(body)) > maximum {
-		return nil, fmt.Errorf("file exceeds %d bytes", maximum)
-	}
-	return body, nil
-}
-
 func loadMermaidDuplicateBaseline(root string) (map[string]mermaidOccurrenceSet, error) {
 	baselinePath, info, err := inspectMermaidRepositoryPath(root, mermaidBaselineRelativePath, false)
 	if err != nil {
@@ -344,7 +325,7 @@ func loadMermaidDuplicateBaseline(root string) (map[string]mermaidOccurrenceSet,
 	if info.Size() > maximumMermaidBaselineBytes {
 		return nil, fmt.Errorf("%s exceeds %d bytes", mermaidBaselineRelativePath, maximumMermaidBaselineBytes)
 	}
-	body, err := readBoundedMermaidFile(baselinePath, maximumMermaidBaselineBytes)
+	body, err := boundedfile.Read(baselinePath, maximumMermaidBaselineBytes)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", mermaidBaselineRelativePath, err)
 	}

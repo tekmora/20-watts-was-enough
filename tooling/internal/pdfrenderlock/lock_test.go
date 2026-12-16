@@ -2,15 +2,16 @@ package pdfrenderlock
 
 import (
 	"bytes"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func TestParseAcceptsTheTrackedRendererAuthorityAndRejectsDrift(t *testing.T) {
 	t.Parallel()
-	body, err := os.ReadFile(filepath.Join("..", "..", "..", filepath.FromSlash(RelativePath)))
+	body, err := boundedfile.Read(filepath.Join("..", "..", "..", filepath.FromSlash(RelativePath)), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

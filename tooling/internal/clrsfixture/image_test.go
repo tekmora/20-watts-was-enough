@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 const (
@@ -361,7 +363,7 @@ func TestCleanGeneratorRootRejectsSymlinkedAncestor(t *testing.T) {
 
 func trackedGeneratorFile(t *testing.T, name string) []byte {
 	t.Helper()
-	body, err := os.ReadFile(filepath.Join(trackedRepositoryRoot(t), "tooling", "clrs-generator", name))
+	body, err := boundedfile.Read(filepath.Join(trackedRepositoryRoot(t), "tooling", "clrs-generator", name), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatalf("read tracked generator file %s: %v", name, err)
 	}
@@ -396,7 +398,7 @@ func copyGeneratorFoundation(t *testing.T) string {
 		if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		body, err := os.ReadFile(filepath.Join(trackedRepositoryRoot(t), filepath.FromSlash(relative)))
+		body, err := boundedfile.Read(filepath.Join(trackedRepositoryRoot(t), filepath.FromSlash(relative)), boundedfile.RepositoryFileLimit)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 type call struct{ toolsDir, target string }
@@ -22,7 +24,7 @@ func fakeRunner(calls *[]call, canary, scan func() (int, []byte, error)) Runner 
 			return scan()
 		}
 		for name, content := range canaryFiles {
-			got, err := os.ReadFile(filepath.Join(target, name))
+			got, err := boundedfile.Read(filepath.Join(target, name), boundedfile.RepositoryFileLimit)
 			if err != nil || string(got) != content {
 				return 0, nil, errors.New("planted module not written: " + name)
 			}
@@ -113,7 +115,7 @@ func govulncheckPinned(mod string) bool {
 }
 
 func TestToolsModulePinsGovulncheck(t *testing.T) {
-	content, err := os.ReadFile(filepath.Join("..", "..", "tools", "go.mod"))
+	content, err := boundedfile.Read(filepath.Join("..", "..", "tools", "go.mod"), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

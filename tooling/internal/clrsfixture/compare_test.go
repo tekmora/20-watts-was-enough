@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func comparisonFixture(t *testing.T) FixtureComparisonOptions {
@@ -254,7 +256,7 @@ func TestComparisonRecheckRejectsChangedInputAndInventory(t *testing.T) {
 			case "bytes":
 				writeComparisonTestFile(t, inputs.first, path, []byte("changed"))
 			case "replacement":
-				body, err := os.ReadFile(absolute)
+				body, err := boundedfile.Read(absolute, boundedfile.RepositoryFileLimit)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -312,7 +314,7 @@ func comparisonTestInventory(t *testing.T, root string) map[string]string {
 		}
 		value := info.Mode().String() + info.ModTime().UTC().Format(time.RFC3339Nano)
 		if info.Mode().IsRegular() {
-			body, err := os.ReadFile(path)
+			body, err := boundedfile.Read(path, boundedfile.RepositoryFileLimit)
 			if err != nil {
 				return err
 			}

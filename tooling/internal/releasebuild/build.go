@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/releasetag"
 )
 
@@ -30,6 +31,8 @@ const (
 	maximumCommandWaitDelay   = 5 * time.Second
 	maximumBuildDuration      = 15 * time.Minute
 	releaseGoVersion          = "go1.27.5"
+	// The tracked Goldmark licence is 1071 bytes (wc -c, 2026-12-14).
+	maximumLicenseBytes = 1_000_000
 )
 
 const (
@@ -358,11 +361,11 @@ func writeDependencyMetadata(stagingRoot, moduleRoot string, artifacts []Artifac
 	if err != nil || !licenseInformation.Mode().IsRegular() {
 		return errors.New("tracked Goldmark licence must be a regular file")
 	}
-	licenseBytes, err := os.ReadFile(licensePath) //#nosec G304 -- fixed LICENSES/goldmark-MIT.txt path within repository root
+	licenseBytes, err := boundedfile.Read(licensePath, maximumLicenseBytes)
 	if err != nil {
 		return fmt.Errorf("read tracked Goldmark licence: %w", err)
 	}
-	if len(licenseBytes) == 0 || len(licenseBytes) > 1_000_000 {
+	if len(licenseBytes) == 0 || len(licenseBytes) > maximumLicenseBytes {
 		return errors.New("tracked Goldmark licence is empty or exceeds its byte limit")
 	}
 	licenseDigest := sha256.Sum256(licenseBytes)

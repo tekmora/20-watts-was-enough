@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/clrsfixture"
 )
 
@@ -272,7 +273,7 @@ func TestSourceEntriesPinnedArchive(t *testing.T) {
 		t.Skip("set CLRS_SOURCE_ARCHIVE_TEST_PATH to the retained pinned gzip; no download is performed")
 	}
 	root := filepath.Join("..", "..", "clrs-generator")
-	sourceBytes, err := os.ReadFile(filepath.Join(root, "upstream.json"))
+	sourceBytes, err := boundedfile.Read(filepath.Join(root, "upstream.json"), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +281,7 @@ func TestSourceEntriesPinnedArchive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	inputBytes, err := os.ReadFile(filepath.Join(root, "lock-input.json"))
+	inputBytes, err := boundedfile.Read(filepath.Join(root, "lock-input.json"), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +289,7 @@ func TestSourceEntriesPinnedArchive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, err := os.ReadFile(archivePath)
+	body, err := boundedfile.Read(archivePath, sourceArchiveBytes)
 	if err != nil {
 		t.Fatal(err)
 	}

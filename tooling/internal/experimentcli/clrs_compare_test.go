@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/clrsfixture"
 )
 
@@ -49,7 +50,7 @@ func TestCLRSComparisonCLIReportsSuccessAndFailureJSON(t *testing.T) {
 		t.Fatal("JSON output changed between identical checks")
 	}
 	path := filepath.Join(root, "second/shakedown/insertion_sort.json")
-	body, err := os.ReadFile(path)
+	body, err := boundedfile.Read(path, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,13 +93,13 @@ func cliComparisonFixture(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	for _, name := range []string{"upstream.json", "contract.json"} {
-		body, err := os.ReadFile(filepath.Join("..", "..", "clrs-generator", name))
+		body, err := boundedfile.Read(filepath.Join("..", "..", "clrs-generator", name), boundedfile.RepositoryFileLimit)
 		if err != nil {
 			t.Fatal(err)
 		}
 		writeCLIComparisonFile(t, filepath.Join(root, "tooling/clrs-generator", name), body)
 	}
-	sourceBody, err := os.ReadFile(filepath.Join(root, "tooling/clrs-generator/upstream.json"))
+	sourceBody, err := boundedfile.Read(filepath.Join(root, "tooling/clrs-generator/upstream.json"), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +107,7 @@ func cliComparisonFixture(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	contractBody, err := os.ReadFile(filepath.Join(root, "tooling/clrs-generator/contract.json"))
+	contractBody, err := boundedfile.Read(filepath.Join(root, "tooling/clrs-generator/contract.json"), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

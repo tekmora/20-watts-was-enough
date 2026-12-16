@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 const (
@@ -73,7 +75,7 @@ func TestVerifyReproducibilityUsesTwoFreshNoCacheBuildersAndRetainsAReceipt(t *t
 	if _, err := os.Stat(receiptPath); err != nil {
 		t.Fatalf("retained receipt: %v", err)
 	}
-	receiptBytes, err := os.ReadFile(receiptPath)
+	receiptBytes, err := boundedfile.Read(receiptPath, boundedfile.RepositoryFileLimit)
 	if err != nil || !bytes.Contains(receiptBytes, []byte(`"source_revision": "`+sourceRevision+`"`)) {
 		t.Fatalf("retained receipt source revision = %q, error = %v", receiptBytes, err)
 	}
@@ -146,7 +148,7 @@ func TestVerifyReproducibilityWritesMismatchReceiptAndFails(t *testing.T) {
 		len(receipt.MismatchEvidence.Builds) != 2 {
 		t.Fatalf("mismatch evidence = %+v", receipt.MismatchEvidence)
 	}
-	body, readError := os.ReadFile(filepath.Join(configuration.RepositoryRoot, filepath.FromSlash(receiptRelative)))
+	body, readError := boundedfile.Read(filepath.Join(configuration.RepositoryRoot, filepath.FromSlash(receiptRelative)), boundedfile.RepositoryFileLimit)
 	if readError != nil || !strings.Contains(string(body), `"status": "mismatch"`) ||
 		!strings.Contains(string(body), `"mismatch_evidence"`) {
 		t.Fatalf("retained mismatch receipt = %q, error = %v", body, readError)
@@ -155,12 +157,12 @@ func TestVerifyReproducibilityWritesMismatchReceiptAndFails(t *testing.T) {
 		if evidence.Sequence != index+1 {
 			t.Fatalf("mismatch evidence sequence = %+v", evidence)
 		}
-		pdf, pdfError := os.ReadFile(filepath.Join(
+		pdf, pdfError := boundedfile.Read(filepath.Join(
 			configuration.RepositoryRoot, filepath.FromSlash(evidence.PDF),
-		))
-		manifest, manifestError := os.ReadFile(filepath.Join(
+		), boundedfile.RepositoryFileLimit)
+		manifest, manifestError := boundedfile.Read(filepath.Join(
 			configuration.RepositoryRoot, filepath.FromSlash(evidence.Manifest),
-		))
+		), boundedfile.RepositoryFileLimit)
 		expectedManifest := "{\"render\":\"stable\"}\n"
 		if index == 1 {
 			expectedManifest = "{\"render\":\"change\"}\n"
@@ -283,7 +285,7 @@ func TestVerifyReproducibilityRefusesExistingMismatchEvidence(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "mismatch evidence already exists") {
 		t.Fatalf("verifyReproducibilityWithDependencies() error = %v", err)
 	}
-	body, readError := os.ReadFile(sentinel)
+	body, readError := boundedfile.Read(sentinel, boundedfile.RepositoryFileLimit)
 	if readError != nil || string(body) != "keep\n" {
 		t.Fatalf("existing mismatch evidence changed to %q, error = %v", body, readError)
 	}
@@ -342,7 +344,7 @@ func TestVerifyReproducibilityRefusesAnExistingReceiptBeforeDocker(t *testing.T)
 	if len(executor.requests) != 0 {
 		t.Fatalf("existing receipt executed Docker requests: %v", executor.requests)
 	}
-	body, readError := os.ReadFile(file)
+	body, readError := boundedfile.Read(file, boundedfile.RepositoryFileLimit)
 	if readError != nil || string(body) != "preserve\n" {
 		t.Fatalf("existing receipt changed to %q, error = %v", body, readError)
 	}

@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 	"github.com/yuin/goldmark/v2/ast"
 	"github.com/yuin/goldmark/v2/extension"
 	"github.com/yuin/goldmark/v2/parser"
@@ -24,6 +25,12 @@ const (
 	maxMarkdownFileBytes = 8 << 20
 	maxMarkdownFiles     = 10_000
 	maxMarkdownTotal     = 256 << 20
+	// The largest concept chapter is 56532 bytes (wc -c, 2026-12-14); the limit is about 18 times that.
+	maxConceptChapterBytes = 1 << 20
+	// research/references.bib is 965639 bytes and research/claims.md 1627060 bytes
+	// (wc -c, 2026-12-14); each limit is at least 5 times its file.
+	maxBibliographyBytes = 8 << 20
+	maxClaimLedgerBytes  = 8 << 20
 )
 
 var (
@@ -184,7 +191,7 @@ func readMarkdownDocument(root, path string, entry fs.DirEntry, totalBytes *int6
 	if *totalBytes > maxMarkdownTotal {
 		return markdownDocument{}, false, fmt.Errorf("Markdown input exceeds %d bytes", maxMarkdownTotal)
 	}
-	content, readErr := os.ReadFile(path) //#nosec G304 -- path within repository root bounded by maxMarkdownFileBytes
+	content, readErr := boundedfile.Read(path, maxMarkdownFileBytes)
 	if readErr != nil {
 		return markdownDocument{}, false, fmt.Errorf("read %s: %w", relativePath(root, path), readErr)
 	}
@@ -425,7 +432,7 @@ func validateChapters(root string, report *collector) int {
 			continue
 		}
 		count++
-		content, err := os.ReadFile(filepath.Join(chapterRoot, name)) //#nosec G304 -- path built from concept chapter root + validated chapter file name
+		content, err := boundedfile.Read(filepath.Join(chapterRoot, name), maxConceptChapterBytes)
 		if err != nil {
 			report.addError("Read concept/%s: %v", name, err)
 			continue
@@ -441,7 +448,7 @@ func validateChapters(root string, report *collector) int {
 
 func validateBibliography(root string, report *collector) {
 	bibliographyPath := filepath.Join(root, "research", "references.bib")
-	bibliography, err := os.ReadFile(bibliographyPath) //#nosec G304 -- fixed research/references.bib path within repository root
+	bibliography, err := boundedfile.Read(bibliographyPath, maxBibliographyBytes)
 	if err != nil {
 		report.addError("Missing or unreadable research/references.bib: %v", err)
 		return
@@ -454,8 +461,12 @@ func validateBibliography(root string, report *collector) {
 		}
 		keys[key] = struct{}{}
 	}
-	claims, err := os.ReadFile(filepath.Join(root, "research", "claims.md")) //#nosec G304 -- fixed research/claims.md path within repository root
+	claims, err := boundedfile.Read(filepath.Join(root, "research", "claims.md"), maxClaimLedgerBytes)
+	if errors.Is(err, fs.ErrNotExist) {
+		return
+	}
 	if err != nil {
+		report.addError("Unreadable research/claims.md: %v", err)
 		return
 	}
 	for _, field := range primarySourceFields(string(claims)) {

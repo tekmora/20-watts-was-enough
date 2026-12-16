@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func TestRetainedInputFilesFollowTrackedLocks(t *testing.T) {
@@ -59,7 +61,7 @@ func TestFetchRetainedFilesVerifiesLockedBytes(t *testing.T) {
 	if err := fetchRetainedFiles(context.Background(), server.Client(), []retainedInputFile{locked("/good")}, output); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := os.ReadFile(filepath.Join(output, "nested", "good")); err != nil || string(got) != string(body) {
+	if got, err := boundedfile.Read(filepath.Join(output, "nested", "good"), boundedfile.RepositoryFileLimit); err != nil || string(got) != string(body) {
 		t.Fatalf("fetched %q: %v", got, err)
 	}
 	if err := fetchRetainedFiles(context.Background(), server.Client(), nil, output); err == nil {

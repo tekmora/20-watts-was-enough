@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func TestArtifactsAreClosedSortedAndUnique(t *testing.T) {
@@ -355,7 +357,7 @@ func TestRemoveFailedStagingRootPreservesBuildErrorAfterRemoval(t *testing.T) {
 
 func TestGoldmarkVersionMatchesGoMod(t *testing.T) {
 	t.Parallel()
-	modBytes, err := os.ReadFile("../../go.mod")
+	modBytes, err := boundedfile.Read("../../go.mod", boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatalf("read go.mod: %v", err)
 	}

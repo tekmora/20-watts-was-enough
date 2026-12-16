@@ -6,6 +6,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func TestCheckAcceptsTheTrackedRendererAuthority(t *testing.T) {
@@ -35,7 +37,7 @@ func TestCheckRejectsAmbiguousOrExtendedLockJSON(t *testing.T) {
 			t.Parallel()
 			root := rendererFixture(t)
 			lockPath := filepath.Join(root, filepath.FromSlash(lockRelativePath))
-			body, err := os.ReadFile(lockPath)
+			body, err := boundedfile.Read(lockPath, boundedfile.RepositoryFileLimit)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -64,7 +66,7 @@ func TestCheckRejectsAnUnboundExporterPolicy(t *testing.T) {
 			t.Parallel()
 			root := rendererFixture(t)
 			lockPath := filepath.Join(root, filepath.FromSlash(lockRelativePath))
-			body, err := os.ReadFile(lockPath)
+			body, err := boundedfile.Read(lockPath, boundedfile.RepositoryFileLimit)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -85,7 +87,7 @@ func TestCheckRejectsSymlinkedAuthority(t *testing.T) {
 	}
 	root := rendererFixture(t)
 	target := filepath.Join(t.TempDir(), "lock.json")
-	body, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(lockRelativePath)))
+	body, err := boundedfile.Read(filepath.Join(root, filepath.FromSlash(lockRelativePath)), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +182,7 @@ func TestCheckRejectsAnUnboundBuilderIdentity(t *testing.T) {
 			t.Parallel()
 			root := rendererFixture(t)
 			lockPath := filepath.Join(root, filepath.FromSlash(lockRelativePath))
-			body, err := os.ReadFile(lockPath)
+			body, err := boundedfile.Read(lockPath, boundedfile.RepositoryFileLimit)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -202,7 +204,7 @@ func rendererFixture(t *testing.T) string {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"lock.json"} {
-		body, err := os.ReadFile(filepath.Join(projectRoot(t), "tooling", "pdf-renderer", name))
+		body, err := boundedfile.Read(filepath.Join(projectRoot(t), "tooling", "pdf-renderer", name), boundedfile.RepositoryFileLimit)
 		if err != nil {
 			t.Fatal(err)
 		}

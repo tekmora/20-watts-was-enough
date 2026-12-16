@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func TestMain(testingMain *testing.M) {
@@ -187,7 +189,7 @@ func runMockSystemdRun(args []string) {
 
 	var cgroupDir string
 	var cgroupPath string
-	if data, err := os.ReadFile("/proc/self/cgroup"); err == nil {
+	if data, err := boundedfile.Read("/proc/self/cgroup", boundedfile.RepositoryFileLimit); err == nil {
 		for _, line := range strings.Split(string(data), "\n") {
 			if strings.HasPrefix(line, "0::") {
 				cgroupPath = strings.TrimPrefix(line, "0::")
@@ -260,7 +262,7 @@ func TestProductionJobsUseTheCompleteClosedCatalogue(t *testing.T) {
 	}
 
 	root := filepath.Clean(filepath.Join("..", "..", ".."))
-	body, err := os.ReadFile(filepath.Join(root, "package.json"))
+	body, err := boundedfile.Read(filepath.Join(root, "package.json"), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -813,7 +815,7 @@ func skipWithoutUnifiedCgroup(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("systemd-run scopes are Linux-only")
 	}
-	membership, err := os.ReadFile("/proc/self/cgroup")
+	membership, err := boundedfile.Read("/proc/self/cgroup", boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Skip("skipping on systems without /proc/self/cgroup")
 	}

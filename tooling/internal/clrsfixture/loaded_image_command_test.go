@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 // The fake "docker" is this Go test executable. Its testing flag parser rejects
@@ -47,7 +49,7 @@ func TestLoadedImageAdapterPinsOneResolvedExecutable(t *testing.T) {
 }
 
 func TestLoadedImageAdapterRejectsChangedExecutableBeforeAnotherCall(t *testing.T) {
-	body, err := os.ReadFile(os.Args[0])
+	body, err := boundedfile.Read(os.Args[0], 256<<20)
 	if err != nil || len(body) > 128<<20 {
 		t.Fatalf("bounded test executable fixture: %v", err)
 	}

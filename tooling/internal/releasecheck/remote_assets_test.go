@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 const (
@@ -273,7 +275,7 @@ func TestSourceFetchAccountsForANonTerminatedSourceChecksumLine(t *testing.T) {
 	writeAsset(t, root, "book.pdf", "book")
 	writeChecksums(t, root, []string{"book.pdf"})
 	manifestPath := filepath.Join(root, checksumManifestName)
-	body, err := os.ReadFile(manifestPath)
+	body, err := boundedfile.Read(manifestPath, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -503,7 +505,7 @@ func remoteAssetsForExpectations(
 		asset := RemoteReleaseAsset{ID: id, Name: name, Size: expected.size, State: "uploaded"}
 		assets = append(assets, asset)
 		if expected.digest != "" {
-			body, err := os.ReadFile(expected.localPath)
+			body, err := boundedfile.Read(expected.localPath, boundedfile.RepositoryFileLimit)
 			if err != nil {
 				t.Fatal(err)
 			}

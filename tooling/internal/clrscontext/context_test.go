@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/clrsfixture"
 )
 
@@ -191,7 +192,7 @@ func TestPublishCheckAndNoOverwrite(t *testing.T) {
 		t.Fatal("overwrote existing context")
 	}
 	assertOnly(t, filepath.Dir(output), "context.tar")
-	body, _ := os.ReadFile(output)
+	body, _ := boundedfile.Read(output, boundedfile.RepositoryFileLimit)
 	body[len(body)/2] ^= 1
 	if err := os.WriteFile(output, body, 0o644); err != nil {
 		t.Fatal(err)
@@ -235,7 +236,7 @@ func TestPublicationPreservesConcurrentCreator(t *testing.T) {
 	if err == nil {
 		t.Fatal("overwrote concurrent creator")
 	}
-	body, err := os.ReadFile(output)
+	body, err := boundedfile.Read(output, boundedfile.RepositoryFileLimit)
 	if err != nil || !bytes.Equal(body, other) {
 		t.Fatalf("concurrent output changed: %q %v", body, err)
 	}

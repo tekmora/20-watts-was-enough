@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func TestSBOMBundleLockRefusesUnlockedEntries(t *testing.T) {
@@ -53,7 +55,7 @@ func TestSBOMBundleLockRefusesUnlockedEntries(t *testing.T) {
 }
 
 func TestLoadSBOMBundleLockRefusesUnreadableLocks(t *testing.T) {
-	tracked, err := os.ReadFile(filepath.Join(trackedRepositoryRoot(t), filepath.FromSlash(sbomBundleLockPath)))
+	tracked, err := boundedfile.Read(filepath.Join(trackedRepositoryRoot(t), filepath.FromSlash(sbomBundleLockPath)), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
