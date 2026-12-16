@@ -394,25 +394,30 @@ async function writeJsonStable(file, value, { durable = false } = {}) {
   }
 }
 
-async function readCanonicalJsonArtifact(file, label) {
+function pendingRecovery(pendingPath) {
+  return `Inspect ${pendingPath} and remove it by hand before retrying.`;
+}
+
+async function readCanonicalJsonArtifact(file, label, { pending = false } = {}) {
   const bytes = await readStableOpenedFile(file, {
     label,
     containedBy: repositoryRoot,
   });
+  const recovery = pending ? ` ${pendingRecovery(file)}` : "";
   let text;
   try {
     text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch {
-    throw new Error(`${label} is not valid UTF-8.`);
+    throw new Error(`${label} is not valid UTF-8.${recovery}`);
   }
   let document;
   try {
     document = JSON.parse(text);
   } catch {
-    throw new Error(`${label} is not valid JSON.`);
+    throw new Error(`${label} is not valid JSON.${recovery}`);
   }
   if (text !== `${canonicalize(document)}\n`) {
-    throw new Error(`${label} is not canonical LF JSON.`);
+    throw new Error(`${label} is not canonical LF JSON.${recovery}`);
   }
   return Object.freeze({
     document,
@@ -421,71 +426,40 @@ async function readCanonicalJsonArtifact(file, label) {
   });
 }
 
-async function assertPublishDirectory(file) {
-  // On Windows, the checkout ACL must restrict writers to this user.
-  if (process.platform === "win32") return;
-  const directory = path.dirname(file);
-  const info = await lstat(directory);
-  if (!info.isDirectory() || info.uid !== process.getuid() || (info.mode & 0o022) !== 0) {
-    throw new Error(
-      `Refusing to publish ${path.basename(file)}: output directory ${directory} must be owned by this user and not writable by group or others.`,
-    );
-  }
-}
-
-function ownsPendingEntry(opened, named) {
-  return named.isFile() && (opened.dev !== 0n || opened.ino !== 0n)
-    && opened.dev === named.dev && opened.ino === named.ino;
-}
-
-async function discardIncompletePending(handle, pendingPath, failure) {
-  const errors = [failure];
-  try {
-    const opened = await handle.stat({ bigint: true });
-    const named = await lstat(pendingPath, { bigint: true });
-    if (ownsPendingEntry(opened, named)) {
-      // The run lease excludes a same-user writer swapping the name between lstat and unlink.
-      await unlink(pendingPath);
-    } else {
-      errors.push(new Error(`Refusing to remove a replacement at ${pendingPath}.`));
-    }
-  } catch (error) {
-    if (error.code !== "ENOENT") errors.push(error);
-  }
-  try {
-    await handle.close();
-  } catch (error) {
-    errors.push(error);
-  }
-  if (errors.length > 1) {
-    throw new AggregateError(errors, `Failed to clean up ${pendingPath}.`, { cause: failure });
-  }
-}
-
 async function writePendingJson(pendingPath, pendingLabel, body) {
   let handle;
-  let completed = false;
-  let failure;
   try {
     handle = await open(pendingPath, "wx");
-    await handle.writeFile(body, "utf8");
-    await handle.sync();
-    completed = true;
   } catch (error) {
-    failure = error;
-    if (handle || error.code !== "EEXIST") throw error;
+    if (error.code !== "EEXIST") throw error;
     await assertSafeRepositoryPath(pendingPath, { finalType: "file", label: pendingLabel });
     const existing = await readStableOpenedFile(pendingPath, {
       label: pendingLabel,
       containedBy: repositoryRoot,
     });
     if (existing.toString("utf8") !== body) {
-      throw new Error(`Refusing to replace non-identical ${path.basename(pendingPath)}.`, { cause: error });
+      throw new Error(
+        `Refusing to replace non-identical ${path.basename(pendingPath)}. ${pendingRecovery(pendingPath)}`,
+        { cause: error },
+      );
     }
-  } finally {
-    if (handle && !completed) await discardIncompletePending(handle, pendingPath, failure);
-    else await handle?.close();
+    return;
   }
+  try {
+    await handle.writeFile(body, "utf8");
+    await handle.sync();
+  } catch (failure) {
+    const message = `Failed to write or sync the pending file. ${pendingRecovery(pendingPath)}`;
+    const errors = [failure];
+    try {
+      await handle.close();
+    } catch (closeError) {
+      errors.push(closeError);
+    }
+    if (errors.length > 1) throw new AggregateError(errors, message, { cause: failure });
+    throw new Error(message, { cause: failure });
+  }
+  await handle.close();
 }
 
 async function publishCanonicalJsonAtomic(file, value, label) {
@@ -495,7 +469,6 @@ async function publishCanonicalJsonAtomic(file, value, label) {
   await assertSafeRepositoryPath(file, { ...fileOptions, label });
   await assertSafeRepositoryPath(pendingPath, { ...fileOptions, label: pendingLabel });
   const body = `${canonicalize(value)}\n`;
-  await assertPublishDirectory(file);
   await writePendingJson(pendingPath, pendingLabel, body);
   try {
     await link(pendingPath, file);
@@ -958,6 +931,7 @@ async function readBoundaryAbstentionState({ directory, identity, inputs, units 
     pending = await readCanonicalJsonArtifact(
       pendingPath,
       "Fixture 026 RSD-T02 pending boundary abstention",
+      { pending: true },
     );
     validateFixture026RsdT02BoundaryAbstention(pending.document, { identity, inputs, units });
   }

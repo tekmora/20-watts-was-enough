@@ -309,6 +309,10 @@ synchronization and atomic publication remain enforced. A repeated invocation
 revalidates and replays the exact artifact; replacement, disappearance,
 mutation or coexistence with evaluator-bearing state fails closed.
 
+If a write or sync fails during publication, the runner leaves `FILE.pending`
+in place and gives its full path in the error. Inspect the file and remove it
+by hand before retrying. Issue #597 tracks automatic cleanup.
+
 The active policy computation no longer relies on the parent process's
 statically imported policy helpers: it loads a checked-in content-addressed
 classic-script bundle in a fresh restricted child and binds the exact bundle,
