@@ -111,11 +111,29 @@ function normalizedRelativePath(value) {
   return normalized;
 }
 
-function normalizedSourcePaths(values) {
-  if (!Array.isArray(values) || values.length === 0) refuse("a non-empty source path list is required");
-  const normalized = values.map(normalizedRelativePath).sort();
+function admitSourcePaths(values) {
+  const normalized = [];
+  const directories = new Set(["."]); // Reserve the capsule root before counting descendants.
+  const checkSize = () => {
+    if (normalized.length + directories.size > MAXIMUM_CAPSULE_ENTRIES) {
+      refuse(`source selection exceeds ${MAXIMUM_CAPSULE_ENTRIES} filesystem entries including the capsule root`);
+    }
+  };
+  for (const value of values) {
+    const relative = normalizedRelativePath(value);
+    normalized.push(relative);
+    checkSize();
+    // A known directory already accounts for all of its ancestors.
+    let parent = path.posix.dirname(relative);
+    while (!directories.has(parent)) {
+      directories.add(parent);
+      checkSize();
+      parent = path.posix.dirname(parent);
+    }
+  }
+  if (normalized.length === 0) refuse("a non-empty source path list is required");
   if (new Set(normalized).size !== normalized.length) refuse("source paths must be unique");
-  return normalized;
+  return normalized.sort();
 }
 
 async function git(repositoryRoot, args, { buffer = false } = {}) {
@@ -236,6 +254,12 @@ async function directoryFrame(directory, prefix, sorted) {
   return { directory, prefix, entries, index: 0 };
 }
 
+class CapsuleWalkLimitError extends Error {
+  constructor(root) {
+    super(`Refusing immutable capsule: capsule exceeds ${MAXIMUM_CAPSULE_ENTRIES} filesystem entries at ${root}`);
+  }
+}
+
 // Resume the parent only after its child. Yield before descent so the caller
 // can reject a link or check the resolved directory before we read it.
 async function* capsuleEntries(root, sorted = false) {
@@ -243,7 +267,7 @@ async function* capsuleEntries(root, sorted = false) {
   for (let visited = 0; visited <= MAXIMUM_CAPSULE_ENTRIES; visited += 1) {
     while (stack.length > 0 && stack.at(-1).index === stack.at(-1).entries.length) stack.pop();
     if (stack.length === 0) return;
-    if (visited === MAXIMUM_CAPSULE_ENTRIES) refuse(`capsule exceeds ${visited} filesystem entries`);
+    if (visited === MAXIMUM_CAPSULE_ENTRIES) throw new CapsuleWalkLimitError(root);
     const frame = stack.at(-1);
     const entry = frame.entries[frame.index++];
     const absolute = path.join(frame.directory, entry.name);
@@ -342,7 +366,7 @@ async function prepareCapsule({ repositoryRoot, capsuleParent, sourcePaths, sour
   const selected = sourcePaths === null
     ? (await discoverCandidate010SourceFiles({ root: repository })).source_files
     : sourcePaths;
-  const normalized = normalizedSourcePaths([...selected]);
+  const normalized = admitSourcePaths(selected);
   for (const relative of normalized) await assertRegularWorktreeSource(repository, relative);
   const headCommit = await exactSourceCommit(repository, sourceCommit);
   await assertCleanSourceScope(repository, normalized, normalizedCandidateDirectory);
@@ -395,6 +419,11 @@ async function cleanupFailedCapsule(capsuleReal, error) {
     if (failure?.code !== "ENOENT") failures.push(failure);
   };
   await makeWritableForRemoval(capsuleReal).catch(recordFailure);
+  if (failures[0] instanceof CapsuleWalkLimitError) {
+    // Recursive removal must not bypass a refused walk.
+    const message = `${error.message}. Cleanup failed: ${failures[0].message}`;
+    throw new AggregateError([error, ...failures], message, { cause: error });
+  }
   await rm(capsuleReal, { recursive: true, force: true }).catch(recordFailure);
   if (failures.length > 0) {
     throw new AggregateError([error, ...failures], error.message, { cause: error });

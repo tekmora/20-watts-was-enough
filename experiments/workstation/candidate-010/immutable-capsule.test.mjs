@@ -11,7 +11,7 @@ import fs, {
   unlink,
   writeFile,
 } from "node:fs/promises";
-import { syncBuiltinESMExports } from "node:module";
+import { registerHooks, syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -76,6 +76,143 @@ async function cleanupFixture(value) {
   await rm(value.repositoryRoot, { recursive: true, force: true });
   await rm(value.capsuleParent, { recursive: true, force: true });
 }
+
+// Lower only the private constant in a separate module instance. Production
+// imports and the public build options cannot change the walk limit.
+async function smallCapsuleModule() {
+  const target = new URL("./immutable-capsule.mjs?small", import.meta.url).href;
+  const hooks = registerHooks({
+    load(url, context, nextLoad) {
+      const loaded = nextLoad(url, context);
+      if (url !== target) return loaded;
+      const source = Buffer.from(loaded.source).toString();
+      const declaration = "const MAXIMUM_CAPSULE_ENTRIES = 10_000;";
+      assert.ok(source.includes(declaration));
+      return { ...loaded, source: source.replace(declaration, "const MAXIMUM_CAPSULE_ENTRIES = 6;") };
+    },
+  });
+  try {
+    return await import(target);
+  } finally {
+    hooks.deregister();
+  }
+}
+
+test("explicit selection at the limit counts shared directories once and includes the root", async () => {
+  const capsule = await smallCapsuleModule();
+  const value = await fixture();
+  let descriptor;
+  try {
+    // Three files, candidate/, scripts/ and the capsule root.
+    descriptor = await capsule.buildImmutableExecutionCapsule({ ...value, sourcePaths });
+    const inventory = await capsule.verifyImmutableExecutionCapsule(descriptor);
+    assert.deepEqual(inventory.files.map((file) => file.path), sourcePaths);
+  } finally {
+    if (descriptor) await capsule.destroyImmutableExecutionCapsule(descriptor);
+    await cleanupFixture(value);
+  }
+});
+
+test("admission refuses a full file budget plus the root before reading any sources", async () => {
+  const value = await fixture();
+  try {
+    const files = Array.from({ length: 10_000 }, (_, i) => `file-${i}`);
+    await assert.rejects(
+      buildImmutableExecutionCapsule({ ...value, sourcePaths: files }),
+      /source selection exceeds 10000 filesystem entries/,
+    );
+    assert.deepEqual(await fs.readdir(value.capsuleParent), []);
+  } finally {
+    await cleanupFixture(value);
+  }
+});
+
+test("one extra source directory refuses admission before creating the capsule", async (t) => {
+  const capsule = await smallCapsuleModule();
+  const value = await fixture();
+  let unexpected;
+  try {
+    const nested = "scripts/nested/control.mjs";
+    await mkdir(path.join(value.repositoryRoot, "scripts", "nested"));
+    await writeFile(path.join(value.repositoryRoot, nested), "export const nested = true;\n");
+    await git(value.repositoryRoot, "add", "--", nested);
+    await git(value.repositoryRoot, "commit", "--quiet", "-m", "nested source");
+    const before = await fs.readdir(value.capsuleParent);
+    const create = t.mock.method(fs, "mkdtemp");
+    syncBuiltinESMExports();
+    await assert.rejects(async () => {
+      unexpected = await capsule.buildImmutableExecutionCapsule({
+        ...value, sourcePaths: [sourcePaths[0], sourcePaths[1], nested],
+      });
+      assert.fail(`unexpected capsule created at ${unexpected.capsule_root}`);
+    }, /source selection exceeds 6 filesystem entries/);
+    assert.equal(create.mock.callCount(), 0);
+    assert.deepEqual(await fs.readdir(value.capsuleParent), before);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    if (unexpected) await capsule.destroyImmutableExecutionCapsule(unexpected);
+    await cleanupFixture(value);
+  }
+});
+
+async function exceedSmallWalkLimit(root) {
+  await writeFile(path.join(root, "extra-1"), "");
+  await writeFile(path.join(root, "extra-2"), "");
+}
+
+test("destroy names the oversized capsule and refuses recursive removal", async () => {
+  const capsule = await smallCapsuleModule();
+  const value = await fixture();
+  let descriptor;
+  try {
+    descriptor = await capsule.buildImmutableExecutionCapsule({ ...value, sourcePaths });
+    const root = descriptor.capsule_root;
+    await chmod(root, 0o700);
+    await exceedSmallWalkLimit(root);
+    await assert.rejects(capsule.destroyImmutableExecutionCapsule(descriptor), (error) => {
+      assert.match(error.message, /capsule exceeds 6 filesystem entries/);
+      assert.ok(error.message.includes(root));
+      return true;
+    });
+    await access(root);
+  } finally {
+    if (descriptor) await destroyImmutableExecutionCapsule(descriptor);
+    await cleanupFixture(value);
+  }
+});
+
+test("failed build reports an oversized cleanup root and preserves the build error", async (t) => {
+  const capsule = await smallCapsuleModule();
+  const value = await fixture();
+  const primary = new Error("inventory failed");
+  const readdir = fs.readdir;
+  let root;
+  try {
+    const parent = await fs.realpath(value.capsuleParent);
+    t.mock.method(fs, "readdir", async (directory, options) => {
+      if (root || path.dirname(directory) !== parent) return readdir(directory, options);
+      root = directory;
+      await exceedSmallWalkLimit(root);
+      throw primary;
+    });
+    syncBuiltinESMExports();
+    await assert.rejects(capsule.buildImmutableExecutionCapsule({ ...value, sourcePaths }), (error) => {
+      assert.ok(error instanceof AggregateError);
+      assert.equal(error.cause, primary);
+      assert.equal(error.errors[0], primary);
+      assert.match(error.message, /capsule exceeds 6 filesystem entries/);
+      assert.ok(error.message.includes(root));
+      assert.ok(error.errors[1].message.includes(root));
+      return true;
+    });
+    await access(root);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    await cleanupFixture(value);
+  }
+});
 
 test("capsule materializes exact clean HEAD blobs and verifies a deterministic sealed inventory", async () => {
   const value = await fixture();
