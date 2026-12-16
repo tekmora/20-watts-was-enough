@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
-import {
+import fs, {
+  lstat,
   mkdir,
   readFile,
   rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import test from "node:test";
 
@@ -159,6 +161,50 @@ test("policy-boundary failure is durably abstained before evaluator open and rep
   } finally {
     await cleanup(fixture);
   }
+});
+
+test("a failed pending write permits retry and a conflicting earlier publication survives", async (t) => {
+  const fixture = await temporaryOutput("fixture-026-rsd-t02-pending-write-");
+  t.after(() => cleanup(fixture));
+  const options = { profile: "smoke", output: fixture.output, policyTimeoutMs: 1 };
+  const pendingPath = path.join(fixture.output, ARM_ABSTENTION_PENDING_FILE);
+  const otherOutput = path.join(fixture.parent, "other");
+  const otherPending = path.join(otherOutput, ARM_ABSTENTION_PENDING_FILE);
+  const earlier = '{"earlier":true}\n';
+  const failure = new Error("injected partial pending write");
+  const openFile = fs.open;
+  t.mock.method(fs, "open", async (...args) => {
+    // Let another writer win after preflight but before the exclusive open.
+    if (args[0] === otherPending && args[1] === "wx") {
+      await writeFile(otherPending, earlier, { flag: "wx" });
+    }
+    const handle = await openFile(...args);
+    if (args[0] === pendingPath && args[1] === "wx") {
+      const write = handle.writeFile.bind(handle);
+      t.mock.method(handle, "writeFile", async () => {
+        await write("{");
+        throw failure;
+      });
+    }
+    return handle;
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(
+      () => executeFixture026RsdT02({ ...options, output: otherOutput }),
+      /Refusing to replace non-identical rsd-t02-arm-abstention\.json\.pending/u,
+    );
+    assert.equal(await readFile(otherPending, "utf8"), earlier);
+    await assert.rejects(() => executeFixture026RsdT02(options), (error) => error === failure);
+    await assert.rejects(() => lstat(pendingPath), { code: "ENOENT" });
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  const retried = await executeFixture026RsdT02({ ...options, resume: true });
+  assertBoundaryAbstention(retried);
+  const published = await readFile(path.join(fixture.output, ARM_ABSTENTION_FILE), "utf8");
+  assertStoredAbstention(published, JSON.parse(published), retried);
 });
 
 test("whole-system arm responses are committed before any evaluator-bearing raw record", async () => {

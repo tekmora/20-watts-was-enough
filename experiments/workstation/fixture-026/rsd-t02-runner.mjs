@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   access,
+  constants,
   link,
   lstat,
   mkdir,
@@ -421,39 +422,69 @@ async function readCanonicalJsonArtifact(file, label) {
   });
 }
 
+async function discardIncompletePending(handle, pendingPath, failure) {
+  const errors = [failure];
+  let current;
+  try {
+    const opened = await handle.stat({ bigint: true });
+    // Refuse a substituted symlink or FIFO without following it or blocking.
+    if (!constants.O_NOFOLLOW || !constants.O_NONBLOCK) {
+      throw new Error(`Cannot safely reopen ${path.basename(pendingPath)} on this platform.`);
+    }
+    current = await open(pendingPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const named = await current.stat({ bigint: true });
+    if (
+      !named.isFile() || (opened.dev === 0n && opened.ino === 0n)
+      || opened.dev !== named.dev || opened.ino !== named.ino
+    ) {
+      throw new Error(`Cannot verify ownership of ${path.basename(pendingPath)}.`);
+    }
+    await unlink(pendingPath);
+  } catch (error) {
+    if (error?.code !== "ENOENT") errors.push(error);
+  } finally {
+    for (const descriptor of [current, handle]) {
+      try {
+        await descriptor?.close();
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+  }
+  if (errors.length > 1) {
+    throw new AggregateError(errors, `Failed to clean up ${path.basename(pendingPath)}.`, { cause: failure });
+  }
+}
+
 async function publishCanonicalJsonAtomic(file, value, label) {
   const pendingPath = `${file}.pending`;
-  await assertSafeRepositoryPath(file, {
-    allowMissing: true,
-    finalType: "file",
-    label,
-  });
-  await assertSafeRepositoryPath(pendingPath, {
-    allowMissing: true,
-    finalType: "file",
-    label: `${label} pending publication`,
-  });
+  const pendingLabel = `${label} pending publication`;
+  const fileOptions = { allowMissing: true, finalType: "file" };
+  await assertSafeRepositoryPath(file, { ...fileOptions, label });
+  await assertSafeRepositoryPath(pendingPath, { ...fileOptions, label: pendingLabel });
   const body = `${canonicalize(value)}\n`;
   let handle;
+  let completed = false;
+  let failure;
   try {
     handle = await open(pendingPath, "wx");
     await handle.writeFile(body, "utf8");
     await handle.sync();
+    completed = true;
   } catch (error) {
-    if (error.code !== "EEXIST") throw error;
-    await assertSafeRepositoryPath(pendingPath, {
-      finalType: "file",
-      label: `${label} pending publication`,
-    });
+    failure = error;
+    if (handle || error.code !== "EEXIST") throw error;
+    await assertSafeRepositoryPath(pendingPath, { finalType: "file", label: pendingLabel });
     const existing = await readStableOpenedFile(pendingPath, {
-      label: `${label} pending publication`,
+      label: pendingLabel,
       containedBy: repositoryRoot,
     });
     if (existing.toString("utf8") !== body) {
       throw new Error(`Refusing to replace non-identical ${path.basename(pendingPath)}.`, { cause: error });
     }
   } finally {
-    await handle?.close();
+    if (handle && !completed) await discardIncompletePending(handle, pendingPath, failure);
+    else await handle?.close();
   }
   try {
     await link(pendingPath, file);
@@ -553,11 +584,8 @@ export function validateFixture026RsdT02BoundedConformanceConfig(document) {
   return document;
 }
 
-async function loadInputs(profile) {
-  if (!new Set(["smoke", "development"]).has(profile)) {
-    throw new Error("Fixture 026 RSD-T02 profile must be smoke or development.");
-  }
-  const inputFiles = Object.freeze({
+function inputFilePaths() {
+  return Object.freeze({
     "seeds/development.reveal.json": path.join(
       fixtureRoot, "seeds", "development.reveal.json",
     ),
@@ -574,10 +602,9 @@ async function loadInputs(profile) {
       fixtureRoot, "seeds", "transfer.unavailable.json",
     ),
   });
-  const loadedInputs = Object.fromEntries(await Promise.all(Object.entries(inputFiles).map(
-    async ([relative, absolute]) => [relative, await loadJsonFingerprint(absolute)],
-  )));
-  const policyInventory = await loadFixture026RsdT02PolicyBundleInventory();
+}
+
+function validateInputDocuments(loadedInputs, profile) {
   const seedDocument = validateFixture026RsdT02SeedDocument(
     loadedInputs["seeds/development.reveal.json"].document,
   );
@@ -603,6 +630,20 @@ async function loadInputs(profile) {
     throw new Error("Fixture 026 RSD-T02 source seed pack cardinality differs from its hashed bounded configuration.");
   }
   const seeds = seedDocument.seeds.slice(0, constructionSeedCount);
+  return { seedDocument, constructionSeedCount, configuredWorkUnits, armConfig, seeds };
+}
+
+async function loadInputs(profile) {
+  if (!new Set(["smoke", "development"]).has(profile)) {
+    throw new Error("Fixture 026 RSD-T02 profile must be smoke or development.");
+  }
+  const inputFiles = inputFilePaths();
+  const loadedInputs = Object.fromEntries(await Promise.all(Object.entries(inputFiles).map(
+    async ([relative, absolute]) => [relative, await loadJsonFingerprint(absolute)],
+  )));
+  const policyInventory = await loadFixture026RsdT02PolicyBundleInventory();
+  const { seedDocument, constructionSeedCount, configuredWorkUnits, armConfig, seeds } =
+    validateInputDocuments(loadedInputs, profile);
   const sourceFingerprints = Object.fromEntries(await Promise.all(sourceFiles.map(
     async (relative) => {
       const normalized = relative.replaceAll("\\", "/");
@@ -1059,8 +1100,7 @@ function interventionCosts(command, transcript) {
   });
 }
 
-function eventBody(unit, inputs, identity) {
-  const command = buildFixture026RsdT02EpisodeCommand(unit);
+function evaluateEpisode(command) {
   const transcript = assertFixture026RsdT02Transcript(generateFixture026RsdT02Transcript(command));
   const commitment = buildFixture026RsdT02FrozenResponse({
     executionId: command.execution_id,
@@ -1070,6 +1110,12 @@ function eventBody(unit, inputs, identity) {
   const evaluation = assertFixture026RsdT02Evaluation(
     evaluateFixture026RsdT02Transcript(transcript, commitment),
   );
+  return { transcript, commitment, evaluation };
+}
+
+function eventBody(unit, inputs, identity) {
+  const command = buildFixture026RsdT02EpisodeCommand(unit);
+  const { transcript, commitment, evaluation } = evaluateEpisode(command);
   const transcriptSha256 = sha256Hex(canonicalize(transcript));
   return {
     schema: 1,
@@ -1373,6 +1419,17 @@ export async function executeFixture026RsdT02({
     runnerId: FIXTURE_026_RSD_T02_RUNNER_VERSION,
   });
   try {
+    return await executeWithLease({
+      directory, resume, inputs, identity, units, policyTimeoutMs, maxWorkUnits,
+    });
+  } finally {
+    await lease.release();
+  }
+}
+
+async function executeWithLease({
+  directory, resume, inputs, identity, units, policyTimeoutMs, maxWorkUnits,
+}) {
   const present = await exists(directory);
   if (present && !resume) throw new Error("Fixture 026 RSD-T02 output exists; use resume.");
   if (!present && resume) throw new Error("Fixture 026 RSD-T02 cannot resume a missing output directory.");
@@ -1413,6 +1470,12 @@ export async function executeFixture026RsdT02({
     });
     return boundaryAbstentionExecution(directory, boundaryAbstention, false);
   }
+  const paths = { directory, rawPath, checkpointPath, runPath };
+  return executeLedger({ paths, inputs, identity, units, armCommitmentState, maxWorkUnits });
+}
+
+async function executeLedger({ paths, inputs, identity, units, armCommitmentState, maxWorkUnits }) {
+  const { directory, rawPath, checkpointPath, runPath } = paths;
   const armCommitment = armCommitmentState.commitment;
   if (await exists(runPath)) {
     assertRun(await loadJson(runPath), {
@@ -1433,10 +1496,25 @@ export async function executeFixture026RsdT02({
     assertRecord: runBoundValidator(identity, inputs),
   });
   if (ledger.summary().records > 0) {
-    const raw = await readValidatedRecords(directory, identity, profile);
+    const raw = await readValidatedRecords(directory, identity, inputs.profile);
     assertOrderedPrefix(raw.records, units);
     for (const record of raw.records) await semanticReplay(record, inputs, identity);
   }
+  await appendRemainingUnits({ ledger, units, inputs, identity, maxWorkUnits });
+  const complete = ledger.summary().completed_work_units === units.length;
+  if (!complete) return Object.freeze({
+    directory,
+    complete: false,
+    run_id: identity.run_id,
+    ledger: ledger.summary(),
+    result_label: "NO_RESULT",
+    no_result: true,
+  });
+  if (ledger.summary().checkpoint_status !== "current") await ledger.saveCheckpoint();
+  return publishCompletedRun({ paths, identity, units, ledger, armCommitmentState, armCommitment });
+}
+
+async function appendRemainingUnits({ ledger, units, inputs, identity, maxWorkUnits }) {
   const remaining = remainingWorkUnits(units, ledger.completedWorkKeys(), workUnitKey);
   for (const unit of remaining.slice(0, maxWorkUnits)) {
     const state = ledger.summary();
@@ -1449,16 +1527,10 @@ export async function executeFixture026RsdT02({
     }
     await ledger.saveCheckpoint();
   }
-  const complete = ledger.summary().completed_work_units === units.length;
-  if (!complete) return Object.freeze({
-    directory,
-    complete: false,
-    run_id: identity.run_id,
-    ledger: ledger.summary(),
-    result_label: "NO_RESULT",
-    no_result: true,
-  });
-  if (ledger.summary().checkpoint_status !== "current") await ledger.saveCheckpoint();
+}
+
+async function publishCompletedRun({ paths, identity, units, ledger, armCommitmentState, armCommitment }) {
+  const { directory, rawPath, checkpointPath, runPath } = paths;
   const run = {
     ...identity,
     expected_work_units: units.length,
@@ -1485,9 +1557,6 @@ export async function executeFixture026RsdT02({
     label: `Fixture 026 RSD-T02 ${RUN_FILE}`,
   });
   return Object.freeze({ directory, complete: true, run, result_label: "NO_RESULT", no_result: true });
-  } finally {
-    await lease.release();
-  }
 }
 
 async function pairMatrixForSeed(seed, profile) {
@@ -1549,51 +1618,55 @@ function sumCost(records, field) {
   return records.reduce((sum, record) => sum + (record.cost_vector[field] ?? 0), 0);
 }
 
+function summarizeArmResponses(responses, armId) {
+  const armResponses = responses.filter(({ arm_id: responseArmId }) => responseArmId === armId);
+  return {
+    packet_responses: armResponses.length,
+    shared_acquisition_per_packet: armResponses[0].resource_ledger.shared_acquisition,
+    policy_construction: armResponses[0].resource_ledger.policy_construction,
+    decisions: Object.fromEntries(FIXTURE_026_RSD_T02_PROPERTY_KEYS.map((key) => [
+      key,
+      {
+        decide: armResponses.filter((response) => response.properties[key].action === "decide").length,
+        abstain: armResponses.filter((response) => response.properties[key].action === "abstain").length,
+      },
+    ])),
+    scalar_operations: armResponses.reduce(
+      (sum, response) => sum + response.resource_ledger.inference.actual.scalar_operations,
+      0,
+    ),
+    packet_traversal_scalar_operations: armResponses.reduce(
+      (sum, response) => sum
+        + response.resource_ledger.inference.actual.packet_traversal_scalar_operations,
+      0,
+    ),
+    policy_sample_rows_read: armResponses.reduce(
+      (sum, response) => sum
+        + response.resource_ledger.inference.actual.policy_sample_rows_read,
+      0,
+    ),
+    transcendental_evaluations: armResponses.reduce(
+      (sum, response) => sum + response.resource_ledger.inference.actual.transcendental_evaluations,
+      0,
+    ),
+    retained_state_bytes_peak: Math.max(...armResponses.map(
+      (response) => response.resource_ledger.inference.actual.retained_state_bytes,
+    )),
+    influential_parameter_bytes_peak: Math.max(...armResponses.map(
+      (response) => response.resource_ledger.inference.actual.influential_parameter_bytes,
+    )),
+    tuning_trials: 0,
+    training_labels_seen: 0,
+    wall_seconds: null,
+    later_joules: null,
+  };
+}
+
 function summarizeArmBank(commitment) {
   const responses = commitment.packet_records.flatMap((record) => record.active_arm_responses);
-  const byArm = Object.fromEntries(FIXTURE_026_RSD_T02_ACTIVE_ARM_IDS.map((armId) => {
-    const armResponses = responses.filter(({ arm_id: responseArmId }) => responseArmId === armId);
-    return [armId, {
-      packet_responses: armResponses.length,
-      shared_acquisition_per_packet: armResponses[0].resource_ledger.shared_acquisition,
-      policy_construction: armResponses[0].resource_ledger.policy_construction,
-      decisions: Object.fromEntries(FIXTURE_026_RSD_T02_PROPERTY_KEYS.map((key) => [
-        key,
-        {
-          decide: armResponses.filter((response) => response.properties[key].action === "decide").length,
-          abstain: armResponses.filter((response) => response.properties[key].action === "abstain").length,
-        },
-      ])),
-      scalar_operations: armResponses.reduce(
-        (sum, response) => sum + response.resource_ledger.inference.actual.scalar_operations,
-        0,
-      ),
-      packet_traversal_scalar_operations: armResponses.reduce(
-        (sum, response) => sum
-          + response.resource_ledger.inference.actual.packet_traversal_scalar_operations,
-        0,
-      ),
-      policy_sample_rows_read: armResponses.reduce(
-        (sum, response) => sum
-          + response.resource_ledger.inference.actual.policy_sample_rows_read,
-        0,
-      ),
-      transcendental_evaluations: armResponses.reduce(
-        (sum, response) => sum + response.resource_ledger.inference.actual.transcendental_evaluations,
-        0,
-      ),
-      retained_state_bytes_peak: Math.max(...armResponses.map(
-        (response) => response.resource_ledger.inference.actual.retained_state_bytes,
-      )),
-      influential_parameter_bytes_peak: Math.max(...armResponses.map(
-        (response) => response.resource_ledger.inference.actual.influential_parameter_bytes,
-      )),
-      tuning_trials: 0,
-      training_labels_seen: 0,
-      wall_seconds: null,
-      later_joules: null,
-    }];
-  }));
+  const byArm = Object.fromEntries(FIXTURE_026_RSD_T02_ACTIVE_ARM_IDS.map((armId) => [
+    armId, summarizeArmResponses(responses, armId),
+  ]));
   return Object.freeze({
     contract_version: commitment.contract_version,
     commitment_sha256: commitment.commitment_sha256,
@@ -1651,31 +1724,8 @@ function assertAnalysis(summary) {
   return summary;
 }
 
-export async function computeFixture026RsdT02Analysis(output) {
-  const directory = outputDirectory(output);
-  await assertSafeRunArtifacts(directory, { complete: true });
-  const run = assertRunShape(await loadJson(path.join(directory, RUN_FILE)));
-  const inputs = await loadInputs(run.profile);
-  const identity = runIdentity(inputs);
-  const units = allWorkUnits(inputs, identity);
-  const armCommitmentState = await readBoundArmCommitment({ directory, inputs, units });
-  const armCommitment = armCommitmentState.commitment;
-  assertRun(run, {
-    identity,
-    directory,
-    expectedWorkUnits: units.length,
-    armCommitmentState,
-  });
-  const reconstructedLedger = await reconstructAndBindLedger({ directory, inputs, identity, run });
-  const raw = await readValidatedRecords(directory, identity, run.profile);
-  if (
-    raw.records.length !== reconstructedLedger.records
-    || raw.terminal_hash !== reconstructedLedger.hash_chain_sha256
-  ) throw new Error("Fixture 026 RSD-T02 raw ledger differs from its reconstructed ledger authority.");
-  assertOrderedPrefix(raw.records, units);
-  if (raw.records.length !== units.length) throw new Error("Fixture 026 RSD-T02 run is incomplete.");
-  for (const record of raw.records) await semanticReplay(record, inputs, identity);
-  const aggregation = Object.freeze(inputs.seeds.flatMap((seed) => (
+function aggregateSystems(inputs, units, raw) {
+  return Object.freeze(inputs.seeds.flatMap((seed) => (
     FIXTURE_026_RSD_T02_RECIPES.flatMap(({ recipe_id: recipeId }) => (
       ["O0-MATCHED-STEP", "O1-FULL-PANEL"].map((regimeId) => {
         const systemUnits = units.filter((unit) => (
@@ -1705,15 +1755,11 @@ export async function computeFixture026RsdT02Analysis(output) {
       })
     ))
   )));
-  const pairMatrix = Object.freeze((await Promise.all(
-    inputs.seeds.map((seed) => pairMatrixForSeed(seed, run.profile)),
-  )).flat());
-  const matchedStepPairMatrix = Object.freeze((await Promise.all(
-    inputs.seeds.map((seed) => matchedStepPairMatrixForSeed(seed, run.profile)),
-  )).flat());
-  const armBank = summarizeArmBank(armCommitment);
+}
+
+function recordChecks(inputs, raw) {
   const bySeed = (seed) => raw.records.filter((record) => record.seed === seed);
-  const checks = {
+  return {
     exact_work_grid_cardinality: raw.records.length === inputs.seeds.length * 175,
     every_seed_has_45_o0_records: inputs.seeds.every((seed) => (
       bySeed(seed).filter((record) => record.regime_membership[0] === "O0-MATCHED-STEP").length === 45
@@ -1735,6 +1781,11 @@ export async function computeFixture026RsdT02Analysis(output) {
         (hash) => hash === record.projection_sha256,
       )
     )),
+  };
+}
+
+function armBankChecks(units, run, armCommitment, armBank) {
+  return {
     arm_bank_is_precommitted_and_bound_before_evaluator: units.every((unit) => (
       armPacketRecordForUnit(armCommitment, unit).system_packet_sha256.length === 64
     )) && run.arm_commitment_sha256 === armCommitment.commitment_sha256,
@@ -1746,6 +1797,15 @@ export async function computeFixture026RsdT02Analysis(output) {
     arm_policies_use_no_labels_or_tuning: armBank.training_labels_seen === 0
       && armBank.tuning_trials === 0,
     bounded_comparator_references_are_not_called_mature: armBank.comparator_maturity_claimed === false,
+  };
+}
+
+function analysisChecks({
+  run, inputs, units, raw, aggregation, matchedStepPairMatrix, pairMatrix, armBank,
+}, armCommitment) {
+  return {
+    ...recordChecks(inputs, raw),
+    ...armBankChecks(units, run, armCommitment, armBank),
     response_precedes_evaluator_and_oracle_is_excluded: raw.records.every((record) => (
       record.response.evaluator_oracle_access === false
       && record.evaluator.evaluator_id === "O-GRAPH"
@@ -1780,6 +1840,11 @@ export async function computeFixture026RsdT02Analysis(output) {
     o2_and_floor_remain_non_executable: run.observation_regimes_not_executed[0] === "O2-SELECT6"
       && run.floor_runtime_state === "foundation-only-not-executed",
   };
+}
+
+function buildAnalysisSummary({
+  run, inputs, units, raw, aggregation, matchedStepPairMatrix, pairMatrix, armBank,
+}, checks) {
   const passed = Object.values(checks).every(Boolean);
   const summary = {
     schema: 1,
@@ -1831,6 +1896,45 @@ export async function computeFixture026RsdT02Analysis(output) {
   };
   if (!passed) throw new Error("Fixture 026 RSD-T02 construction analysis failed.");
   return assertAnalysis(summary);
+}
+
+export async function computeFixture026RsdT02Analysis(output) {
+  const directory = outputDirectory(output);
+  await assertSafeRunArtifacts(directory, { complete: true });
+  const run = assertRunShape(await loadJson(path.join(directory, RUN_FILE)));
+  const inputs = await loadInputs(run.profile);
+  const identity = runIdentity(inputs);
+  const units = allWorkUnits(inputs, identity);
+  const armCommitmentState = await readBoundArmCommitment({ directory, inputs, units });
+  const armCommitment = armCommitmentState.commitment;
+  assertRun(run, {
+    identity,
+    directory,
+    expectedWorkUnits: units.length,
+    armCommitmentState,
+  });
+  const reconstructedLedger = await reconstructAndBindLedger({ directory, inputs, identity, run });
+  const raw = await readValidatedRecords(directory, identity, run.profile);
+  if (
+    raw.records.length !== reconstructedLedger.records
+    || raw.terminal_hash !== reconstructedLedger.hash_chain_sha256
+  ) throw new Error("Fixture 026 RSD-T02 raw ledger differs from its reconstructed ledger authority.");
+  assertOrderedPrefix(raw.records, units);
+  if (raw.records.length !== units.length) throw new Error("Fixture 026 RSD-T02 run is incomplete.");
+  for (const record of raw.records) await semanticReplay(record, inputs, identity);
+  const aggregation = aggregateSystems(inputs, units, raw);
+  const pairMatrix = Object.freeze((await Promise.all(
+    inputs.seeds.map((seed) => pairMatrixForSeed(seed, run.profile)),
+  )).flat());
+  const matchedStepPairMatrix = Object.freeze((await Promise.all(
+    inputs.seeds.map((seed) => matchedStepPairMatrixForSeed(seed, run.profile)),
+  )).flat());
+  const armBank = summarizeArmBank(armCommitment);
+  const results = {
+    run, inputs, units, raw, aggregation, matchedStepPairMatrix, pairMatrix, armBank,
+  };
+  const checks = analysisChecks(results, armCommitment);
+  return buildAnalysisSummary(results, checks);
 }
 
 export async function analyzeFixture026RsdT02(output) {
