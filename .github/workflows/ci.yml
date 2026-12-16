@@ -239,13 +239,7 @@ jobs:
       - name: Test and vet Go packages
         run: go -C tooling test -race -count=1 ./... && go -C tooling vet ./...
       - name: Require bounded Go file reads
-        run: >-
-          go -C tooling test -count=1 ./internal/readguard/ &&
-          cd tooling &&
-          lint=$(go tool -modfile=tools/go.mod -n golangci-lint) &&
-          GOOS=linux GOARCH=amd64 "$lint" run --config .golangci.yml ./... &&
-          GOOS=windows GOARCH=amd64 "$lint" run --config .golangci.yml ./... &&
-          GOOS=darwin GOARCH=arm64 "$lint" run --config .golangci.yml ./...
+        run: go -C tooling test -count=1 ./internal/readguard/ && go -C tooling run ./cmd/lintguard
       - name: Type-check the Windows and macOS builds
         run: |
           GOOS=windows GOARCH=amd64 go -C tooling vet ./...

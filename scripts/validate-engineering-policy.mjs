@@ -1256,16 +1256,7 @@ export function validateCiNativeReleaseWorkflowObject(
 // Windows and macOS sources compile nowhere else (decision 0037 keeps the
 // Windows implementation authoritative).
 const goRaceTestCommand = "go -C tooling test -race -count=1 ./... && go -C tooling vet ./...";
-// Build the pinned executable for the host. Only its package loader should
-// cross-compile, so pass GOOS and GOARCH to the executable, not to go tool.
-const goLintCommand = [
-  "go -C tooling test -count=1 ./internal/readguard/",
-  "cd tooling",
-  "lint=$(go tool -modfile=tools/go.mod -n golangci-lint)",
-  "GOOS=linux GOARCH=amd64 \"$lint\" run --config .golangci.yml ./...",
-  "GOOS=windows GOARCH=amd64 \"$lint\" run --config .golangci.yml ./...",
-  "GOOS=darwin GOARCH=arm64 \"$lint\" run --config .golangci.yml ./...",
-].join(" && ");
+const goLintCommand = "go -C tooling test -count=1 ./internal/readguard/ && go -C tooling run ./cmd/lintguard";
 const goCrossPlatformVetStep = "Type-check the Windows and macOS builds";
 const goCrossPlatformVetCommand = [
   "GOOS=windows GOARCH=amd64 go -C tooling vet ./...",

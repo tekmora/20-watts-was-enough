@@ -1,4 +1,4 @@
-package readguard_test
+package readguard
 
 import (
 	"context"
@@ -7,16 +7,14 @@ import (
 	"fmt"
 	"go/parser"
 	"go/token"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedexec"
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
@@ -44,13 +42,9 @@ func suppressesReadGuard(comment string) bool {
 	return false
 }
 
-func validateReadGuardComments(path string, source io.Reader) error {
-	input := &io.LimitedReader{R: source, N: boundedfile.RepositoryFileLimit + 1}
+func validateReadGuardComments(path string, source []byte) error {
 	positions := token.NewFileSet()
-	file, err := parser.ParseFile(positions, path, input, parser.ParseComments|parser.SkipObjectResolution)
-	if input.N == 0 {
-		return fmt.Errorf("%s: Go source exceeds %d bytes", path, boundedfile.RepositoryFileLimit)
-	}
+	file, err := parser.ParseFile(positions, path, source, parser.ParseComments|parser.SkipObjectResolution)
 	if err != nil {
 		return err
 	}
@@ -78,7 +72,7 @@ func TestReadGuardSuppressions(t *testing.T) {
 		{"// example: //nolint:forbidigo", false},
 	} {
 		source := "package planted\nimport \"os\"\nvar _, _ = os.ReadFile(\"//nolint:forbidigo\") " + test.suffix
-		err := validateReadGuardComments("planted.go", strings.NewReader(source))
+		err := validateReadGuardComments("planted.go", []byte(source))
 		if !test.refuse {
 			if err != nil {
 				t.Errorf("%s: unexpected refusal: %v", test.suffix, err)
@@ -95,125 +89,38 @@ func TestReadGuardSuppressions(t *testing.T) {
 func TestReadGuardSourceLimit(t *testing.T) {
 	const prefix = "package planted\n//"
 	source := prefix + strings.Repeat("x", int(boundedfile.RepositoryFileLimit)-len(prefix))
-	if err := validateReadGuardComments("limit.go", strings.NewReader(source)); err != nil {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "limit.go")
+	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := WalkModule(dir, validateReadGuardComments); err != nil {
 		t.Fatalf("source at the byte limit: %v", err)
 	}
-	err := validateReadGuardComments("limit.go", strings.NewReader(source+"x"))
-	if err == nil || !strings.Contains(err.Error(), "limit.go: Go source exceeds") {
+	if err := os.WriteFile(path, []byte(source+"x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := WalkModule(dir, validateReadGuardComments); err == nil || !strings.Contains(err.Error(), "limit.go: Go source exceeds") {
 		t.Fatalf("expected refusal one byte over the limit, got %v", err)
 	}
 }
 
-func checkGoSource(root *os.Root, path string) (err error) {
-	file, err := root.Open(path)
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, file.Close()) }()
-	opened, err := file.Stat()
-	if err != nil {
-		return err
-	}
-	if !opened.Mode().IsRegular() {
-		return fmt.Errorf("%s: expected regular Go source", path)
-	}
-	if err := validateReadGuardComments(path, file); err != nil {
-		return err
-	}
-	named, err := root.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if !os.SameFile(opened, named) || opened.Size() != named.Size() || !opened.ModTime().Equal(named.ModTime()) {
-		return fmt.Errorf("%s: Go source changed during scan", path)
-	}
-	return nil
-}
-
-func sourceEntries(root *os.Root, path string, remaining int) ([]os.DirEntry, error) {
-	dir, err := root.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	entries, err := dir.ReadDir(remaining + 1)
-	if errors.Is(err, io.EOF) {
-		err = nil
-	}
-	if err = errors.Join(err, dir.Close()); err != nil {
-		return nil, err
-	}
-	if len(entries) > remaining {
-		return nil, fmt.Errorf("tooling entry limit exceeded at %s", path)
-	}
-	slices.SortFunc(entries, func(a, b os.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
-	return entries, nil
-}
-
 func TestToolingDoesNotSuppressReadGuard(t *testing.T) {
-	root, err := os.OpenRoot("../..")
-	if err != nil {
+	if err := walkSources("../..", false, validateReadGuardComments); err != nil {
 		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := root.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	remaining := 4096
-	dirs := []string{"."}
-	for i := 0; i < len(dirs); i++ {
-		entries, err := sourceEntries(root, dirs[i], remaining)
-		if err != nil {
-			t.Fatal(err)
-		}
-		remaining -= len(entries)
-		for _, entry := range entries {
-			path := filepath.Join(dirs[i], entry.Name())
-			switch {
-			case entry.IsDir():
-				dirs = append(dirs, path)
-			case strings.HasSuffix(path, ".go"):
-				if !entry.Type().IsRegular() {
-					t.Fatalf("%s: expected regular Go source", path)
-				}
-				if err := checkGoSource(root, path); err != nil {
-					t.Fatal(err)
-				}
-			}
-		}
 	}
 }
 
 func lintFixtures(parent context.Context, tool string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
-	defer cancel()
-
-	// Resolve the pinned tool separately from the module it analyzes.
-	cmd := exec.CommandContext(ctx, "go", "-C", "testdata", "tool", "-modfile=../../../tools/go.mod",
-		tool, "run", "--config", "../../../.golangci.yml", "--output.json.path=stdout",
+	return Run(parent, "testdata", runtime.GOOS, runtime.GOARCH, "go", "tool", "-modfile=../../../tools/go.mod",
+		tool, "run", "--allow-serial-runners", "--config", "../../../.golangci.yml", "--output.json.path=stdout",
 		"--show-stats=false", fmt.Sprintf("--issues-exit-code=%d", findingsExit),
 		"--max-same-issues=0", "./...")
-	cmd.WaitDelay = 5 * time.Second
-	const limit = 1 << 20
-	stdout := boundedexec.NewCancellingOutput(limit, cancel)
-	stderr := boundedexec.NewCancellingOutput(limit, cancel)
-	cmd.Stdout, cmd.Stderr = stdout, stderr
-	err := cmd.Run()
-	report, outExceeded := stdout.Result()
-	diagnostic, errExceeded := stderr.Result()
-	if outExceeded || errExceeded {
-		return nil, fmt.Errorf("go tool %s: output exceeded %d bytes per stream", tool, limit)
-	}
-	if ctx.Err() != nil {
-		return nil, fmt.Errorf("go tool %s stopped: %w", tool, ctx.Err())
-	}
-	if err != nil {
-		return report, fmt.Errorf("go tool %s: %w: %s", tool, err, diagnostic)
-	}
-	return report, nil
 }
 
 func TestReadGuard(t *testing.T) {
+	t.Setenv("GOWORK", filepath.Join(t.TempDir(), "missing.work"))
+	t.Setenv("GOFLAGS", "-invalid-inherited-flag")
 	body, err := lintFixtures(t.Context(), "golangci-lint")
 	exit, ok := errors.AsType[*exec.ExitError](err)
 	if !ok || exit.ExitCode() != findingsExit {
@@ -256,5 +163,19 @@ func TestMissingLinterFails(t *testing.T) {
 	if !ok || exit.ExitCode() == 0 || exit.ExitCode() == findingsExit ||
 		!strings.Contains(err.Error(), `no such tool "`+missing+`"`) {
 		t.Fatalf("expected a named missing-tool failure, got %v", err)
+	}
+}
+
+func TestSourceChangedDuringScan(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "changed.go")
+	if err := os.WriteFile(path, []byte("package before"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	err := WalkModule(dir, func(string, []byte) error {
+		return os.WriteFile(path, []byte("package after"), 0600)
+	})
+	if err == nil || !strings.Contains(err.Error(), "changed.go: Go source changed during scan") {
+		t.Fatalf("expected changed source refusal, got %v", err)
 	}
 }

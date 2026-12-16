@@ -658,6 +658,8 @@ test("the CI impact authority check runs in the aggregate gate and every impact 
   assert.equal(validateImpactAuthorityScriptsObject({}).length, 2);
 });
 
+const narrowedGoLint = "go -C tooling tool -modfile=tools/go.mod golangci-lint run --config .golangci.yml ./cmd/...";
+
 test("full-mode lanes cover every non-workstation check and lane-go satisfies Go tests and vet", () => {
   const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   const validCi = workflow("ci");
@@ -693,7 +695,7 @@ test("full-mode lanes cover every non-workstation check and lane-go satisfies Go
     (step) => step.name === "Require bounded Go file reads",
   );
   assert.equal(guard.run, manifest.scripts["lint:go"]);
-  guard.run = guard.run.replaceAll("./...", "./cmd/...");
+  guard.run = guard.run.replace("go -C tooling run ./cmd/lintguard", narrowedGoLint);
   assert.deepEqual(validateFullCiFanOutCoverageObject(manifest, narrowedReadGuard), [
     "package.json: full-mode lanes drop npm run lint:go from check:full-without-workstation",
   ]);
@@ -1991,22 +1993,20 @@ test("the read guard checks suppressions and lints the full module for each targ
   assert.deepEqual(validateGoGateScriptObject(scripts), []);
   const commands = scripts["lint:go"].split(" && ");
   const finding = "package.json: lint:go must run the pinned read guard over the tooling module";
-  assert.equal(commands[0], "go -C tooling test -count=1 ./internal/readguard/");
-  assert.deepEqual(validateGoGateScriptObject({
-    ...scripts,
-    "lint:go": commands.slice(1).join(" && "),
-  }), [finding]);
-  for (const target of ["linux", "windows", "darwin"]) {
-    const index = commands.findIndex((command) => command.startsWith(`GOOS=${target} `));
-    assert.notEqual(index, -1, `missing read guard for ${target}`);
-    const dropped = commands.toSpliced(index, 1);
-    const narrowed = commands.with(index, commands[index].replace("./...", "./cmd/..."));
-    for (const mutation of [dropped, narrowed]) {
-      assert.deepEqual(validateGoGateScriptObject({
-        ...scripts,
-        "lint:go": mutation.join(" && "),
-      }), [finding]);
-    }
+  assert.deepEqual(commands, [
+    "go -C tooling test -count=1 ./internal/readguard/",
+    "go -C tooling run ./cmd/lintguard",
+  ]);
+  for (const mutation of [
+    commands[0],
+    commands[1],
+    [commands[0], narrowedGoLint].join(" && "),
+    commands.join(" && ").replace("test -count=1", "test -run=^$"),
+  ]) {
+    assert.deepEqual(validateGoGateScriptObject({
+      ...scripts,
+      "lint:go": mutation,
+    }), [finding]);
   }
 });
 
