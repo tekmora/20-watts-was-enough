@@ -55,7 +55,7 @@
     {
       "role": "bounded-durable-store",
       "path": "rsd-t02-fixed-instance-durable-store.mjs",
-      "sha256_exact_bytes": "e19b8e89a48adcd183b1725b0f4f61022e35ad9c39b4e2af3df64a804e67033f"
+      "sha256_exact_bytes": "6dc33bdaa6330b4c1687081212489344413d96f7bf9a97bd9b60362683bc8977"
     },
     {
       "role": "exclusive-run-lock",
