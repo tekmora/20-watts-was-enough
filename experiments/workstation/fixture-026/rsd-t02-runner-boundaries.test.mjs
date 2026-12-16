@@ -182,6 +182,11 @@ function failPendingWrite(t, pendingPath, beforeOpen) {
   return failure;
 }
 
+async function assertNoQuarantine(pendingPath) {
+  const names = await fs.readdir(path.dirname(pendingPath));
+  assert.deepEqual(names.filter((name) => name.startsWith(`${path.basename(pendingPath)}.discard-`)), []);
+}
+
 test("a failed pending write permits retry and a conflicting earlier publication survives", async (t) => {
   const fixture = await temporaryOutput("fixture-026-rsd-t02-pending-write-");
   t.after(() => cleanup(fixture));
@@ -202,6 +207,7 @@ test("a failed pending write permits retry and a conflicting earlier publication
     assert.equal(await readFile(otherPending, "utf8"), earlier);
     await assert.rejects(() => executeFixture026RsdT02(options), (error) => error === failure);
     await assert.rejects(() => lstat(pendingPath), { code: "ENOENT" });
+    await assertNoQuarantine(pendingPath);
   } finally {
     t.mock.restoreAll();
     syncBuiltinESMExports();
@@ -212,7 +218,7 @@ test("a failed pending write permits retry and a conflicting earlier publication
   assertStoredAbstention(published, JSON.parse(published), retried);
 });
 
-async function preparePendingSwap(t) {
+async function preparePendingSwap(t, { directory = false, afterMove, restoreError } = {}) {
   const fixture = await temporaryOutput("fixture-026-rsd-t02-pending-swap-");
   t.after(async () => {
     t.mock.restoreAll();
@@ -221,7 +227,9 @@ async function preparePendingSwap(t) {
   });
   const pendingPath = path.join(fixture.output, ARM_ABSTENTION_PENDING_FILE);
   const replacement = path.join(fixture.parent, "replacement");
-  await writeFile(replacement, "another writer\n", { flag: "wx" });
+  if (directory) await mkdir(replacement);
+  const payload = directory ? path.join(replacement, "child") : replacement;
+  await writeFile(payload, "another writer\n", { flag: "wx" });
   const identity = await lstat(replacement, { bigint: true });
   const rename = fs.rename;
   const unlink = fs.unlink;
@@ -229,12 +237,15 @@ async function preparePendingSwap(t) {
   let swapped = false;
   async function swapOnce(file) {
     if (file !== pendingPath || swapped) return;
+    if (directory) await rename(pendingPath, path.join(fixture.parent, "partial"));
     await rename(replacement, pendingPath);
     swapped = true;
   }
   t.mock.method(fs, "rename", async (source, destination) => {
     await swapOnce(source);
-    return rename(source, destination);
+    if (destination === pendingPath && restoreError) throw restoreError;
+    await rename(source, destination);
+    if (source === pendingPath) await afterMove?.(destination, pendingPath);
   });
   t.mock.method(fs, "unlink", async (file) => {
     await swapOnce(file);
@@ -252,34 +263,62 @@ test("failed write cleanup restores a swapped pending file without leaving a pri
   assert.equal(restored.dev, identity.dev);
   assert.equal(restored.ino, identity.ino);
   assert.equal(await readFile(pendingPath, "utf8"), "another writer\n");
-  const names = await fs.readdir(path.dirname(pendingPath));
-  assert.deepEqual(names.filter((name) => name.startsWith(ARM_ABSTENTION_PENDING_FILE)), [
-    ARM_ABSTENTION_PENDING_FILE,
-  ]);
+  await assertNoQuarantine(pendingPath);
 });
 
-test("a contested restore keeps both writers' files and reports the private path", async (t) => {
-  const { run, failure, pendingPath } = await preparePendingSwap(t);
-  const link = fs.link;
-  let retained;
-  t.mock.method(fs, "link", async (source, destination) => {
-    if (destination === pendingPath) {
-      retained = source;
-      await writeFile(pendingPath, "new writer\n", { flag: "wx" });
-    }
-    return link(source, destination);
+test("failed write cleanup restores a swapped non-empty directory", async (t) => {
+  const { run, failure, pendingPath } = await preparePendingSwap(t, { directory: true });
+  await assert.rejects(run, (error) => error === failure);
+  assert.ok((await lstat(pendingPath)).isDirectory());
+  assert.equal(await readFile(path.join(pendingPath, "child"), "utf8"), "another writer\n");
+  await assertNoQuarantine(pendingPath);
+});
+
+test("the pending quarantine is private before the entry is inspected", {
+  skip: process.platform === "win32" && "Windows does not expose POSIX ownership and mode bits",
+}, async (t) => {
+  let info;
+  const { run, failure, pendingPath } = await preparePendingSwap(t, {
+    afterMove: async (entry) => { info = await lstat(path.dirname(entry)); },
   });
-  syncBuiltinESMExports();
+  await assert.rejects(run, (error) => error === failure);
+  assert.ok(info.isDirectory());
+  assert.equal(info.uid, process.getuid());
+  assert.equal(info.mode & 0o7777, 0o700);
+  await assertNoQuarantine(pendingPath);
+});
+
+async function assertRetainedSwap(t, { reoccupy, restoreError }) {
+  let retained;
+  const { run, failure, pendingPath } = await preparePendingSwap(t, {
+    restoreError,
+    afterMove: async (entry, pending) => {
+      retained = entry;
+      if (reoccupy) await writeFile(pending, "new writer\n", { flag: "wx" });
+    },
+  });
   await assert.rejects(run, (error) => {
     assert.ok(error instanceof AggregateError);
     assert.equal(error.cause, failure);
     assert.equal(error.errors[0], failure);
-    assert.equal(error.errors[1].code, "EEXIST");
+    if (restoreError) assert.equal(error.errors[1], restoreError);
+    else assert.equal(error.errors[1].code, "EEXIST");
     assert.ok(error.message.includes(retained));
     return true;
   });
-  assert.equal(await readFile(pendingPath, "utf8"), "new writer\n");
+  assert.equal(path.basename(retained), "entry");
+  assert.ok(path.dirname(retained).startsWith(`${pendingPath}.discard-`));
+  if (reoccupy) assert.equal(await readFile(pendingPath, "utf8"), "new writer\n");
+  else await assert.rejects(() => lstat(pendingPath), { code: "ENOENT" });
   assert.equal(await readFile(retained, "utf8"), "another writer\n");
+}
+
+test("a contested restore keeps both writers' files and reports the quarantine path", async (t) => {
+  await assertRetainedSwap(t, { reoccupy: true });
+});
+
+test("a failed restore leaves the foreign entry in the reported quarantine", async (t) => {
+  await assertRetainedSwap(t, { restoreError: new Error("injected restore failure") });
 });
 
 test("whole-system arm responses are committed before any evaluator-bearing raw record", async () => {
