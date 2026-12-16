@@ -3,8 +3,10 @@ package pdfrender
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -86,6 +88,103 @@ func TestInstalledDependenciesRequireRendererPlatform(t *testing.T) {
 				t.Fatalf("inspection = %q, %v; want %s and package path", digest, err, testCase.failure)
 			}
 		})
+	}
+}
+
+func TestRendererHoistedDependencies(t *testing.T) {
+	t.Parallel()
+	const runtimePath = "node_modules/@vendor/runtime"
+	for _, tc := range []struct {
+		name      string
+		optional  bool
+		sharedVia string
+		want      []string
+	}{
+		{"excluded-only", true, "", nil},
+		{"shared-dependency", true, "dependencies", []string{runtimePath}},
+		{"shared-optional", true, "optionalDependencies", []string{runtimePath}},
+		{"shared-peer", true, "peerDependencies", []string{runtimePath}},
+		{"non-optional", false, "", []string{runtimePath}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeInstalledDependencyFixture(t, root)
+			deps := map[string]string{"@vendor/runtime": "1.0.0"}
+			addPlatformDependency(t, root, "node_modules/wasm", map[string]any{
+				"cpu": []string{"wasm32"}, "dependencies": deps,
+			}, false)
+			addPlatformDependency(t, root, runtimePath, map[string]any{"optional": tc.optional}, false)
+			if tc.sharedVia != "" {
+				addPlatformDependency(t, root, linuxBindingPackage, map[string]any{tc.sharedVia: deps}, true)
+			}
+			checkMissingRendererPackages(t, root, tc.want)
+		})
+	}
+}
+
+func TestRendererHoistedTransitiveDependencies(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeInstalledDependencyFixture(t, root)
+	addPlatformDependency(t, root, "node_modules/wasm", map[string]any{
+		"cpu": []string{"wasm32"}, "optionalDependencies": map[string]string{"runtime": "1"},
+	}, false)
+	addPlatformDependency(t, root, "node_modules/runtime", map[string]any{
+		"peerDependencies": map[string]string{"core": "1"},
+	}, false)
+	addPlatformDependency(t, root, "node_modules/core", nil, false)
+	// The installed consumer resolves its sibling, leaving the hoisted copy unused.
+	addPlatformDependency(t, root, linuxBindingPackage, map[string]any{
+		"dependencies": map[string]string{"core": "2"},
+	}, true)
+	addPlatformDependency(t, root, linuxBindingPackage+"/node_modules/consumer", map[string]any{
+		"dependencies": map[string]string{"core": "2"},
+	}, true)
+	addPlatformDependency(t, root, linuxBindingPackage+"/node_modules/core", nil, true)
+	checkMissingRendererPackages(t, root, nil)
+
+	// A root reference still resolves to the hoisted copy.
+	addPlatformDependency(t, root, "", map[string]any{"dependencies": map[string]string{"core": "1"}}, false)
+	checkMissingRendererPackages(t, root, []string{"node_modules/core"})
+}
+
+func TestRendererRejectsMalformedDependencyMap(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeInstalledDependencyFixture(t, root)
+	addPlatformDependency(t, root, linuxBindingPackage, map[string]any{"dependencies": []string{"core"}}, true)
+	_, err := inspectInstalledDependencies(context.Background(), root)
+	var invalid *json.UnmarshalTypeError
+	if !errors.As(err, &invalid) || !strings.Contains(err.Error(), linuxBindingPackage) {
+		t.Fatalf("inspection = %v, want dependency decode error with package path", err)
+	}
+}
+
+func TestRendererOptionalDependencyCycleFailsClosed(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeInstalledDependencyFixture(t, root)
+	addPlatformDependency(t, root, "node_modules/wasm", map[string]any{
+		"cpu": []string{"wasm32"}, "dependencies": map[string]string{"a": "1"},
+	}, false)
+	addPlatformDependency(t, root, "node_modules/a", map[string]any{"dependencies": map[string]string{"b": "1"}}, false)
+	addPlatformDependency(t, root, "node_modules/b", map[string]any{"dependencies": map[string]string{"a": "1"}}, false)
+	checkMissingRendererPackages(t, root, []string{"node_modules/a", "node_modules/b"})
+}
+
+func checkMissingRendererPackages(t *testing.T, root string, want []string) {
+	t.Helper()
+	digest, err := inspectInstalledDependencies(context.Background(), root)
+	if len(want) == 0 {
+		if err != nil || !rawSHA256Pattern.MatchString(digest) {
+			t.Fatalf("inspection = %q, %v", digest, err)
+		}
+		return
+	}
+	var missing *missingRendererDependencies
+	if !errors.As(err, &missing) || missing.count != len(want) || !slices.Equal(missing.paths, want) {
+		t.Fatalf("inspection = %v, want missing %v", err, want)
 	}
 }
 

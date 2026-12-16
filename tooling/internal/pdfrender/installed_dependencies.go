@@ -229,11 +229,24 @@ const rendererDependencyPlatform = "linux/x64/glibc"
 
 const maximumMissingDependencyPaths = 5
 
-type dependencyPlatform struct {
-	OS   []string `json:"os"`
-	CPU  []string `json:"cpu"`
-	Libc []string `json:"libc"`
+type rendererPackageMetadata struct {
+	OS                   []string          `json:"os"`
+	CPU                  []string          `json:"cpu"`
+	Libc                 []string          `json:"libc"`
+	Optional             bool              `json:"optional"`
+	Dependencies         map[string]string `json:"dependencies"`
+	OptionalDependencies map[string]string `json:"optionalDependencies"`
+	PeerDependencies     map[string]string `json:"peerDependencies"`
 }
+
+type rendererPackage struct {
+	excluded        bool
+	optionalMissing bool
+	dependents      int
+	dependencies    []*rendererPackage
+}
+
+type rendererGraph map[string]*rendererPackage
 
 type missingRendererDependencies struct {
 	paths []string
@@ -246,17 +259,14 @@ func (missing *missingRendererDependencies) Error() string {
 }
 
 func requireRendererDependencies(declared dependencyLock, actual map[string]bool) error {
+	paths := sortedDependencyKeys(declared.Packages)
+	packages, err := buildRendererGraph(declared, actual, paths)
+	if err != nil {
+		return err
+	}
 	missing := &missingRendererDependencies{paths: make([]string, 0, maximumMissingDependencyPaths)}
-	// readLock bounds the inventory to maximumInstalledPackages+1 records.
-	for _, relative := range sortedDependencyKeys(declared.Packages) {
-		if relative == "" || actual[relative] {
-			continue
-		}
-		required, err := rendererPackageRequired(declared, relative)
-		if err != nil {
-			return err
-		}
-		if !required {
+	for _, relative := range paths {
+		if relative == "" || actual[relative] || packages[relative].excluded {
 			continue
 		}
 		missing.count++
@@ -270,29 +280,88 @@ func requireRendererDependencies(declared dependencyLock, actual map[string]bool
 	return nil
 }
 
-// Bundled and nested children also inherit their containing package's platform
-// exclusions (for example the lock's wasm32-only oxide archive).
-func rendererPackageRequired(declared dependencyLock, relative string) (bool, error) {
-	target := strings.Split(rendererDependencyPlatform, "/")
-	for depth := 0; depth < maximumDependencyPathDepth; depth++ {
-		if body := declared.Packages[relative]; body != nil {
-			var platform dependencyPlatform
-			if err := json.Unmarshal(body, &platform); err != nil {
-				return false, fmt.Errorf("decode package-lock.json platform constraints for %s: %w", relative, err)
-			}
-			if !admitsDependencyTarget(platform.OS, target[0]) ||
-				!admitsDependencyTarget(platform.CPU, target[1]) ||
-				!admitsDependencyTarget(platform.Libc, target[2]) {
-				return false, nil
-			}
-		}
-		boundary := strings.LastIndex(relative, "/node_modules/")
-		if boundary < 0 {
-			return true, nil
-		}
-		relative = relative[:boundary]
+func buildRendererGraph(declared dependencyLock, actual map[string]bool, paths []string) (rendererGraph, error) {
+	packages := make(rendererGraph, len(paths))
+	for _, relative := range paths {
+		packages[relative] = &rendererPackage{}
 	}
-	return false, errors.New("renderer package ancestry exceeds dependency path depth bound")
+	var excluded []*rendererPackage
+	// Sorted lock paths put containing packages before their nested children.
+	for _, relative := range paths {
+		var metadata rendererPackageMetadata
+		if err := json.Unmarshal(declared.Packages[relative], &metadata); err != nil {
+			return nil, fmt.Errorf("decode package-lock.json renderer metadata for %q: %w", relative, err)
+		}
+		pkg := packages[relative]
+		pkg.optionalMissing = metadata.Optional && !actual[relative]
+		if relative != "" && packages.platformExcluded(relative, metadata) {
+			pkg.excluded = true
+			excluded = append(excluded, pkg)
+		}
+		packages.linkDependencies(relative, metadata.Dependencies)
+		packages.linkDependencies(relative, metadata.OptionalDependencies)
+		packages.linkDependencies(relative, metadata.PeerDependencies)
+	}
+	propagateRendererExclusions(excluded)
+	return packages, nil
+}
+
+func (packages rendererGraph) linkDependencies(relative string, dependencies map[string]string) {
+	pkg := packages[relative]
+	for name := range dependencies {
+		if dep := packages.resolve(relative, name); dep != nil {
+			pkg.dependencies = append(pkg.dependencies, dep)
+			dep.dependents++
+		}
+	}
+}
+
+// Each of readLock's bounded paths enters the queue at most once. Only losing
+// the last dependent excludes an optional package, so cycles and unreferenced
+// entries stay required.
+func propagateRendererExclusions(queue []*rendererPackage) {
+	for i := 0; i < len(queue); i++ {
+		for _, dep := range queue[i].dependencies {
+			dep.dependents--
+			if dep.dependents == 0 && dep.optionalMissing && !dep.excluded {
+				dep.excluded = true
+				queue = append(queue, dep)
+			}
+		}
+	}
+}
+
+// Bundled and nested children inherit their containing package's platform exclusions.
+func (packages rendererGraph) platformExcluded(relative string, metadata rendererPackageMetadata) bool {
+	target := strings.Split(rendererDependencyPlatform, "/")
+	if !admitsDependencyTarget(metadata.OS, target[0]) ||
+		!admitsDependencyTarget(metadata.CPU, target[1]) ||
+		!admitsDependencyTarget(metadata.Libc, target[2]) {
+		return true
+	}
+	for parent := dependencyParent(relative); parent != ""; parent = dependencyParent(parent) {
+		if pkg := packages[parent]; pkg != nil {
+			return pkg.excluded
+		}
+	}
+	return false
+}
+
+func (packages rendererGraph) resolve(relative, name string) *rendererPackage {
+	for ; relative != ""; relative = dependencyParent(relative) {
+		if pkg := packages[relative+"/node_modules/"+name]; pkg != nil {
+			return pkg
+		}
+	}
+	return packages["node_modules/"+name]
+}
+
+// readLock limits each path to maximumDependencyPathDepth components.
+func dependencyParent(relative string) string {
+	if boundary := strings.LastIndex(relative, "/node_modules/"); boundary >= 0 {
+		return relative[:boundary]
+	}
+	return ""
 }
 
 func admitsDependencyTarget(constraints []string, target string) bool {
