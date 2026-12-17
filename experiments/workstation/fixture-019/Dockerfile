@@ -35,14 +35,18 @@ COPY . /workspace/
 # CVE-2026-124709. Reject versions below trixie-security's 3.5.10-1~deb13u1 the same way.
 # The pinned base also ships libc6 and libc-bin 2.41-12+deb13u4 with CVE-2026-136270;
 # reject versions below trixie-security's 2.41-12+deb13u6 the same way.
+# The pinned base ships login.defs and passwd 1:4.17.4-2 with CVE-2026-150246.
+# Require 1:4.17.5-0+deb13u1 (first published in trixie-security) or later.
 RUN set -eu; \
     apt-get update -qq; \
-    apt-get install -y --no-install-recommends zlib1g libzstd1 libssl3t64 openssl-provider-legacy libc6 libc-bin; \
+    apt-get install -y --no-install-recommends zlib1g libzstd1 libssl3t64 openssl-provider-legacy libc6 libc-bin login.defs passwd; \
     dpkg --compare-versions "$(dpkg-query --show --showformat='${Version}' libzstd1)" ge '1.5.7+dfsg-1+deb13u1'; \
     dpkg --compare-versions "$(dpkg-query --show --showformat='${Version}' libssl3t64)" ge '3.5.10-1~deb13u1'; \
     dpkg --compare-versions "$(dpkg-query --show --showformat='${Version}' openssl-provider-legacy)" ge '3.5.10-1~deb13u1'; \
     dpkg --compare-versions "$(dpkg-query --show --showformat='${Version}' libc6)" ge '2.41-12+deb13u6'; \
     dpkg --compare-versions "$(dpkg-query --show --showformat='${Version}' libc-bin)" ge '2.41-12+deb13u6'; \
+    dpkg --compare-versions "$(dpkg-query --show --showformat='${Version}' login.defs)" ge '1:4.17.5-0+deb13u1'; \
+    dpkg --compare-versions "$(dpkg-query --show --showformat='${Version}' passwd)" ge '1:4.17.5-0+deb13u1'; \
     rm -rf /var/lib/apt/lists/*; \
     test "$(cat .experiment-artifact)" = "fixture-019"; \
     test "$(cat .experiment-runner)" = "experiments/workstation/fixture-019/runner.mjs"; \
