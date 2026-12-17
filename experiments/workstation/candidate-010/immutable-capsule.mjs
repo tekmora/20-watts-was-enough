@@ -5,7 +5,7 @@ import {
   lstat,
   mkdir,
   mkdtemp,
-  readdir,
+  opendir,
   realpath,
   rm,
   writeFile,
@@ -248,32 +248,47 @@ async function mapBounded(values, limit, callback) {
   return results;
 }
 
-async function directoryFrame(directory, prefix, sorted) {
-  const entries = await readdir(directory, { withFileTypes: true });
-  if (sorted) entries.sort((left, right) => left.name.localeCompare(right.name));
-  return { directory, prefix, entries, index: 0 };
-}
-
 class CapsuleWalkLimitError extends Error {
   constructor(root) {
     super(`Refusing immutable capsule: capsule exceeds ${MAXIMUM_CAPSULE_ENTRIES} filesystem entries at ${root}`);
   }
 }
 
+async function directoryFrame(directory, prefix, walk) {
+  const entries = [];
+  const listing = await opendir(directory, { bufferSize: 1 });
+  try {
+    while (entries.length <= walk.remaining) {
+      const entry = await listing.read();
+      if (entry === null) break;
+      if (entries.length === walk.remaining) throw new CapsuleWalkLimitError(walk.root);
+      entries.push(entry);
+    }
+  } finally {
+    await listing.close();
+  }
+  // Charge pending siblings too, before descending into any child.
+  walk.remaining -= entries.length;
+  if (walk.sorted) entries.sort((left, right) => left.name.localeCompare(right.name));
+  return { directory, prefix, entries, index: 0 };
+}
+
 // Resume the parent only after its child. Yield before descent so the caller
 // can reject a link or check the resolved directory before we read it.
 async function* capsuleEntries(root, sorted = false) {
-  const stack = [await directoryFrame(root, "", sorted)];
-  for (let visited = 0; visited <= MAXIMUM_CAPSULE_ENTRIES; visited += 1) {
-    while (stack.length > 0 && stack.at(-1).index === stack.at(-1).entries.length) stack.pop();
-    if (stack.length === 0) return;
-    if (visited === MAXIMUM_CAPSULE_ENTRIES) throw new CapsuleWalkLimitError(root);
+  const walk = { root, sorted, remaining: MAXIMUM_CAPSULE_ENTRIES - 1 };
+  const stack = [await directoryFrame(root, "", walk)];
+  while (stack.length > 0) {
     const frame = stack.at(-1);
+    if (frame.index === frame.entries.length) {
+      stack.pop();
+      continue;
+    }
     const entry = frame.entries[frame.index++];
     const absolute = path.join(frame.directory, entry.name);
     const relative = frame.prefix ? `${frame.prefix}/${entry.name}` : entry.name;
     yield { entry, absolute, relative };
-    if (entry.isDirectory()) stack.push(await directoryFrame(absolute, relative, sorted));
+    if (entry.isDirectory()) stack.push(await directoryFrame(absolute, relative, walk));
   }
 }
 
@@ -335,14 +350,15 @@ async function makeReadOnly(capsuleRoot) {
 
 async function makeWritableForRemoval(capsuleRoot) {
   const directories = [capsuleRoot];
-  await chmod(capsuleRoot, 0o700);
+  const files = [];
   for await (const { entry, absolute } of capsuleEntries(capsuleRoot)) {
     if (entry.isSymbolicLink()) refuse("destroy refuses a capsule containing symbolic links or reparse points");
     if (entry.isDirectory()) directories.push(absolute);
-    else if (entry.isFile()) await chmod(absolute, 0o600);
+    else if (entry.isFile()) files.push(absolute);
     else refuse("destroy refuses unsupported capsule entries");
   }
   for (const directory of directories) await chmod(directory, 0o700);
+  for (const file of files) await chmod(file, 0o600);
 }
 
 function validateDescriptor(descriptor) {
@@ -413,20 +429,21 @@ async function sealCapsule(capsuleReal, normalized) {
   return { preSeal, readOnly, postSeal };
 }
 
+function capsuleCleanupError(error, failure) {
+  const reason = failure ? failure.message : "recursive removal refused after walk limit";
+  const errors = failure ? [error, failure] : [error];
+  return new AggregateError(errors, `${error.message}. Cleanup failed: ${reason}`, { cause: error });
+}
+
 async function cleanupFailedCapsule(capsuleReal, error) {
-  const failures = [];
-  const recordFailure = (failure) => {
-    if (failure?.code !== "ENOENT") failures.push(failure);
-  };
-  await makeWritableForRemoval(capsuleReal).catch(recordFailure);
-  if (failures[0] instanceof CapsuleWalkLimitError) {
-    // Recursive removal must not bypass a refused walk.
-    const message = `${error.message}. Cleanup failed: ${failures[0].message}`;
-    throw new AggregateError([error, ...failures], message, { cause: error });
-  }
-  await rm(capsuleReal, { recursive: true, force: true }).catch(recordFailure);
-  if (failures.length > 0) {
-    throw new AggregateError([error, ...failures], error.message, { cause: error });
+  if (error instanceof CapsuleWalkLimitError) throw capsuleCleanupError(error);
+  try {
+    await makeWritableForRemoval(capsuleReal);
+    await rm(capsuleReal, { recursive: true, force: true });
+  } catch (failure) {
+    // ENOENT means nothing is left only when the capsule root itself is gone.
+    if (failure.code === "ENOENT" && !(await lstat(capsuleReal).then(() => true, () => false))) return;
+    throw capsuleCleanupError(error, failure);
   }
 }
 
