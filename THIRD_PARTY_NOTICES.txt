@@ -4128,7 +4128,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
 Packages: rehype-katex@7.0.1, remark-math@6.0.0
-Upstream notice file(s): LICENSES/remark-math-MIT.txt (remarkjs/remark-math tag rehype-katex@7.0.1, root license), LICENSES/remark-math-MIT.txt (remarkjs/remark-math upstream root license shared by the package)
+Upstream notice file(s): third_party/licenses/remark-math-MIT.txt (remarkjs/remark-math tag rehype-katex@7.0.1, root license), third_party/licenses/remark-math-MIT.txt (remarkjs/remark-math upstream root license shared by the package)
 SHA-256: cb992262f361a5359e6771c28740d33c7041e15332ae8537fae40538992591a9
 --------------------------------------------------------------------------------
 (The MIT License)

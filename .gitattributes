@@ -20,6 +20,7 @@ research/engineering-relations.json text eol=lf
 sources/** -text
 LICENSE text eol=lf
 LICENSES/*.txt text eol=lf
+third_party/licenses/*.txt text eol=lf
 THIRD_PARTY_NOTICES.txt text eol=lf
 
 # BEGIN praetor managed attributes (praetorctl adopt)

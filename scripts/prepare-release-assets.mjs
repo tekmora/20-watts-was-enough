@@ -93,13 +93,13 @@ function parseYaml(bytes, relativePath) {
   return document.toJS();
 }
 
-async function readRegularFile(root, relativePath) {
+async function readRegularFile(root, relativePath, maximumBytes = maximumReleaseAssetBytes) {
   const absolutePath = path.join(root, relativePath);
   try {
     return await readStableOpenedFile(absolutePath, {
       label: `release input ${relativePath}`,
       containedBy: root,
-      maximumBytes: maximumReleaseAssetBytes,
+      maximumBytes,
     });
   } catch (error) {
     if (error?.code === "ENOENT") {
@@ -539,6 +539,42 @@ export async function verifyReleaseChecksums(assetsRoot) {
   return records;
 }
 
+// LICENSES/ holds the texts REUSE.toml names; third_party/licenses/ holds the
+// byte-exact notices of packages the project redistributes. Release assets
+// are flat, so the texts of both folders ship under their unique file names.
+const licenseTextDirectories = ["LICENSES", "third_party/licenses"];
+const maximumLicenseTextCount = 64;
+const maximumLicenseTextBytes = 4 * 1024 * 1024;
+
+// The byte limit covers both folders: each file may use only what is left of
+// it, so an oversized text is refused before its bytes are read.
+async function readLicenseTexts(root, directory, bytesByPath, usedBytes) {
+  const licensesRoot = path.join(root, ...directory.split("/"));
+  const initialSnapshot = await directorySnapshot(licensesRoot, directory);
+  invariant(initialSnapshot.entries.length > 0, `${directory} must contain at least one licence text`);
+  invariant(
+    initialSnapshot.entries.length <= maximumLicenseTextCount,
+    `${directory} exceeds the ${maximumLicenseTextCount}-file limit`,
+  );
+  invariant(
+    initialSnapshot.entries.every((entry) => entry.regular),
+    `${directory} may contain only regular files for release packaging`,
+  );
+  let totalBytes = usedBytes;
+  for (const entry of initialSnapshot.entries) {
+    const relativePath = `${directory}/${entry.name}`;
+    const bytes = await readRegularFile(root, relativePath, maximumLicenseTextBytes - totalBytes);
+    totalBytes += bytes.byteLength;
+    bytesByPath.set(relativePath, bytes);
+  }
+  const finalSnapshot = await directorySnapshot(licensesRoot, directory);
+  invariant(
+    sameDirectorySnapshot(initialSnapshot, finalSnapshot),
+    `${directory} inventory changed while release inputs were read`,
+  );
+  return totalBytes;
+}
+
 async function loadReleaseInputs(root, version) {
   const paths = [
     "package.json",
@@ -557,23 +593,10 @@ async function loadReleaseInputs(root, version) {
     relativePath,
     await readRegularFile(root, relativePath),
   ])));
-  const licensesRoot = path.join(root, "LICENSES");
-  const initialLicenseSnapshot = await directorySnapshot(licensesRoot, "LICENSES");
-  const licenseEntries = initialLicenseSnapshot.entries;
-  invariant(licenseEntries.length > 0, "LICENSES must contain at least one licence text");
-  invariant(
-    licenseEntries.every((entry) => entry.regular),
-    "LICENSES may contain only regular files for release packaging",
-  );
-  for (const entry of licenseEntries) {
-    const relativePath = `LICENSES/${entry.name}`;
-    bytesByPath.set(relativePath, await readRegularFile(root, relativePath));
+  let licenseBytes = 0;
+  for (const directory of licenseTextDirectories) {
+    licenseBytes = await readLicenseTexts(root, directory, bytesByPath, licenseBytes);
   }
-  const finalLicenseSnapshot = await directorySnapshot(licensesRoot, "LICENSES");
-  invariant(
-    sameDirectorySnapshot(initialLicenseSnapshot, finalLicenseSnapshot),
-    "LICENSES inventory changed while release inputs were read",
-  );
   return bytesByPath;
 }
 
@@ -633,7 +656,7 @@ async function collectAssetRecords({ bytesByPath, disclosureAssetName, disclosur
     { name: "THIRD_PARTY_NOTICES.txt", bytes: bytesByPath.get("THIRD_PARTY_NOTICES.txt") },
     { name: disclosureAssetName, bytes: disclosureBytes },
     ...[...bytesByPath.entries()]
-      .filter(([relativePath]) => relativePath.startsWith("LICENSES/"))
+      .filter(([relativePath]) => licenseTextDirectories.some((directory) => relativePath.startsWith(`${directory}/`)))
       .map(([relativePath, bytes]) => ({ name: path.basename(relativePath), bytes })),
     ...await loadAdditionalAssetRecords({
       repositoryRoot: root,

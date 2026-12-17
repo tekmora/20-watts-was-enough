@@ -87,7 +87,7 @@ const bookSupportSourcePaths = [
   "LICENSING.md",
   "LICENSES/CC-BY-SA-4.0.txt",
   "LICENSES/OFL-1.1.txt",
-  "LICENSES/remark-math-MIT.txt",
+  "third_party/licenses/remark-math-MIT.txt",
   "CITATION.cff",
   "README.md",
   "THIRD_PARTY_NOTICES.txt",

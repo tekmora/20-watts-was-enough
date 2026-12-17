@@ -4817,45 +4817,58 @@ test("no other workflow file can claim the engine-managed carve-out", (t) => {
   assert.match(tagged[0], /must pin an external action to a full commit SHA; got actions\/checkout@v7$/u);
 });
 
-test("a local hook file may skip a generated job only by a dated exception", () => {
+function hookFiles() {
   const generated = parse(readFileSync(new URL("../lefthook.yml", import.meta.url), "utf8"));
   const local = parse(readFileSync(new URL("../lefthook-local.yml", import.meta.url), "utf8"));
+  return { generated, local };
+}
+
+function reuseLintException() {
+  return { expires: "2026-12-17", hook: "pre-commit", job: "reuse-lint" };
+}
+
+const expiredGate = "lefthook-local.yml: the skip of pre-push command gate ended on 2027-03-12; remove it or decide a new date";
+
+test("a local hook file may skip a generated job only by a dated exception", () => {
+  const { generated, local } = hookFiles();
   assert.deepEqual(generatedHookJobSkips.map((entry) => ({ ...entry })), [
-    { expires: "2026-12-17", hook: "pre-commit", job: "reuse-lint" },
     { expires: "2027-03-12", hook: "pre-push", job: "gate" },
   ]);
-  const validate = (candidate, today = "2026-10-11", skips = generatedHookJobSkips) =>
-    validateLocalHookObject(candidate, generated, today, skips);
-  const mutated = (change, today) => {
-    const candidate = structuredClone(local);
-    change(candidate);
-    return validate(candidate, today);
-  };
-  const expired = "lefthook-local.yml: the skip of pre-commit command reuse-lint ended on 2026-12-17; remove it or decide a new date";
-  const skipOnly = "lefthook-local.yml: the exception for pre-commit command reuse-lint may only set skip: true";
-
-  assert.deepEqual(validate(local), []);
-  assert.deepEqual(validate(local, "2026-12-17"), []);
-  assert.deepEqual(validate(local, "2026-12-18"), [expired]);
-  assert.deepEqual(validate(local, "2027-01-01"), [expired]);
-  assert.deepEqual(validate(local, "2027-03-12"), [expired]);
-  assert.deepEqual(validate(local, "2027-03-13"), [
-    expired,
-    "lefthook-local.yml: the skip of pre-push command gate ended on 2027-03-12; remove it or decide a new date",
-  ]);
+  const validate = (today) => validateLocalHookObject(local, generated, today);
+  assert.deepEqual(validate("2027-03-12"), []);
+  assert.deepEqual(validate("2027-03-13"), [expiredGate]);
   assert.deepEqual(validateRepositoryPolicy(undefined, "2026-12-17"), []);
-  assert.deepEqual(validateRepositoryPolicy(undefined, "2026-12-18"), [expired]);
+  assert.deepEqual(validateRepositoryPolicy(undefined, "2026-12-18"), []);
+  const hookFindings = (today) =>
+    validateRepositoryPolicy(undefined, today).filter((finding) => finding.startsWith("lefthook-local.yml:"));
+  assert.deepEqual(hookFindings("2027-03-12"), []);
+  assert.deepEqual(hookFindings("2027-03-13"), [expiredGate]);
   for (const today of ["2026-12-1", "11.10.2026", "", "tomorrow"]) {
-    assert.deepEqual(validate(local, today), [
+    assert.deepEqual(validate(today), [
       `lefthook-local.yml: the comparison date must be a calendar day; got ${today}`,
     ]);
   }
+  for (const pair of [[null, generated], [local, null], [[], generated], [local, "x"]]) {
+    assert.deepEqual(validateLocalHookObject(pair[0], pair[1], "2026-10-11"), [
+      "lefthook-local.yml: lefthook-local.yml and lefthook.yml must each be a mapping",
+    ]);
+  }
+});
+
+test("the local hook file cannot change generated jobs or hook settings", () => {
+  const { generated, local } = hookFiles();
+  const mutated = (change) => {
+    const candidate = structuredClone(local);
+    change(candidate);
+    return validateLocalHookObject(candidate, generated, "2026-10-11");
+  };
 
   // Every generated job: an override without a declared exception is refused.
   const overrides = Object.entries(generated).flatMap(([hook, body]) =>
     Object.keys(body.commands).map((job) => [hook, job]));
   assert.ok(overrides.length >= 9, String(overrides.length));
-  for (const [hook, job] of overrides.filter(([hook, job]) => !["pre-commit/reuse-lint", "pre-push/gate"].includes(`${hook}/${job}`))) {
+  for (const [hook, job] of overrides) {
+    if (hook === "pre-push" && job === "gate") continue;
     for (const body of [{ skip: true }, { run: "true" }, { env: { X: "1" } }, null]) {
       assert.deepEqual(mutated((candidate) => {
         candidate[hook] = { commands: { ...(candidate[hook]?.commands ?? {}), [job]: body } };
@@ -4865,9 +4878,6 @@ test("a local hook file may skip a generated job only by a dated exception", () 
     }
   }
 
-  for (const body of [{ skip: true, run: "true" }, { skip: false }, { skip: "true" }, { run: "true" }, {}, null, true]) {
-    assert.deepEqual(mutated((candidate) => { candidate["pre-commit"].commands["reuse-lint"] = body; }), [skipOnly], JSON.stringify(body));
-  }
   for (const [name, change] of [
     ["a hook-level skip", (candidate) => { candidate["pre-commit"].skip = true; }],
     ["a hook-level exclusion", (candidate) => { candidate["pre-push"].exclude_tags = ["x"]; }],
@@ -4883,27 +4893,44 @@ test("a local hook file may skip a generated job only by a dated exception", () 
       assert.equal(findings[1], "lefthook-local.yml: the declared exception for pre-push command gate is unused; remove it");
     }
   }
+});
 
+test("a synthetic pre-commit exception permits only a used, unexpired skip", () => {
+  const { generated, local } = hookFiles();
+  local["pre-commit"].commands["reuse-lint"] = { skip: true };
+  const skips = [reuseLintException(), ...generatedHookJobSkips];
+  const validate = (candidate, today = "2026-10-11") => validateLocalHookObject(candidate, generated, today, skips);
+  const mutated = (change) => {
+    const candidate = structuredClone(local);
+    change(candidate);
+    return validate(candidate);
+  };
+  const expired = "lefthook-local.yml: the skip of pre-commit command reuse-lint ended on 2026-12-17; remove it or decide a new date";
+  const skipOnly = "lefthook-local.yml: the exception for pre-commit command reuse-lint may only set skip: true";
+
+  assert.deepEqual(validate(local), []);
+  assert.deepEqual(validate(local, "2026-12-17"), []);
+  assert.deepEqual(validate(local, "2026-12-18"), [expired]);
+  assert.deepEqual(validate(local, "2027-01-01"), [expired]);
+  assert.deepEqual(validate(local, "2027-03-12"), [expired]);
+  assert.deepEqual(validate(local, "2027-03-13"), [expired, expiredGate]);
+  for (const body of [{ skip: true, run: "true" }, { skip: false }, { skip: "true" }, { run: "true" }, {}, null, true]) {
+    assert.deepEqual(mutated((candidate) => { candidate["pre-commit"].commands["reuse-lint"] = body; }), [skipOnly], JSON.stringify(body));
+  }
   assert.deepEqual(mutated((candidate) => { delete candidate["pre-commit"].commands["reuse-lint"]; }), [
     "lefthook-local.yml: the declared exception for pre-commit command reuse-lint is unused; remove it",
   ]);
   assert.deepEqual(mutated((candidate) => { delete candidate["pre-commit"]; }), [
     "lefthook-local.yml: the declared exception for pre-commit command reuse-lint is unused; remove it",
   ]);
-  assert.deepEqual(validate(local, "2026-10-11", []), [
+  assert.deepEqual(validateLocalHookObject(local, generated, "2026-10-11", []), [
     "lefthook-local.yml: pre-commit command reuse-lint changes a generated job without a declared exception",
     "lefthook-local.yml: pre-push command gate changes a generated job without a declared exception",
   ]);
-  for (const pair of [[null, generated], [local, null], [[], generated], [local, "x"]]) {
-    assert.deepEqual(validateLocalHookObject(pair[0], pair[1], "2026-10-11"), [
-      "lefthook-local.yml: lefthook-local.yml and lefthook.yml must each be a mapping",
-    ]);
-  }
 });
 
 test("the pinned-node gate replays the generated gate line", () => {
-  const generated = parse(readFileSync(new URL("../lefthook.yml", import.meta.url), "utf8"));
-  const local = parse(readFileSync(new URL("../lefthook-local.yml", import.meta.url), "utf8"));
+  const { generated, local } = hookFiles();
   const { run, generatedRun } = pinnedNodeGate;
   const skips = generatedHookJobSkips;
   const validate = (candidate, engine = generated) =>
@@ -5022,7 +5049,6 @@ test("dated exceptions load from one strict JSON file whose end days the deadlin
   assert.deepEqual(JSON.parse(JSON.stringify(loaded)), {
     engineFiles: { expires: engineFileLastDay },
     hookJobSkips: [
-      { expires: "2026-12-17", hook: "pre-commit", job: "reuse-lint" },
       { expires: "2027-03-12", hook: "pre-push", job: "gate" },
     ],
   });
@@ -5036,8 +5062,18 @@ test("dated exceptions load from one strict JSON file whose end days the deadlin
   assert.equal(rows.length, 1 + loaded.hookJobSkips.length, rows.join(" | "));
   for (const row of rows) assert.match(row, /^\s*"expires": "\d{4}-\d{2}-\d{2}",?$/u, row);
 
+  // JSON.parse would keep the last of two keys; the strict reader refuses both.
+  const repeated = text.replace('"hook":', '"expires": "2099-12-31",\n      "hook":');
+  assert.notEqual(repeated, text);
+  assert.throws(() => loadDatedExceptions(repeated), /^SyntaxError: Invalid scripts\/dated-exceptions\.json/u);
+});
+
+test("the dated-exception reader rejects malformed entries and duplicate hook jobs", () => {
+  const relative = DATED_EXCEPTIONS_PATH;
+  const text = readDatedExceptions().toString("utf8");
   const document = (change) => {
     const value = JSON.parse(text);
+    value.hookJobSkips.unshift(reuseLintException());
     change(value);
     return value;
   };
@@ -5078,10 +5114,6 @@ test("dated exceptions load from one strict JSON file whose end days the deadlin
   }
   assert.deepEqual(datedExceptionFindings(document((value) => { value.hookJobSkips[0].expires = "2028-02-29"; })), []);
   assert.deepEqual(datedExceptionFindings(document((value) => { value.hookJobSkips = []; })), []);
-  // JSON.parse would keep the last of two keys; the strict reader refuses both.
-  const repeated = text.replace('"expires": "2026-12-17",', '"expires": "2026-12-17",\n      "expires": "2099-12-31",');
-  assert.notEqual(repeated, text);
-  assert.throws(() => loadDatedExceptions(repeated), /^SyntaxError: Invalid scripts\/dated-exceptions\.json/u);
 });
 
 test("engine-file exception lists are well formed and fail closed when they are not", () => {
