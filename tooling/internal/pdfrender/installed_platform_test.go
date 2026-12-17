@@ -266,6 +266,28 @@ func TestRendererHoistedNestedDependencies(t *testing.T) {
 	}
 }
 
+func TestRendererNearestLockedAncestor(t *testing.T) {
+	t.Parallel()
+	const runtimePath = "node_modules/runtime"
+	const leafPath = runtimePath + "/node_modules/helper/node_modules/leaf"
+	const corePath = "node_modules/core"
+	root := t.TempDir()
+	writeInstalledDependencyFixture(t, root)
+	addPlatformDependency(t, root, "node_modules/wasm", map[string]any{
+		"cpu": []string{"wasm32"}, "dependencies": map[string]string{"runtime": "1"},
+	}, false)
+	addPlatformDependency(t, root, runtimePath, nil, false)
+	// With no lock entry for helper, leaf inherits runtime's exclusion directly.
+	addPlatformDependency(t, root, leafPath, map[string]any{
+		"optional": false, "dependencies": map[string]string{"core": "1"},
+	}, false)
+	addPlatformDependency(t, root, corePath, nil, false)
+	checkMissingRendererPackages(t, root, nil)
+
+	addPlatformDependency(t, root, runtimePath, nil, true)
+	checkMissingRendererPackages(t, root, []string{corePath, leafPath})
+}
+
 func TestRendererRejectsMalformedDependencyMap(t *testing.T) {
 	t.Parallel()
 	for _, field := range []string{"dependencies", "peerDependenciesMeta"} {
