@@ -11,14 +11,26 @@ import (
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedexec"
 )
 
+// Target selects the Go build context. Empty CGOEnabled keeps Go's default.
+type Target struct {
+	GOOS, GOARCH, CGOEnabled string
+}
+
+func hostTarget() Target {
+	return Target{GOOS: runtime.GOOS, GOARCH: runtime.GOARCH}
+}
+
 // Run isolates both Go tool resolution and linting from caller workspaces,
 // implicit flags and cross-compilation settings. Keep native Windows paths too.
-func Run(parent context.Context, dir, name string, args ...string) ([]byte, error) {
+func Run(parent context.Context, dir string, target Target, name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, name, args...) //#nosec G204 -- tests invoke only go tool with a pinned module or semgrep with the repository rule
+	cmd := exec.CommandContext(ctx, name, args...) //#nosec G204 -- tests invoke go, its pinned linter or Semgrep with the repository rule
 	cmd.Dir = dir
-	cmd.Env = []string{"GOWORK=off", "GOFLAGS=", "GOENV=off", "GOOS=" + runtime.GOOS, "GOARCH=" + runtime.GOARCH}
+	cmd.Env = []string{"GOWORK=off", "GOFLAGS=", "GOENV=off", "GOOS=" + target.GOOS, "GOARCH=" + target.GOARCH}
+	if target.CGOEnabled != "" {
+		cmd.Env = append(cmd.Env, "CGO_ENABLED="+target.CGOEnabled)
+	}
 	for _, key := range []string{
 		"PATH", "HOME", "GOCACHE", "GOMODCACHE", "GOPATH", "TMP", "TMPDIR", "TEMP",
 		"SYSTEMROOT", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "PATHEXT",

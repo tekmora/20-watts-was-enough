@@ -43,9 +43,9 @@ func suppressesReadGuard(comment string) bool {
 	return false
 }
 
-// Match a directive after a comment marker (including a second //) or
-// at the start of a line inside a block comment. The scan disables nosem.
-var semgrepSuppression = regexp.MustCompile(`(?im)(?://+|/\*+|^[ \t]*\**)[ \t]*nosem(grep)?\b`)
+// A second // in a line comment must be separated from prose by whitespace
+// so the slashes in a URL cannot start a directive.
+var semgrepSuppression = regexp.MustCompile(`(?im)^(?://+(?:.*[ \t]//+)?|/\*+|[ \t]*\**)[ \t]*nosem(grep)?\b`)
 
 func validateReadGuardComments(path string, source []byte) error {
 	positions := token.NewFileSet()
@@ -75,6 +75,7 @@ func TestReadGuardSuppressions(t *testing.T) {
 		{"// nolint:errcheck, Forbidigo // reason", true},
 		{"//nolint", true},
 		{"//nolint:all", true},
+		{"// //nolint:forbidigo", true},
 		{"//nolint:errcheck // forbidigo", false},
 		{"//nolint:errcheck,gosec", false},
 		{"// example: //nolint:forbidigo", false},
@@ -98,6 +99,7 @@ func TestSemgrepSuppressions(t *testing.T) {
 	for _, comment := range []string{
 		"// nosemgrep", "//NOSEMGREP: bounded-go-read", "/* nosem */", "// reason // nosemgrep",
 		"///\tNoSem", "/*\n * nosemgrep: bounded-go-read\n */",
+		"// reason\t//nosem", "/** NOSEMGREP */", "/* explanation\n\tnosem\n*/",
 	} {
 		source := "package planted\nvar _ = 1 " + comment
 		err := validateReadGuardComments("planted.go", []byte(source))
@@ -109,7 +111,11 @@ func TestSemgrepSuppressions(t *testing.T) {
 
 func TestSuppressionProse(t *testing.T) {
 	for _, comment := range []string{
-		"// This example explains nosemgrep directives.",
+		"// see https://nosemgrep.example.org",
+		"// This explains nosemgrep directives.",
+		"// see http://nosem.example.org and https://nolint.example.org",
+		"/*\n * See https://nosemgrep.example.org\n */",
+		"// The path prefix/*nosem is literal.",
 		"/* Mention nosem and nolint:forbidigo in prose. */",
 		"// nosemgrepish is a different word.",
 	} {
@@ -215,7 +221,7 @@ func TestToolingDoesNotSuppressReadGuard(t *testing.T) {
 }
 
 func lintFixtures(parent context.Context, tool string) ([]byte, error) {
-	return Run(parent, "testdata", "go", "tool", "-modfile=../../../tools/go.mod",
+	return Run(parent, "testdata", hostTarget(), "go", "tool", "-modfile=../../../tools/go.mod",
 		tool, "run", "--allow-serial-runners", "--config", "../../../.golangci.yml", "--output.json.path=stdout",
 		"--show-stats=false", fmt.Sprintf("--issues-exit-code=%d", findingsExit),
 		"--max-same-issues=0", "./...")

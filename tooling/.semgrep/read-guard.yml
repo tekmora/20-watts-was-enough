@@ -1,3 +1,5 @@
+# This guard catches accidental os.ReadFile use. Deliberate evasion, such as
+# an escaped import path ("o\x73"), and concurrent writes during lint are out of scope.
 rules:
   - id: bounded-go-read
     languages: [go]

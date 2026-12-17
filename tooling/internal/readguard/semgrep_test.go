@@ -31,7 +31,7 @@ func semgrepFindings(t *testing.T, dir string, wantExit int) []string {
 		t.Fatal(err)
 	}
 	// Use the native CLI for JSON so these tests also work with a read-only home.
-	body, err := Run(t.Context(), dir, "semgrep", "scan",
+	body, err := Run(t.Context(), dir, hostTarget(), "semgrep", "scan",
 		"--config", rule, "--metrics=off", "--disable-version-check", "--error", "--quiet",
 		"--experimental", "--json", "--jobs=2", "--no-git-ignore", "--disable-nosem",
 		fmt.Sprintf("--max-target-bytes=%d", boundedfile.RepositoryFileLimit), "tooling")
