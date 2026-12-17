@@ -254,6 +254,14 @@ class CapsuleWalkLimitError extends Error {
   }
 }
 
+function directoryReadError(directory, readError, closeError) {
+  return new AggregateError(
+    [readError, closeError],
+    `${readError.message}. Closing ${directory} failed: ${closeError.message}`,
+    { cause: readError },
+  );
+}
+
 async function directoryFrame(directory, prefix, walk) {
   const entries = [];
   const listing = await opendir(directory, { bufferSize: 1 });
@@ -264,12 +272,22 @@ async function directoryFrame(directory, prefix, walk) {
       if (entries.length === walk.remaining) throw new CapsuleWalkLimitError(walk.root);
       entries.push(entry);
     }
-  } finally {
-    await listing.close();
+  } catch (readError) {
+    try {
+      await listing.close();
+    } catch (closeError) {
+      throw directoryReadError(directory, readError, closeError);
+    }
+    throw readError;
   }
+  await listing.close();
   // Charge pending siblings too, before descending into any child.
   walk.remaining -= entries.length;
-  if (walk.sorted) entries.sort((left, right) => left.name.localeCompare(right.name));
+  // Preserve readdir's byte order for ties in the stable locale sort.
+  if (walk.sorted) {
+    entries.sort((left, right) => left.name.localeCompare(right.name)
+      || Buffer.compare(Buffer.from(left.name), Buffer.from(right.name)));
+  }
   return { directory, prefix, entries, index: 0 };
 }
 
@@ -329,12 +347,15 @@ async function inventory(capsuleRoot) {
 async function makeReadOnly(capsuleRoot) {
   const failures = [];
   const directories = [capsuleRoot];
+  const files = [];
   for await (const { entry, absolute } of capsuleEntries(capsuleRoot)) {
     if (entry.isSymbolicLink()) refuse("cannot seal a capsule containing symbolic links or reparse points");
     if (entry.isDirectory()) directories.push(absolute);
-    else if (entry.isFile()) {
-      await chmod(absolute, 0o444).catch((error) => failures.push(`${absolute}:${error.code ?? error.message}`));
-    } else refuse("cannot seal a capsule containing unsupported filesystem entries");
+    else if (entry.isFile()) files.push(absolute);
+    else refuse("cannot seal a capsule containing unsupported filesystem entries");
+  }
+  for (const file of files) {
+    await chmod(file, 0o444).catch((error) => failures.push(`${file}:${error.code ?? error.message}`));
   }
   directories.sort((left, right) => right.length - left.length);
   for (const directory of directories) {
@@ -429,20 +450,32 @@ async function sealCapsule(capsuleReal, normalized) {
   return { preSeal, readOnly, postSeal };
 }
 
-function capsuleCleanupError(error, failure) {
-  const reason = failure ? failure.message : "recursive removal refused after walk limit";
-  const errors = failure ? [error, failure] : [error];
+function capsuleCleanupError(error, ...failures) {
+  const reason = failures.length
+    ? failures.map((failure) => failure.message).join(". ")
+    : "recursive removal refused after walk limit";
+  const errors = [error, ...failures];
   return new AggregateError(errors, `${error.message}. Cleanup failed: ${reason}`, { cause: error });
 }
 
 async function cleanupFailedCapsule(capsuleReal, error) {
-  if (error instanceof CapsuleWalkLimitError) throw capsuleCleanupError(error);
+  if (error instanceof CapsuleWalkLimitError
+    || (error instanceof AggregateError && error.cause instanceof CapsuleWalkLimitError)) {
+    throw capsuleCleanupError(error);
+  }
   try {
     await makeWritableForRemoval(capsuleReal);
     await rm(capsuleReal, { recursive: true, force: true });
   } catch (failure) {
     // ENOENT means nothing is left only when the capsule root itself is gone.
-    if (failure.code === "ENOENT" && !(await lstat(capsuleReal).then(() => true, () => false))) return;
+    if (failure.code === "ENOENT") {
+      try {
+        await lstat(capsuleReal);
+      } catch (rootError) {
+        if (rootError.code === "ENOENT") return;
+        throw capsuleCleanupError(error, failure, rootError);
+      }
+    }
     throw capsuleCleanupError(error, failure);
   }
 }

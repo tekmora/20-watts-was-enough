@@ -189,6 +189,34 @@ function directoryListing(entries) {
   };
 }
 
+test("inventory preserves readdir order for locale-equal siblings returned in reverse", async (t) => {
+  const value = await fixture();
+  let descriptor;
+  try {
+    // A zero-width space gives distinct names even on normalizing filesystems.
+    const names = ["a.mjs", "a\u200b.mjs"];
+    assert.equal(names[0].localeCompare(names[1]), 0);
+    for (const name of names) await writeFile(path.join(value.repositoryRoot, name), name);
+    await git(value.repositoryRoot, "add", "--", ...names);
+    await git(value.repositoryRoot, "commit", "--quiet", "-m", "locale ties");
+    const expected = (await fs.readdir(value.repositoryRoot))
+      .filter((name) => names.includes(name)).sort((left, right) => left.localeCompare(right));
+    t.mock.method(fs, "opendir", async (directory) => {
+      const entries = await fs.readdir(directory, { withFileTypes: true });
+      return directoryListing(entries.reverse());
+    });
+    syncBuiltinESMExports();
+    descriptor = await buildImmutableExecutionCapsule({ ...value, sourcePaths: names });
+    assert.deepEqual(descriptor.pre_seal_inventory.files.map((file) => file.path), expected);
+    assert.deepEqual(descriptor.post_seal_inventory, descriptor.pre_seal_inventory);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    if (descriptor) await destroyImmutableExecutionCapsule(descriptor);
+    await cleanupFixture(value);
+  }
+});
+
 test("a wide directory closes at the first excess entry without reading the rest", async (t) => {
   const capsule = await smallCapsuleModule();
   const value = await fixture();
@@ -214,6 +242,38 @@ test("a wide directory closes at the first excess entry without reading the rest
     t.mock.restoreAll();
     syncBuiltinESMExports();
     if (descriptor) await destroyImmutableExecutionCapsule(descriptor);
+    await cleanupFixture(value);
+  }
+});
+
+test("seal preserves every mode when a later subtree exceeds the walk limit", async (t) => {
+  const capsule = await smallCapsuleModule();
+  const value = await fixture();
+  const parent = await fs.realpath(value.capsuleParent);
+  const extra = "scripts/extra";
+  const modes = (root) => Promise.all(["", "candidate", "scripts", ...sourcePaths, extra].map(
+    async (name) => (await fs.stat(path.join(root, name))).mode,
+  ));
+  let root;
+  let before;
+  try {
+    const changeMode = t.mock.method(fs, "chmod");
+    t.mock.method(fs, "opendir", async (directory) => {
+      if (directory === root && !before) {
+        // The pre-seal inventory fit. Visit candidate/ before the oversized scripts/.
+        await writeFile(path.join(root, extra), "");
+        before = await modes(root);
+      }
+      if (path.dirname(directory) === parent) root = directory;
+      return directoryListing(await fs.readdir(directory, { withFileTypes: true }));
+    });
+    syncBuiltinESMExports();
+    await assertInventoryFailure(capsule, value, /capsule exceeds 6 filesystem entries/);
+    assert.deepEqual(await modes(root), before);
+    assert.equal(changeMode.mock.callCount(), 0);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
     await cleanupFixture(value);
   }
 });
@@ -354,6 +414,45 @@ test("an inventory limit refusal prevents removal even if a second walk would fi
     });
     assert.equal(remove.mock.callCount(), 0);
     assert.equal((await fs.readdir(value.capsuleParent)).length, 1);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    await cleanupFixture(value);
+  }
+});
+
+test("a directory close failure preserves the walk limit and prevents cleanup removal", async (t) => {
+  const capsule = await smallCapsuleModule();
+  const value = await fixture();
+  const closeError = new Error("close failed");
+  try {
+    const listing = directoryListing(Array.from({ length: 6 }, (_, i) => ({ name: String(i) })));
+    listing.close = async () => { throw closeError; };
+    const opendir = fs.opendir;
+    let injected = false;
+    const open = t.mock.method(fs, "opendir", async (directory, options) => {
+      if (injected) return opendir(directory, options);
+      injected = true;
+      return listing;
+    });
+    const remove = t.mock.method(fs, "rm");
+    syncBuiltinESMExports();
+    await assertInventoryFailure(capsule, value, (error) => {
+      assert.ok(error instanceof AggregateError);
+      const combined = error.cause;
+      assert.ok(combined instanceof AggregateError);
+      assert.equal(combined.cause.constructor.name, "CapsuleWalkLimitError");
+      assert.match(combined.cause.message, /capsule exceeds 6 filesystem entries/);
+      assert.deepEqual(combined.errors, [combined.cause, closeError]);
+      return true;
+    });
+    assert.equal(open.mock.callCount(), 1);
+    assert.equal(remove.mock.callCount(), 0);
+    assert.equal((await fs.readdir(value.capsuleParent)).length, 1);
+    // The exhausted listing now reads successfully. Only close should fail.
+    injected = false;
+    await assertInventoryFailure(capsule, value, (error) => error === closeError);
+    assert.equal(remove.mock.callCount(), 1);
   } finally {
     t.mock.restoreAll();
     syncBuiltinESMExports();
@@ -511,6 +610,38 @@ test("failed cleanup closes the directory and preserves the read error without r
     assert.equal(close.mock.callCount(), 1);
     assert.equal(remove.mock.callCount(), 0);
     assert.equal((await fs.readdir(value.capsuleParent)).length, 1);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    await cleanupFixture(value);
+  }
+});
+
+test("cleanup ENOENT reports failure when root lstat returns EACCES", async (t) => {
+  const value = await fixture();
+  const primary = new Error("write failed");
+  const removal = Object.assign(new Error("entry missing"), { code: "ENOENT" });
+  const denied = Object.assign(new Error("root inaccessible"), { code: "EACCES" });
+  const lstat = fs.lstat;
+  let root;
+  try {
+    t.mock.method(fs, "writeFile", async () => { throw primary; });
+    t.mock.method(fs, "rm", async (target) => {
+      root = target;
+      throw removal;
+    });
+    t.mock.method(fs, "lstat", async (target, options) => {
+      if (target === root) throw denied;
+      return lstat(target, options);
+    });
+    syncBuiltinESMExports();
+    await assert.rejects(buildImmutableExecutionCapsule({ ...value, sourcePaths }), (error) => {
+      assert.ok(error instanceof AggregateError);
+      assert.equal(error.cause, primary);
+      assert.deepEqual(error.errors, [primary, removal, denied]);
+      return true;
+    });
+    await access(root);
   } finally {
     t.mock.restoreAll();
     syncBuiltinESMExports();
