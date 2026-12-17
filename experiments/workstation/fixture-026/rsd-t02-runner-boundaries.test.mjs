@@ -287,7 +287,7 @@ async function identicalPendingFixture(t) {
   assertBoundaryAbstention(await executeFixture026RsdT02(options));
   const original = await readFile(published);
   await fs.rename(published, pendingPath);
-  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+  const flags = constants.O_RDWR | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
   return { ...fixture, original, flags };
 }
 
@@ -399,6 +399,29 @@ test("identical pending bytes must sync before link", async (t) => {
     assert.deepEqual(await fs.readdir(options.output), [ARM_ABSTENTION_PENDING_FILE]);
     assert.deepEqual(await readFile(pendingPath), original);
   }
+});
+
+test("pending reuse opens with write access so its sync works on Windows", async (t) => {
+  const { options, pendingPath, original } = await identicalPendingFixture(t);
+  const openFile = fs.open;
+  const modes = [];
+  t.mock.method(fs, "open", async (...args) => {
+    if (args[0] === pendingPath && typeof args[1] === "number") {
+      modes.push(args[1] & (constants.O_WRONLY | constants.O_RDWR));
+    }
+    return openFile(...args);
+  });
+  syncBuiltinESMExports();
+  let resumed;
+  try {
+    resumed = await executeFixture026RsdT02(options);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  assert.equal(resumed.boundary_status, "abstained");
+  assert.deepEqual(modes, [constants.O_RDWR]);
+  assert.deepEqual(await readFile(path.join(options.output, ARM_ABSTENTION_FILE)), original);
 });
 
 test("pending sync and close failures retain both errors and the pending file", async (t) => {

@@ -474,7 +474,8 @@ async function reusePendingJson(pendingPath, label, body, conflict) {
       return bytes.equals(Buffer.from(body)) ? reader.stat({ bigint: true }) : null;
     });
     if (existing) {
-      const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+      // Windows flushes only handles opened with write access.
+      const flags = constants.O_RDWR | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
       handle = await open(pendingPath, flags);
     }
   } catch (cause) {
