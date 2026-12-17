@@ -200,6 +200,12 @@ async function readOptionalBounded(file, outputIdentity, maximumBytes, label) {
   }
 }
 
+async function closeAfterFailure(handle, error) {
+  await handle.close().catch((closeError) => {
+    throw new AggregateError([error, closeError], error?.message, { cause: error });
+  });
+}
+
 async function openPersistentRaw(file, outputIdentity, maximumBytes) {
   const present = await assertSafeLeaf(file, outputIdentity, {
     optional: true,
@@ -237,7 +243,7 @@ async function openPersistentRaw(file, outputIdentity, maximumBytes) {
       initialBytes: opened.size,
     });
   } catch (error) {
-    await handle.close().catch(() => {});
+    await closeAfterFailure(handle, error);
     throw error;
   }
 }
@@ -341,6 +347,204 @@ function verifyCheckpoint(document, { artifact, ledgerFormat, runIdentity, maxim
   if (digest !== sha256Hex(canonicalize(body))) throw new Error("Checkpoint digest mismatch.");
 }
 
+function validLimit(value) {
+  return Number.isSafeInteger(value) && value >= 1;
+}
+
+function parseLedgerJson(text, label) {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    throw new Error(`${label} is invalid JSON: ${error.message}`, { cause: error });
+  }
+}
+
+function verifyRecordHash(record, sequence, previousHash, expectedHash) {
+  if (
+    record.integrity?.sequence !== sequence
+    || record.integrity?.previous_sha256 !== previousHash
+    || record.integrity?.record_sha256 !== expectedHash
+  ) throw new Error(`Hash-chain mismatch at raw disk ledger line ${sequence + 1}.`);
+}
+
+function replayRaw(raw, { maximumRecords, assertRecord, workKey, scientificPayload }) {
+  const lines = strictJsonlLines(raw, maximumRecords);
+  const state = {
+    records: 0,
+    digest: createHash("sha256"),
+    previousHash: ZERO_HASH,
+    completed: new Set(),
+  };
+  for (const [sequence, line] of lines.entries()) {
+    const record = parseLedgerJson(line, `Raw disk ledger line ${sequence + 1}`);
+    if (typeof assertRecord === "function") {
+      assertRecord(record, { sequence, previousHash: state.previousHash });
+    }
+    const key = workKey(record);
+    if (typeof key !== "string" || key.length < 1 || state.completed.has(key)) {
+      throw new Error(`Raw disk ledger work key is invalid or duplicated at line ${sequence + 1}.`);
+    }
+    const payload = canonicalize(scientificPayload(record));
+    const expectedHash = nextHash(state.previousHash, payload);
+    verifyRecordHash(record, sequence, state.previousHash, expectedHash);
+    state.digest.update(payload);
+    state.previousHash = expectedHash;
+    state.completed.add(key);
+    state.records += 1;
+  }
+  return state;
+}
+
+async function recoverCheckpoint(session) {
+  const { checkpointPath, outputIdentity, maximumCheckpointBytes, state } = session;
+  const checkpointRaw = await readOptionalBounded(
+    checkpointPath,
+    outputIdentity,
+    maximumCheckpointBytes,
+    "Checkpoint",
+  );
+  if (checkpointRaw === null) return "missing";
+  const checkpoint = parseLedgerJson(checkpointRaw, "Checkpoint");
+  verifyCheckpoint(checkpoint, session);
+  if (checkpoint.records > state.records) throw new Error("Checkpoint is ahead of raw ledger.");
+  if (checkpoint.records !== state.records) return "stale";
+  const expected = checkpointDocument(session);
+  for (const field of [
+    "scientific_payload_sha256", "hash_chain_sha256", "completed_work_units_sha256",
+  ]) {
+    if (checkpoint[field] !== expected[field]) {
+      throw new Error(`Checkpoint ${field} disagrees with raw ledger.`);
+    }
+  }
+  return "current";
+}
+
+function assertWritable(session) {
+  if (session.closed) throw new Error("Disk ledger session is closed.");
+  if (session.poisoned) throw new Error("Disk ledger session is poisoned after a failed I/O boundary.");
+}
+
+async function assertHeldRaw({ heldRaw, rawPath, outputIdentity, expectedRawBytes }) {
+  const information = await assertHandlePathIdentity(
+    heldRaw.handle,
+    rawPath,
+    outputIdentity,
+    "Raw disk ledger",
+  );
+  if (
+    !sameIdentity(information, heldRaw.identity)
+    || information.size !== expectedRawBytes
+  ) throw new Error("Raw disk ledger pathname, identity, or byte length changed.");
+  return information;
+}
+
+function prepareAppend({ state, maximumRecords, workKey, scientificPayload, assertRecord }, event) {
+  if (state.records >= maximumRecords) throw new Error("Disk ledger record bound reached.");
+  if (event.integrity !== undefined) throw new Error("Caller cannot supply ledger integrity.");
+  const key = workKey(event);
+  if (typeof key !== "string" || key.length < 1 || state.completed.has(key)) {
+    throw new Error(`Work unit already completed or invalid: ${key}`);
+  }
+  const payload = canonicalize(scientificPayload(event));
+  const record = {
+    ...event,
+    integrity: {
+      sequence: state.records,
+      previous_sha256: state.previousHash,
+      record_sha256: nextHash(state.previousHash, payload),
+    },
+  };
+  if (typeof assertRecord === "function") {
+    assertRecord(record, { sequence: state.records, previousHash: state.previousHash });
+  }
+  return { key, payload, record };
+}
+
+async function appendRecord(session, event) {
+  assertWritable(session);
+  const { state, heldRaw, maximumRawBytes } = session;
+  const { key, payload, record } = prepareAppend(session, event);
+  try {
+    const line = `${JSON.stringify(record)}\n`;
+    if (line.includes("\r")) throw new TypeError("Disk ledger record contains CR bytes.");
+    const lineBytes = Buffer.from(line, "utf8");
+    await assertHeldRaw(session);
+    if (session.expectedRawBytes + BigInt(lineBytes.length) > BigInt(maximumRawBytes)) {
+      throw new Error("Raw disk ledger append exceeds its frozen byte bound.");
+    }
+    const { bytesWritten } = await heldRaw.handle.write(
+      lineBytes,
+      0,
+      lineBytes.length,
+      null,
+    );
+    if (bytesWritten !== lineBytes.length) {
+      throw new Error("Raw disk ledger append was incomplete.");
+    }
+    session.expectedRawBytes += BigInt(lineBytes.length);
+    await heldRaw.handle.sync();
+    await assertHeldRaw(session);
+  } catch (error) {
+    session.poisoned = true;
+    throw error;
+  }
+  state.digest.update(payload);
+  state.previousHash = record.integrity.record_sha256;
+  state.completed.add(key);
+  state.records += 1;
+  session.checkpointStatus = "stale";
+  return record;
+}
+
+async function writeCheckpoint(session) {
+  assertWritable(session);
+  const { checkpointPath, outputIdentity, maximumCheckpointBytes } = session;
+  const document = checkpointDocument(session);
+  try {
+    await assertHeldRaw(session);
+    await replaceCheckpointBounded(
+      checkpointPath,
+      `${JSON.stringify(document, null, 2)}\n`,
+      outputIdentity,
+      maximumCheckpointBytes,
+    );
+    await assertHeldRaw(session);
+  } catch (error) {
+    session.poisoned = true;
+    throw error;
+  }
+  session.checkpointStatus = "current";
+  return document;
+}
+
+function ledgerSession(session) {
+  const { rawPath, checkpointPath, state, heldRaw } = session;
+  return Object.freeze({
+    paths: Object.freeze({ rawPath, checkpointPath }),
+    async append(event) {
+      return appendRecord(session, event);
+    },
+    async saveCheckpoint() {
+      return writeCheckpoint(session);
+    },
+    summary() {
+      return {
+        records: state.records,
+        scientific_payload_sha256: state.digest.copy().digest("hex"),
+        hash_chain_sha256: state.previousHash,
+        completed_work_units: state.completed.size,
+        checkpoint_status: session.checkpointStatus,
+      };
+    },
+    async close() {
+      if (session.closed) return false;
+      session.closed = true;
+      await heldRaw.handle.close();
+      return true;
+    },
+  });
+}
+
 export async function openFixture026RsdT02BoundedCheckpointLedger({
   artifact,
   ledgerFormat,
@@ -358,12 +562,9 @@ export async function openFixture026RsdT02BoundedCheckpointLedger({
   if (
     artifact !== "fixture-026"
     || typeof ledgerFormat !== "string"
-    || !Number.isSafeInteger(maximumRecords)
-    || maximumRecords < 1
-    || !Number.isSafeInteger(maximumRawBytes)
-    || maximumRawBytes < 1
-    || !Number.isSafeInteger(maximumCheckpointBytes)
-    || maximumCheckpointBytes < 1
+    || !validLimit(maximumRecords)
+    || !validLimit(maximumRawBytes)
+    || !validLimit(maximumCheckpointBytes)
     || typeof scientificPayload !== "function"
     || typeof workKey !== "function"
   ) throw new TypeError("Bounded checkpoint ledger inputs are invalid.");
@@ -372,184 +573,21 @@ export async function openFixture026RsdT02BoundedCheckpointLedger({
   const rawPath = leafPath(outputIdentity, rawFilename, "Raw disk ledger path");
   const checkpointPath = leafPath(outputIdentity, checkpointFilename, "Checkpoint path");
   const heldRaw = await openPersistentRaw(rawPath, outputIdentity, maximumRawBytes);
-  const raw = new TextDecoder("utf-8", { fatal: true }).decode(heldRaw.bytes);
-  let rawHandleClosed = false;
-  let expectedRawBytes = heldRaw.initialBytes;
   try {
-  const lines = strictJsonlLines(raw, maximumRecords);
-  const state = {
-    records: 0,
-    digest: createHash("sha256"),
-    previousHash: ZERO_HASH,
-    completed: new Set(),
-  };
-  for (const [sequence, line] of lines.entries()) {
-    let record;
-    try {
-      record = JSON.parse(line);
-    } catch (error) {
-      throw new Error(`Raw disk ledger line ${sequence + 1} is invalid JSON: ${error.message}`, { cause: error });
-    }
-    if (typeof assertRecord === "function") {
-      assertRecord(record, { sequence, previousHash: state.previousHash });
-    }
-    const key = workKey(record);
-    if (typeof key !== "string" || key.length < 1 || state.completed.has(key)) {
-      throw new Error(`Raw disk ledger work key is invalid or duplicated at line ${sequence + 1}.`);
-    }
-    const payload = canonicalize(scientificPayload(record));
-    const expectedHash = nextHash(state.previousHash, payload);
-    if (
-      record.integrity?.sequence !== sequence
-      || record.integrity?.previous_sha256 !== state.previousHash
-      || record.integrity?.record_sha256 !== expectedHash
-    ) throw new Error(`Hash-chain mismatch at raw disk ledger line ${sequence + 1}.`);
-    state.digest.update(payload);
-    state.previousHash = expectedHash;
-    state.completed.add(key);
-    state.records += 1;
-  }
-
-  const checkpointRaw = await readOptionalBounded(
-    checkpointPath,
-    outputIdentity,
-    maximumCheckpointBytes,
-    "Checkpoint",
-  );
-  let checkpointStatus = "missing";
-  if (checkpointRaw !== null) {
-    let checkpoint;
-    try {
-      checkpoint = JSON.parse(checkpointRaw);
-    } catch (error) {
-      throw new Error(`Checkpoint is invalid JSON: ${error.message}`, { cause: error });
-    }
-    verifyCheckpoint(checkpoint, { artifact, ledgerFormat, runIdentity, maximumRecords });
-    if (checkpoint.records > state.records) throw new Error("Checkpoint is ahead of raw ledger.");
-    checkpointStatus = checkpoint.records === state.records ? "current" : "stale";
-    if (checkpointStatus === "current") {
-      const expected = checkpointDocument({ artifact, ledgerFormat, state, runIdentity });
-      for (const field of [
-        "scientific_payload_sha256", "hash_chain_sha256", "completed_work_units_sha256",
-      ]) {
-        if (checkpoint[field] !== expected[field]) {
-          throw new Error(`Checkpoint ${field} disagrees with raw ledger.`);
-        }
-      }
-    }
-  }
-
-  let poisoned = false;
-  const assertWritable = () => {
-    if (rawHandleClosed) throw new Error("Disk ledger session is closed.");
-    if (poisoned) throw new Error("Disk ledger session is poisoned after a failed I/O boundary.");
-  };
-  const assertHeldRaw = async (expectedBytes) => {
-    const information = await assertHandlePathIdentity(
-      heldRaw.handle,
-      rawPath,
-      outputIdentity,
-      "Raw disk ledger",
-    );
-    if (
-      !sameIdentity(information, heldRaw.identity)
-      || information.size !== expectedBytes
-    ) throw new Error("Raw disk ledger pathname, identity, or byte length changed.");
-    return information;
-  };
-  return Object.freeze({
-    paths: Object.freeze({ rawPath, checkpointPath }),
-    async append(event) {
-      assertWritable();
-      if (state.records >= maximumRecords) throw new Error("Disk ledger record bound reached.");
-      if (event.integrity !== undefined) throw new Error("Caller cannot supply ledger integrity.");
-      const key = workKey(event);
-      if (typeof key !== "string" || key.length < 1 || state.completed.has(key)) {
-        throw new Error(`Work unit already completed or invalid: ${key}`);
-      }
-      const payload = canonicalize(scientificPayload(event));
-      const record = {
-        ...event,
-        integrity: {
-          sequence: state.records,
-          previous_sha256: state.previousHash,
-          record_sha256: nextHash(state.previousHash, payload),
-        },
-      };
-      if (typeof assertRecord === "function") {
-        assertRecord(record, { sequence: state.records, previousHash: state.previousHash });
-      }
-      try {
-        const line = `${JSON.stringify(record)}\n`;
-        if (line.includes("\r")) throw new TypeError("Disk ledger record contains CR bytes.");
-        const lineBytes = Buffer.from(line, "utf8");
-        await assertHeldRaw(expectedRawBytes);
-        if (expectedRawBytes + BigInt(lineBytes.length) > BigInt(maximumRawBytes)) {
-          throw new Error("Raw disk ledger append exceeds its frozen byte bound.");
-        }
-        const { bytesWritten } = await heldRaw.handle.write(
-          lineBytes,
-          0,
-          lineBytes.length,
-          null,
-        );
-        if (bytesWritten !== lineBytes.length) {
-          throw new Error("Raw disk ledger append was incomplete.");
-        }
-        expectedRawBytes += BigInt(lineBytes.length);
-        await heldRaw.handle.sync();
-        await assertHeldRaw(expectedRawBytes);
-      } catch (error) {
-        poisoned = true;
-        throw error;
-      }
-      state.digest.update(payload);
-      state.previousHash = record.integrity.record_sha256;
-      state.completed.add(key);
-      state.records += 1;
-      checkpointStatus = "stale";
-      return record;
-    },
-    async saveCheckpoint() {
-      assertWritable();
-      const document = checkpointDocument({ artifact, ledgerFormat, state, runIdentity });
-      try {
-        await assertHeldRaw(expectedRawBytes);
-        await replaceCheckpointBounded(
-          checkpointPath,
-          `${JSON.stringify(document, null, 2)}\n`,
-          outputIdentity,
-          maximumCheckpointBytes,
-        );
-        await assertHeldRaw(expectedRawBytes);
-      } catch (error) {
-        poisoned = true;
-        throw error;
-      }
-      checkpointStatus = "current";
-      return document;
-    },
-    summary() {
-      return {
-        records: state.records,
-        scientific_payload_sha256: state.digest.copy().digest("hex"),
-        hash_chain_sha256: state.previousHash,
-        completed_work_units: state.completed.size,
-        checkpoint_status: checkpointStatus,
-      };
-    },
-    async close() {
-      if (rawHandleClosed) return false;
-      rawHandleClosed = true;
-      await heldRaw.handle.close();
-      return true;
-    },
-  });
+    const raw = new TextDecoder("utf-8", { fatal: true }).decode(heldRaw.bytes);
+    const session = {
+      artifact, ledgerFormat, outputIdentity, rawPath, checkpointPath, heldRaw,
+      maximumRecords, maximumRawBytes, maximumCheckpointBytes, runIdentity,
+      scientificPayload, workKey, assertRecord,
+      expectedRawBytes: heldRaw.initialBytes,
+      closed: false,
+      poisoned: false,
+    };
+    session.state = replayRaw(raw, session);
+    session.checkpointStatus = await recoverCheckpoint(session);
+    return ledgerSession(session);
   } catch (error) {
-    if (!rawHandleClosed) {
-      rawHandleClosed = true;
-      await heldRaw.handle.close().catch(() => {});
-    }
+    await closeAfterFailure(heldRaw.handle, error);
     throw error;
   }
 }
