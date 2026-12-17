@@ -184,6 +184,20 @@ func TestRendererHoistedTransitiveDependencies(t *testing.T) {
 	checkMissingRendererPackages(t, root, []string{"node_modules/core"})
 }
 
+func TestRendererInstalledOptionalRuntimeRequiresCore(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeInstalledDependencyFixture(t, root)
+	addPlatformDependency(t, root, "node_modules/wasm", map[string]any{
+		"cpu": []string{"wasm32"}, "optionalDependencies": map[string]string{"runtime": "1"},
+	}, false)
+	addPlatformDependency(t, root, "node_modules/runtime", map[string]any{
+		"dependencies": map[string]string{"core": "1"},
+	}, true)
+	addPlatformDependency(t, root, "node_modules/core", nil, false)
+	checkMissingRendererPackages(t, root, []string{"node_modules/core"})
+}
+
 func TestRendererHoistedNestedDependencies(t *testing.T) {
 	t.Parallel()
 	const runtimePath = "node_modules/runtime"
