@@ -5325,9 +5325,10 @@ test("lint refuses the three rules ESLint 10 adds to its recommended set", async
 
 test("verify-all runs the npm scripts directly", () => {
   const makefile = readFileSync("Makefile", "utf8");
-  for (const name of ["check", "test", "build"]) {
-    assert.match(makefile, new RegExp(`^\\t@exec 'npm' 'run' '${name}'$`, "mu"), name);
-  }
+  const scripts = [...makefile.matchAll(/^\t@exec 'npm' 'run' '([^']+)'$/gmu)].map((match) => match[1]);
+  assert.deepEqual(scripts, ["test", "build"], "each suite runs once");
+  // The engine leaves check out only because it is an alias of test.
+  assert.equal(JSON.parse(readFileSync("package.json", "utf8")).scripts.check, "npm test");
   assert.doesNotMatch(makefile, /declared-verify/u);
   assert.equal(existsSync("scripts/declared-verify-npm.mjs"), false);
 });
