@@ -3,15 +3,6 @@
 # can verify it. The Go module lives in tooling/, so the Go jobs run there.
 pre-commit:
   commands:
-    # Exception, one job: reuse-lint is skipped until 2026-12-17. The engine
-    # reads LICENSES/ as a REUSE declaration; this repository keeps third-party
-    # licence texts there and has no REUSE annotations yet, so the job fails on
-    # every commit. Declining the reuse-gate step drops only the workflow
-    # (cordanaLLM/praetor#1244). The end day lives in
-    # scripts/dated-exceptions.json; scripts/validate-engineering-policy.mjs
-    # refuses this skip from 2026-12-18 on. Decisions 0095, 0135 and 0136.
-    reuse-lint:
-      skip: true
     gofmt:
       glob: "*.go"
       run: gofmt -w {staged_files}

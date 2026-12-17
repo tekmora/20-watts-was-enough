@@ -583,7 +583,7 @@
       "access_route": "https-download-from-uv-lock-url",
       "upload_time": "2019-12-18T07:31:43.07Z",
       "spdx": "MIT",
-      "repository_license_path": "LICENSES/promise-MIT.txt",
+      "repository_license_path": "third_party/licenses/promise-MIT.txt",
       "source_license_path": "LICENSE",
       "built_wheel_license_path": "promise-2.3.dist-info/licenses/LICENSE",
       "license_sha256": "5d328768394abffaa84512c90783941dd899a62bcc8009a4181e28b2743228ec",

@@ -1,0 +1,196 @@
+# SPDX-FileCopyrightText: 2026 lusoris contributors
+# SPDX-License-Identifier: EUPL-1.2
+
+# Licence of every tracked file, for `reuse lint`. LICENSING.md is the
+# authority; each table names the section it applies. REUSE 3.3 uses the last
+# matching table, so general tables come first. A notice inside a file wins
+# over its table, except where a table sets precedence = "override".
+
+version = 1
+
+# LICENSING.md, "Technical material: EUPL v1.2 or later": code, scripts, tests,
+# configuration, schemas, manifests, workflows, lockfiles, site and book code.
+[[annotations]]
+path = ["**"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 lusoris contributors"
+SPDX-License-Identifier = "EUPL-1.2"
+
+# LICENSING.md, "Original research and presentation: CC BY-SA 4.0": prose,
+# mathematical exposition, diagrams, plots and rendered presentation.
+[[annotations]]
+path = [
+  "**/*.md",
+  "assets/diagrams/*.mmd",
+  "public/favicon.svg",
+  "public/og-v2.jpg",
+  "public/plots/*.svg",
+  "scripts/visual-baselines/*.png",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 lusoris contributors"
+SPDX-License-Identifier = "CC-BY-SA-4.0"
+
+# Files the Praetor engine renders or copies into this repository. The engine's
+# own REUSE.toml places them, Markdown included, under EUPL-1.2.
+[[annotations]]
+path = [
+  ".agents/agents/**",
+  ".agents/skills/adhd-format/**",
+  ".agents/skills/caveman/**",
+  ".agents/skills/social-text/**",
+  ".claude/agents/**",
+  ".claude/skills/**",
+  ".codex/agents/**",
+  ".gemini/agents/**",
+  ".paperclip/**",
+  "tools/figures/**",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 lusoris contributors"
+SPDX-License-Identifier = "EUPL-1.2"
+
+# LICENSING.md does not name a scope for research data files. They stay
+# unallocated until the maintainer decides; the pull request lists them.
+[[annotations]]
+path = [
+  "experiments/claim-dispositions/*.json",
+  "experiments/test-coverage.json",
+  "experiments/test-readiness-summary.json",
+  "research/*.json",
+  "research/references.bib",
+  "research/ingest/.watermark",
+  "research/ingest/*.json",
+  "research/ingest/*.jsonl",
+  "research/taxonomies/fine-grained-routing.json",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 lusoris contributors"
+SPDX-License-Identifier = "LicenseRef-Not-Yet-Allocated"
+
+# LICENSING.md names data schemas as technical material.
+[[annotations]]
+path = ["research/*.schema.json"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 lusoris contributors"
+SPDX-License-Identifier = "EUPL-1.2"
+
+# LICENSING.md, "Material not relicensed by this repository": sources/ is
+# excluded wholesale. Its project-authored files carry their own notice.
+[[annotations]]
+path = ["sources/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = "The authors named in sources/README.md"
+SPDX-License-Identifier = "LicenseRef-Third-Party-Own-Terms"
+
+# Same section: ANZSRC and EuroSciVoc carry their recorded CC BY 4.0 terms.
+[[annotations]]
+path = ["sources/taxonomies/2026-08-25/anzsrc2020_for.csv"]
+precedence = "override"
+SPDX-FileCopyrightText = "Australian Bureau of Statistics and Stats NZ"
+SPDX-License-Identifier = "CC-BY-4.0"
+
+[[annotations]]
+path = [
+  "sources/taxonomies/2026-08-25/euroscivoc-v1.6-concepts.csv",
+  "sources/taxonomies/2026-08-25/euroscivoc-v1.6.rdf",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "Publications Office of the European Union"
+SPDX-License-Identifier = "CC-BY-4.0"
+
+# Same section: DFG labels keep the recorded DFG scientific-redistribution terms.
+[[annotations]]
+path = ["sources/taxonomies/2026-08-25/dfg-fachsystematik-2024-2028.csv"]
+precedence = "override"
+SPDX-FileCopyrightText = "Deutsche Forschungsgemeinschaft"
+SPDX-License-Identifier = "LicenseRef-Third-Party-Own-Terms"
+
+# Same section: generated outputs combine project and third-party material, and
+# each part keeps its terms. These carry the DFG, ANZSRC and EuroSciVoc labels;
+# the book also embeds KaTeX fonts under OFL-1.1.
+[[annotations]]
+path = [
+  "research/taxonomies/field-depth.md",
+  "research/taxonomies/fine-grained-fields.json",
+]
+precedence = "override"
+SPDX-FileCopyrightText = [
+  "2026 lusoris contributors",
+  "Australian Bureau of Statistics and Stats NZ",
+  "Deutsche Forschungsgemeinschaft",
+  "Publications Office of the European Union",
+]
+SPDX-License-Identifier = "CC-BY-SA-4.0 AND CC-BY-4.0 AND LicenseRef-Third-Party-Own-Terms"
+
+[[annotations]]
+path = ["public/downloads/*.pdf"]
+precedence = "override"
+SPDX-FileCopyrightText = [
+  "2026 lusoris contributors",
+  "Australian Bureau of Statistics and Stats NZ",
+  "Deutsche Forschungsgemeinschaft",
+  "Publications Office of the European Union",
+  "The KaTeX font authors named in THIRD_PARTY_NOTICES.txt",
+]
+SPDX-License-Identifier = "CC-BY-SA-4.0 AND CC-BY-4.0 AND OFL-1.1 AND LicenseRef-Third-Party-Own-Terms"
+
+# Same section: third-party notices and recipes keep their respective terms.
+[[annotations]]
+path = ["THIRD_PARTY_NOTICES.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "The holders named in THIRD_PARTY_NOTICES.txt"
+SPDX-License-Identifier = "LicenseRef-Third-Party-Own-Terms"
+
+[[annotations]]
+path = ["tooling/pdf-tools/notices/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "The Poppler and Xpdf authors"
+SPDX-License-Identifier = "LicenseRef-Third-Party-Own-Terms"
+
+[[annotations]]
+path = ["tooling/pdf-tools/upstream/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "The Wolfi authors"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = ["tools/figures/third_party/interfig/upstream/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "2025 Vectorize AI, Inc."
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = ["tools/figures/player/**"]
+precedence = "override"
+SPDX-FileCopyrightText = [
+  "2026 lusoris contributors",
+  "2025 Vectorize AI, Inc.",
+  "Meta Platforms, Inc. and affiliates",
+]
+SPDX-License-Identifier = "EUPL-1.2 AND MIT"
+
+# Licence texts of packages the project redistributes, kept byte for byte.
+[[annotations]]
+path = ["third_party/licenses/fastdom-MIT.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "2016 Wilson Page <wilsonpage@me.com>"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = ["third_party/licenses/goldmark-MIT.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "2019 Yusuke Inuzuka"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = ["third_party/licenses/promise-MIT.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "2016 Syrus Akbary"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = ["third_party/licenses/remark-math-MIT.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "2017 Junyoung Choi <fluke8259@gmail.com>"
+SPDX-License-Identifier = "MIT"
