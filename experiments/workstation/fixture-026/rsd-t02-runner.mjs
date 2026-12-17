@@ -427,8 +427,9 @@ async function readCanonicalJsonArtifact(file, label) {
 }
 
 async function withPendingHandle(handle, pendingPath, operation) {
+  let result;
   try {
-    await operation(handle);
+    result = await operation(handle);
   } catch (failure) {
     const message = `Failed to write or sync the pending file. ${pendingRecovery(pendingPath)}`;
     const errors = [failure];
@@ -445,11 +446,17 @@ async function withPendingHandle(handle, pendingPath, operation) {
   } catch (cause) {
     throw new Error(`Failed to close the pending file. ${pendingRecovery(pendingPath)}`, { cause });
   }
+  return result;
+}
+
+function samePendingIdentity(expected, actual) {
+  if (!actual.isFile()) throw new Error("Pending object is not a regular file.");
+  return expected.dev === actual.dev && expected.ino === actual.ino;
 }
 
 function assertSamePendingFile(expected, actual) {
   if (
-    !actual.isFile() || expected.dev !== actual.dev || expected.ino !== actual.ino
+    !samePendingIdentity(expected, actual)
     || expected.size !== actual.size || expected.mtimeNs !== actual.mtimeNs
     || expected.ctimeNs !== actual.ctimeNs
   ) throw new Error("Pending file changed before publication.");
@@ -467,7 +474,8 @@ async function reusePendingJson(pendingPath, label, body, conflict) {
       return bytes.equals(Buffer.from(body)) ? reader.stat({ bigint: true }) : null;
     });
     if (existing) {
-      handle = await open(pendingPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+      const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+      handle = await open(pendingPath, flags);
     }
   } catch (cause) {
     throw new Error(`Failed to reopen the pending file. ${pendingRecovery(pendingPath)}`, { cause });
@@ -478,11 +486,13 @@ async function reusePendingJson(pendingPath, label, body, conflict) {
       { cause: conflict },
     );
   }
-  await withPendingHandle(handle, pendingPath, async (file) => {
-    assertSamePendingFile(existing, await file.stat({ bigint: true }));
+  return withPendingHandle(handle, pendingPath, async (file) => {
+    const opened = await file.stat({ bigint: true });
+    assertSamePendingFile(existing, opened);
     await file.sync();
     await assertSafeRepositoryPath(pendingPath, { finalType: "file", label });
     assertSamePendingFile(existing, await lstat(pendingPath, { bigint: true }));
+    return opened;
   });
 }
 
@@ -494,12 +504,29 @@ async function writePendingJson(pendingPath, pendingLabel, body) {
     if (error.code !== "EEXIST") throw error;
     return reusePendingJson(pendingPath, pendingLabel, body, error);
   }
-  await withPendingHandle(handle, pendingPath, async (file) => {
+  return withPendingHandle(handle, pendingPath, async (file) => {
     await file.writeFile(body, "utf8");
     await file.sync();
+    return file.stat({ bigint: true });
   });
 }
 
+async function verifyPendingLink(file, pendingPath, synced) {
+  try {
+    // Creating the link can change ctime, so compare only type and identity here.
+    for (const name of [file, pendingPath]) {
+      if (!samePendingIdentity(synced, await lstat(name, { bigint: true }))) {
+        throw new Error(`File identity changed at ${name}.`);
+      }
+    }
+  } catch (cause) {
+    throw new Error(`Failed to verify publication of ${file}. ${pendingRecovery(pendingPath)}`, { cause });
+  }
+}
+
+// A concurrent writer inside the run directory is outside the lease contract.
+// link resolves its source by path. The post-link checks detect substitution
+// at either name but cannot prevent it.
 async function publishCanonicalJsonAtomic(file, value, label) {
   const pendingPath = `${file}.pending`;
   const pendingLabel = `${label} pending publication`;
@@ -507,9 +534,10 @@ async function publishCanonicalJsonAtomic(file, value, label) {
   await assertSafeRepositoryPath(file, { ...fileOptions, label });
   await assertSafeRepositoryPath(pendingPath, { ...fileOptions, label: pendingLabel });
   const body = `${canonicalize(value)}\n`;
-  await writePendingJson(pendingPath, pendingLabel, body);
+  const synced = await writePendingJson(pendingPath, pendingLabel, body);
   try {
     await link(pendingPath, file);
+    await verifyPendingLink(file, pendingPath, synced);
   } catch (error) {
     if (error.code !== "EEXIST") throw error;
     await assertSafeRepositoryPath(file, { finalType: "file", label });

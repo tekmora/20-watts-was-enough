@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs, {
   constants,
   mkdir,
@@ -180,12 +181,7 @@ function assertManualRecovery(error, pendingPath) {
   return true;
 }
 
-async function assertPendingRejection(t, { options, pendingPath }, openPending, checkError, flags = "wx") {
-  const openFile = fs.open;
-  t.mock.method(fs, "open", async (...args) => {
-    if (args[0] === pendingPath && args[1] === flags) return openPending(() => openFile(...args));
-    return openFile(...args);
-  });
+async function assertMockedPendingRejection(t, { options, pendingPath }, checkError) {
   syncBuiltinESMExports();
   try {
     await assert.rejects(() => executeFixture026RsdT02(options), (error) => {
@@ -196,6 +192,15 @@ async function assertPendingRejection(t, { options, pendingPath }, openPending, 
     t.mock.restoreAll();
     syncBuiltinESMExports();
   }
+}
+
+async function assertPendingRejection(t, fixture, openPending, checkError, flags = "wx") {
+  const openFile = fs.open;
+  t.mock.method(fs, "open", async (...args) => {
+    if (args[0] === fixture.pendingPath && args[1] === flags) return openPending(() => openFile(...args));
+    return openFile(...args);
+  });
+  await assertMockedPendingRejection(t, fixture, checkError);
 }
 
 test("ENOSPC leaves only the partial pending file in place until manual removal", async (t) => {
@@ -282,9 +287,80 @@ async function identicalPendingFixture(t) {
   assertBoundaryAbstention(await executeFixture026RsdT02(options));
   const original = await readFile(published);
   await fs.rename(published, pendingPath);
-  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
+  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
   return { ...fixture, original, flags };
 }
+
+function assertPublicationMismatch(error, published, pendingPath) {
+  assert.ok(error.message.replaceAll(pendingPath, "").includes(published), error.message);
+  assert.match(error.cause.message, /identity/u);
+}
+
+test("a pending swap between sync and link preserves both names for recovery", async (t) => {
+  const fixture = await pendingFixture(t);
+  const { options, pendingPath } = fixture;
+  const published = path.join(options.output, ARM_ABSTENTION_FILE);
+  const saved = `${pendingPath}.saved`;
+  const replacement = '{"replacement":true}\n';
+  await assertPendingRejection(t, fixture, async (open) => {
+    const handle = await open();
+    const close = handle.close.bind(handle);
+    t.mock.method(handle, "close", async () => {
+      await close();
+      await fs.rename(pendingPath, saved);
+      await writeFile(pendingPath, replacement, { flag: "wx" });
+    });
+    return handle;
+  }, (error) => assertPublicationMismatch(error, published, pendingPath));
+  assert.notEqual(await readFile(saved, "utf8"), replacement);
+  assert.equal(await readFile(published, "utf8"), replacement);
+  assert.equal(await readFile(pendingPath, "utf8"), replacement);
+});
+
+for (const name of [ARM_ABSTENTION_FILE, ARM_ABSTENTION_PENDING_FILE]) {
+  test(`pending reuse detects identical-byte replacement of ${name} after link`, async (t) => {
+    const fixture = await identicalPendingFixture(t);
+    const { options, pendingPath, original } = fixture;
+    const published = path.join(options.output, ARM_ABSTENTION_FILE);
+    const target = path.join(options.output, name);
+    const linkFile = fs.link;
+    t.mock.method(fs, "link", async (from, to) => {
+      await linkFile(from, to);
+      if (from !== pendingPath) return;
+      await fs.rename(target, `${target}.saved`);
+      await writeFile(target, original, { flag: "wx" });
+    });
+    await assertMockedPendingRejection(t, fixture, (error) => {
+      assertPublicationMismatch(error, published, pendingPath);
+    });
+    assert.deepEqual(await readFile(published), original);
+    assert.deepEqual(await readFile(pendingPath), original);
+  });
+}
+
+test("pending reuse refuses a FIFO swapped in at reopen without blocking", {
+  skip: process.platform === "win32", timeout: 60_000,
+}, async (t) => {
+  const fixture = await identicalPendingFixture(t);
+  const { pendingPath } = fixture;
+  const openFile = fs.open;
+  let handle;
+  t.mock.method(fs, "open", async (...args) => {
+    if (args[0] !== pendingPath || typeof args[1] !== "number") return openFile(...args);
+    await fs.rename(pendingPath, `${pendingPath}.saved`);
+    execFileSync("mkfifo", [pendingPath], { timeout: 2_000, maxBuffer: 4096 });
+    // A test timeout alone cannot release a worker stuck opening a reader-only FIFO.
+    assert.ok(args[1] & constants.O_NONBLOCK, "blocking FIFO open");
+    handle = await openFile(...args);
+    return handle;
+  });
+  await assertMockedPendingRejection(t, fixture, (error) => {
+    assert.match(error.cause.message, /not a regular file/u);
+  });
+  assert.equal(handle.fd, -1);
+  assert.ok((await fs.lstat(pendingPath)).isFIFO());
+  await assert.rejects(fs.lstat(path.join(fixture.options.output, ARM_ABSTENTION_FILE)), { code: "ENOENT" });
+});
 
 test("pending sync refuses a substituted file even with identical bytes", async (t) => {
   const fixture = await identicalPendingFixture(t);
