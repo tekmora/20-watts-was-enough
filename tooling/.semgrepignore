@@ -3,4 +3,4 @@
 /internal/boundedfile/boundedfile.go
 # Nested module (issue 603).
 /tools/
-testdata/
+/internal/readguard/testdata/

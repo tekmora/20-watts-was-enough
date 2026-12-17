@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -42,8 +43,9 @@ func suppressesReadGuard(comment string) bool {
 	return false
 }
 
-// Semgrep accepts both spellings, including inline and previous-line comments.
-var semgrepSuppression = regexp.MustCompile(`(?i)\bnosem(grep)?\b`)
+// Match a directive after a comment marker (including a second //) or
+// at the start of a line inside a block comment. The scan disables nosem.
+var semgrepSuppression = regexp.MustCompile(`(?im)(?://+|/\*+|^[ \t]*\**)[ \t]*nosem(grep)?\b`)
 
 func validateReadGuardComments(path string, source []byte) error {
 	positions := token.NewFileSet()
@@ -93,12 +95,97 @@ func TestReadGuardSuppressions(t *testing.T) {
 }
 
 func TestSemgrepSuppressions(t *testing.T) {
-	for _, comment := range []string{"// nosemgrep", "//NOSEMGREP: bounded-go-read", "/* nosem */", "// reason // nosemgrep"} {
+	for _, comment := range []string{
+		"// nosemgrep", "//NOSEMGREP: bounded-go-read", "/* nosem */", "// reason // nosemgrep",
+		"///\tNoSem", "/*\n * nosemgrep: bounded-go-read\n */",
+	} {
 		source := "package planted\nvar _ = 1 " + comment
 		err := validateReadGuardComments("planted.go", []byte(source))
 		if err == nil || !strings.HasPrefix(err.Error(), "planted.go:2:") || !strings.Contains(err.Error(), "nosemgrep") {
 			t.Errorf("%s: expected a line 2 suppression finding, got %v", comment, err)
 		}
+	}
+}
+
+func TestSuppressionProse(t *testing.T) {
+	for _, comment := range []string{
+		"// This example explains nosemgrep directives.",
+		"/* Mention nosem and nolint:forbidigo in prose. */",
+		"// nosemgrepish is a different word.",
+	} {
+		if err := validateReadGuardComments("prose.go", []byte("package example\n"+comment)); err != nil {
+			t.Errorf("%s: unexpected refusal: %v", comment, err)
+		}
+	}
+}
+
+func TestSourceDirectorySwap(t *testing.T) {
+	for _, replacement := range []string{"symlink", "directory", "link-to-original"} {
+		t.Run(replacement, func(t *testing.T) { testDirectorySwap(t, replacement) })
+	}
+}
+
+func testDirectorySwap(t *testing.T, replacement string) {
+	dir := t.TempDir()
+	queued := filepath.Join(dir, "queued")
+	if err := os.Mkdir(queued, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"queued/hidden.go", "trigger.go"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("package fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The sorted walk queues the directory before visiting trigger.go.
+	err := walkSources(dir, true, func(path string, _ []byte) error {
+		if path != "trigger.go" {
+			return nil
+		}
+		return replaceDirectory(t, dir, queued, replacement)
+	})
+	if err == nil || !strings.Contains(err.Error(), "queued: source directory changed") {
+		t.Fatalf("expected directory swap refusal, got %v", err)
+	}
+}
+
+func replaceDirectory(t *testing.T, dir, queued, replacement string) error {
+	t.Helper()
+	if err := os.Rename(queued, filepath.Join(dir, "original")); err != nil {
+		return err
+	}
+	if replacement == "directory" {
+		return os.Mkdir(queued, 0700)
+	}
+	target := "original"
+	if replacement == "symlink" {
+		target = "empty"
+		if err := os.Mkdir(filepath.Join(dir, target), 0700); err != nil {
+			return err
+		}
+	}
+	return linkDirectory(t, target, queued)
+}
+
+func linkDirectory(t *testing.T, target, name string) error {
+	t.Helper()
+	err := os.Symlink(target, name)
+	if err != nil && runtime.GOOS == "windows" {
+		t.Skipf("directory symlinks unavailable: %v", err)
+	}
+	return err
+}
+
+func TestSourceDirectoryLinks(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(dir, "link")
+	if err := linkDirectory(t, ".", link); err != nil {
+		t.Fatal(err)
+	}
+	if err := walkSources(link, false, validateReadGuardComments); err == nil || !strings.Contains(err.Error(), "expected tooling directory") {
+		t.Fatalf("expected linked root refusal, got %v", err)
+	}
+	if err := walkSources(dir, false, validateReadGuardComments); err == nil || !strings.Contains(err.Error(), "link: unexpected symlink") {
+		t.Fatalf("expected linked child refusal, got %v", err)
 	}
 }
 

@@ -29,7 +29,7 @@
     "validate:runtime": "node scripts/validate-node-runtime.mjs",
     "test:runtime": "node --test --experimental-test-isolation=none experiments/workstation/lib/node-runtime-policy.test.mjs",
     "test:go": "go -C tooling test -race -count=1 ./... && go -C tooling vet ./...",
-    "lint:go": "go -C tooling test -count=1 ./internal/readguard/ && semgrep scan --config tooling/.semgrep/read-guard.yml --metrics=off --disable-version-check --error --quiet tooling && go -C tooling tool -modfile=tools/go.mod golangci-lint run --allow-serial-runners --config .golangci.yml ./...",
+    "lint:go": "go -C tooling test -count=1 -tags=readguard_semgrep ./internal/readguard/ && go -C tooling tool -modfile=tools/go.mod golangci-lint run --allow-serial-runners --config .golangci.yml ./...",
     "validate:tooling": "go -C tooling run ./cmd/20w experiment validate --root .. && go -C tooling run ./cmd/20w github sync-metadata --root .. --check && go -C tooling run ./cmd/20w publication render-pdf --root .. --check && go -C tooling run ./cmd/20w publication verify-pdf-tools --root .. && go -C tooling run ./cmd/20w publication verify-public-transport --root .. --check",
     "typecheck": "tsc --noEmit --pretty false",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern tmp",

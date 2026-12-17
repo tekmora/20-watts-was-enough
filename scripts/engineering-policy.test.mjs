@@ -658,7 +658,7 @@ test("the CI impact authority check runs in the aggregate gate and every impact 
   assert.equal(validateImpactAuthorityScriptsObject({}).length, 2);
 });
 
-const semgrepScan = "semgrep scan --config tooling/.semgrep/read-guard.yml --metrics=off --disable-version-check --error --quiet tooling";
+const readGuard = "go -C tooling test -count=1 -tags=readguard_semgrep ./internal/readguard/";
 const goLint = "go -C tooling tool -modfile=tools/go.mod golangci-lint run --allow-serial-runners --config .golangci.yml ./...";
 const narrowedGoLint = goLint.replace("./...", "./cmd/...");
 
@@ -702,7 +702,7 @@ test("full-mode lanes cover every non-workstation check and lane-go satisfies Go
     "package.json: full-mode lanes drop npm run lint:go from check:full-without-workstation",
   ]);
 
-  guard.run = manifest.scripts["lint:go"].replace(`${semgrepScan} && `, "");
+  guard.run = manifest.scripts["lint:go"].replace(" -tags=readguard_semgrep", "");
   assert.deepEqual(validateFullCiFanOutCoverageObject(manifest, narrowedReadGuard), [
     "package.json: full-mode lanes drop npm run lint:go from check:full-without-workstation",
   ]);
@@ -2000,17 +2000,12 @@ test("the read guard requires suppression tests, a source scan and typed module 
   assert.deepEqual(validateGoGateScriptObject(scripts), []);
   const commands = scripts["lint:go"].split(" && ");
   const finding = "package.json: lint:go must run the pinned read guard over the tooling module";
-  assert.deepEqual(commands, [
-    "go -C tooling test -count=1 ./internal/readguard/",
-    semgrepScan,
-    goLint,
-  ]);
+  assert.deepEqual(commands, [readGuard, goLint]);
   for (const mutation of [
-    commands.slice(1).join(" && "),
-    commands.slice(0, 2).join(" && "),
-    [commands[0], goLint].join(" && "),
-    [commands[0], semgrepScan, narrowedGoLint].join(" && "),
-    commands.join(" && ").replace("--quiet tooling", "--quiet tooling/cmd"),
+    goLint,
+    readGuard,
+    [readGuard, narrowedGoLint].join(" && "),
+    commands.join(" && ").replace(" -tags=readguard_semgrep", ""),
     commands.join(" && ").replace("test -count=1", "test -run=^$"),
   ]) {
     assert.deepEqual(validateGoGateScriptObject({

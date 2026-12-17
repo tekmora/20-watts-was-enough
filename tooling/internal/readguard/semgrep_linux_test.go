@@ -1,11 +1,7 @@
 package readguard
 
 import (
-	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -25,7 +21,9 @@ func TestSemgrepReadGuard(t *testing.T) {
 		"tooling/cgo.go:5", "tooling/custom_linux_arm64.go:5", "tooling/dot.go:3", "tooling/dot_value.go:3",
 		"tooling/grouped.go:5", "tooling/grouped_dot.go:5",
 		"tooling/ignore.go:5", "tooling/implicit.go:4", "tooling/internal/boundedfile/boundedfile_test.go:3",
-		"tooling/large.go:3", "tooling/other/internal/boundedfile/boundedfile.go:3", "tooling/pure.go:5",
+		"tooling/internal/testdata/loader/load.go:3", "tooling/large.go:3",
+		"tooling/other/internal/boundedfile/boundedfile.go:3", "tooling/pure.go:5",
+		"tooling/sub/testdata/read.go:3", "tooling/testdata/read.go:3",
 		"tooling/tests/read.go:3", "tooling/value.go:3",
 	}
 	if !slices.Equal(got, want) {
@@ -43,7 +41,7 @@ func writeSemgrepFixtures(t *testing.T, dir string) {
 		"pure.go":                             "//go:build !cgo\n\n" + plain,
 		"implicit.go":                         "package fixture\nimport \"C\"\nimport \"os\"\nvar read = os.ReadFile\n",
 		"tests/read.go":                       plain,
-		"large.go":                            plain + "//" + strings.Repeat("x", 1_000_000),
+		"large.go":                            plain + "//" + strings.Repeat("x", int(boundedfile.RepositoryFileLimit)-len(plain)-2),
 		"_helper/read.go":                     plain,
 		"_file.go":                            plain,
 		"ignore.go":                           "//go:build ignore\n\n" + plain,
@@ -60,6 +58,9 @@ func writeSemgrepFixtures(t *testing.T, dir string) {
 		"other/internal/boundedfile/boundedfile.go": plain,
 		"testdata/read.go":                          plain,
 		"sub/testdata/read.go":                      plain,
+		"internal/testdata/loader/load.go":          plain,
+		"internal/readguard/testdata/go.mod":        "module example.com/readguard\n",
+		"internal/readguard/testdata/read.go":       plain,
 		"tools/go.mod":                              "module example.com/tools\n",
 		"tools/read.go":                             plain,
 		"field.go":                                  "package fixture\nfunc field(os struct{ ReadFile int }) int { return os.ReadFile }\n",
@@ -79,85 +80,5 @@ func writeSemgrepFixtures(t *testing.T, dir string) {
 	}
 	if err := os.WriteFile(filepath.Join(dir, "tooling", ".semgrepignore"), ignore, 0600); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// The standalone scan has a 1 MB default file limit. Check the actual module
-// up to the suppression scanner's limit, including files ignored by Git.
-func TestSemgrepModule(t *testing.T) {
-	if got := semgrepFindings(t, "../../..", 0); len(got) != 0 {
-		t.Errorf("use boundedfile.Read at %v", got)
-	}
-}
-
-func semgrepFindings(t *testing.T, dir string, wantExit int) []string {
-	t.Helper()
-	rule, err := filepath.Abs("../../.semgrep/read-guard.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Use the native CLI for JSON so these tests also work with a read-only home.
-	body, err := Run(t.Context(), dir, "semgrep", "scan",
-		"--config", rule, "--metrics=off", "--disable-version-check", "--error", "--quiet",
-		"--experimental", "--json", "--jobs=2", "--no-git-ignore", "--disable-nosem",
-		fmt.Sprintf("--max-target-bytes=%d", boundedfile.RepositoryFileLimit), "tooling")
-	gotExit := 0
-	if err != nil {
-		exit, ok := errors.AsType[*exec.ExitError](err)
-		if !ok || exit.ExitCode() != 1 || len(body) == 0 {
-			t.Fatalf("Semgrep scan failed: %v: %s", err, body)
-		}
-		gotExit = exit.ExitCode()
-	}
-	if gotExit != wantExit {
-		t.Errorf("expected Semgrep exit %d, got %d", wantExit, gotExit)
-	}
-	return readSemgrepReport(t, dir, body)
-}
-
-func readSemgrepReport(t *testing.T, dir string, body []byte) []string {
-	t.Helper()
-	var report struct {
-		Paths   struct{ Scanned []string }
-		Errors  []json.RawMessage
-		Results []struct {
-			Path  string
-			Start struct{ Line int }
-			Extra struct{ Message string }
-		}
-	}
-	if err := json.Unmarshal(body, &report); err != nil {
-		t.Fatalf("decode Semgrep report: %v", err)
-	}
-	if len(report.Errors) != 0 {
-		t.Fatalf("Semgrep errors: %s", report.Errors)
-	}
-	checkScanCoverage(t, dir, report.Paths.Scanned)
-	var got []string
-	for _, finding := range report.Results {
-		if !strings.Contains(finding.Extra.Message, "boundedfile.Read") {
-			t.Errorf("unexpected diagnostic: %+v", finding)
-		}
-		got = append(got, fmt.Sprintf("%s:%d", finding.Path, finding.Start.Line))
-	}
-	slices.Sort(got)
-	return got
-}
-
-// A successful scan with missing files must not silently narrow the rule.
-func checkScanCoverage(t *testing.T, dir string, scanned []string) {
-	t.Helper()
-	seen := make(map[string]bool, len(scanned))
-	for _, path := range scanned {
-		seen[path] = true
-	}
-	err := walkSources(filepath.Join(dir, "tooling"), true, func(path string, _ []byte) error {
-		if path != "internal/boundedfile/boundedfile.go" && !seen["tooling/"+path] {
-			return fmt.Errorf("Semgrep skipped tooling/%s", path)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Error(err)
 	}
 }
