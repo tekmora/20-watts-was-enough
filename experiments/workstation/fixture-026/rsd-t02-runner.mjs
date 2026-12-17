@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   access,
+  constants,
   link,
   lstat,
   mkdir,
@@ -67,7 +68,7 @@ import {
   fixture026RsdT02ScheduleSha256,
   generateFixture026RsdT02Transcript,
 } from "./rsd-t02-generator.mjs";
-import { readStableOpenedFile } from "./opened-file.mjs";
+import { readStableOpenedFile, withStableOpenedFile } from "./opened-file.mjs";
 import {
   acquireFixture026RsdT02RunLock,
   fixture026RsdT02RunLockPath,
@@ -398,26 +399,25 @@ function pendingRecovery(pendingPath) {
   return `Inspect ${pendingPath} and remove it by hand before retrying.`;
 }
 
-async function readCanonicalJsonArtifact(file, label, { pending = false } = {}) {
+async function readCanonicalJsonArtifact(file, label) {
   const bytes = await readStableOpenedFile(file, {
     label,
     containedBy: repositoryRoot,
   });
-  const recovery = pending ? ` ${pendingRecovery(file)}` : "";
   let text;
   try {
     text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  } catch {
-    throw new Error(`${label} is not valid UTF-8.${recovery}`);
+  } catch (cause) {
+    throw new Error(`${label} is not valid UTF-8.`, { cause });
   }
   let document;
   try {
     document = JSON.parse(text);
-  } catch {
-    throw new Error(`${label} is not valid JSON.${recovery}`);
+  } catch (cause) {
+    throw new Error(`${label} is not valid JSON.`, { cause });
   }
   if (text !== `${canonicalize(document)}\n`) {
-    throw new Error(`${label} is not canonical LF JSON.${recovery}`);
+    throw new Error(`${label} is not canonical LF JSON.`);
   }
   return Object.freeze({
     document,
@@ -426,28 +426,9 @@ async function readCanonicalJsonArtifact(file, label, { pending = false } = {}) 
   });
 }
 
-async function writePendingJson(pendingPath, pendingLabel, body) {
-  let handle;
+async function withPendingHandle(handle, pendingPath, operation) {
   try {
-    handle = await open(pendingPath, "wx");
-  } catch (error) {
-    if (error.code !== "EEXIST") throw error;
-    await assertSafeRepositoryPath(pendingPath, { finalType: "file", label: pendingLabel });
-    const existing = await readStableOpenedFile(pendingPath, {
-      label: pendingLabel,
-      containedBy: repositoryRoot,
-    });
-    if (existing.toString("utf8") !== body) {
-      throw new Error(
-        `Refusing to replace non-identical ${path.basename(pendingPath)}. ${pendingRecovery(pendingPath)}`,
-        { cause: error },
-      );
-    }
-    return;
-  }
-  try {
-    await handle.writeFile(body, "utf8");
-    await handle.sync();
+    await operation(handle);
   } catch (failure) {
     const message = `Failed to write or sync the pending file. ${pendingRecovery(pendingPath)}`;
     const errors = [failure];
@@ -459,7 +440,64 @@ async function writePendingJson(pendingPath, pendingLabel, body) {
     if (errors.length > 1) throw new AggregateError(errors, message, { cause: failure });
     throw new Error(message, { cause: failure });
   }
-  await handle.close();
+  try {
+    await handle.close();
+  } catch (cause) {
+    throw new Error(`Failed to close the pending file. ${pendingRecovery(pendingPath)}`, { cause });
+  }
+}
+
+function assertSamePendingFile(expected, actual) {
+  if (
+    !actual.isFile() || expected.dev !== actual.dev || expected.ino !== actual.ino
+    || expected.size !== actual.size || expected.mtimeNs !== actual.mtimeNs
+    || expected.ctimeNs !== actual.ctimeNs
+  ) throw new Error("Pending file changed before publication.");
+}
+
+async function reusePendingJson(pendingPath, label, body, conflict) {
+  let existing;
+  let handle;
+  try {
+    await assertSafeRepositoryPath(pendingPath, { finalType: "file", label });
+    existing = await withStableOpenedFile(pendingPath, {
+      label, containedBy: repositoryRoot,
+    }, async (reader) => {
+      const bytes = await reader.readFile();
+      return bytes.equals(Buffer.from(body)) ? reader.stat({ bigint: true }) : null;
+    });
+    if (existing) {
+      handle = await open(pendingPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    }
+  } catch (cause) {
+    throw new Error(`Failed to reopen the pending file. ${pendingRecovery(pendingPath)}`, { cause });
+  }
+  if (!existing) {
+    throw new Error(
+      `Refusing to replace non-identical ${path.basename(pendingPath)}. ${pendingRecovery(pendingPath)}`,
+      { cause: conflict },
+    );
+  }
+  await withPendingHandle(handle, pendingPath, async (file) => {
+    assertSamePendingFile(existing, await file.stat({ bigint: true }));
+    await file.sync();
+    await assertSafeRepositoryPath(pendingPath, { finalType: "file", label });
+    assertSamePendingFile(existing, await lstat(pendingPath, { bigint: true }));
+  });
+}
+
+async function writePendingJson(pendingPath, pendingLabel, body) {
+  let handle;
+  try {
+    handle = await open(pendingPath, "wx");
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    return reusePendingJson(pendingPath, pendingLabel, body, error);
+  }
+  await withPendingHandle(handle, pendingPath, async (file) => {
+    await file.writeFile(body, "utf8");
+    await file.sync();
+  });
 }
 
 async function publishCanonicalJsonAtomic(file, value, label) {
@@ -910,6 +948,19 @@ async function assertNoEvaluatorStateForBoundaryAbstention(directory) {
   }
 }
 
+async function readPendingAbstention(pendingPath, context) {
+  try {
+    const pending = await readCanonicalJsonArtifact(
+      pendingPath,
+      "Fixture 026 RSD-T02 pending boundary abstention",
+    );
+    validateFixture026RsdT02BoundaryAbstention(pending.document, context);
+    return pending;
+  } catch (cause) {
+    throw new Error(`${cause.message} ${pendingRecovery(pendingPath)}`, { cause });
+  }
+}
+
 async function readBoundaryAbstentionState({ directory, identity, inputs, units }) {
   const abstentionPath = path.join(directory, ARM_ABSTENTION_FILE);
   const pendingPath = path.join(directory, ARM_ABSTENTION_PENDING_FILE);
@@ -926,15 +977,7 @@ async function readBoundaryAbstentionState({ directory, identity, inputs, units 
   const hasAbstention = await exists(abstentionPath);
   const hasPending = await exists(pendingPath);
   if (!hasAbstention && !hasPending) return null;
-  let pending = null;
-  if (hasPending) {
-    pending = await readCanonicalJsonArtifact(
-      pendingPath,
-      "Fixture 026 RSD-T02 pending boundary abstention",
-      { pending: true },
-    );
-    validateFixture026RsdT02BoundaryAbstention(pending.document, { identity, inputs, units });
-  }
+  const pending = hasPending ? await readPendingAbstention(pendingPath, { identity, inputs, units }) : null;
   if (hasAbstention) {
     const existing = await readCanonicalJsonArtifact(
       abstentionPath,
@@ -942,7 +985,9 @@ async function readBoundaryAbstentionState({ directory, identity, inputs, units 
     );
     validateFixture026RsdT02BoundaryAbstention(existing.document, { identity, inputs, units });
     if (pending && canonicalize(pending.document) !== canonicalize(existing.document)) {
-      throw new Error("Fixture 026 RSD-T02 pending boundary abstention differs from the durable artifact.");
+      throw new Error(
+        `Fixture 026 RSD-T02 pending boundary abstention differs from the durable artifact. ${pendingRecovery(pendingPath)}`,
+      );
     }
   }
   if (pending) {

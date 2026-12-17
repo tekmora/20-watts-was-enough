@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs, {
+  constants,
   mkdir,
   readFile,
   rm,
@@ -179,10 +180,10 @@ function assertManualRecovery(error, pendingPath) {
   return true;
 }
 
-async function assertPendingRejection(t, { options, pendingPath }, openPending, checkError) {
+async function assertPendingRejection(t, { options, pendingPath }, openPending, checkError, flags = "wx") {
   const openFile = fs.open;
   t.mock.method(fs, "open", async (...args) => {
-    if (args[0] === pendingPath && args[1] === "wx") return openPending(() => openFile(...args));
+    if (args[0] === pendingPath && args[1] === flags) return openPending(() => openFile(...args));
     return openFile(...args);
   });
   syncBuiltinESMExports();
@@ -241,18 +242,97 @@ test("a conflicting earlier publication survives the exclusive open", async (t) 
   assert.equal(await readFile(fixture.pendingPath, "utf8"), earlier);
 });
 
+function failClose(t, handle, failure) {
+  const close = handle.close.bind(handle);
+  t.mock.method(handle, "close", async () => {
+    await close();
+    throw failure;
+  });
+}
+
+test("close failure after pending write and sync names the retained file", async (t) => {
+  const fixture = await pendingFixture(t);
+  const failure = new Error("injected pending close failure");
+  await assertPendingRejection(t, fixture, async (open) => {
+    const handle = await open();
+    failClose(t, handle, failure);
+    return handle;
+  }, (error) => assert.equal(error.cause, failure));
+  assert.deepEqual(await fs.readdir(fixture.options.output), [ARM_ABSTENTION_PENDING_FILE]);
+  const text = await readFile(fixture.pendingPath, "utf8");
+  assert.equal(text, `${canonicalize(JSON.parse(text))}\n`);
+});
+
+test("schema-invalid pending abstention names the file and preserves the validator error", async (t) => {
+  const { options, pendingPath } = await pendingFixture(t);
+  await writeFile(pendingPath, "{}\n", { flag: "wx" });
+  await assert.rejects(() => executeFixture026RsdT02(options), (error) => {
+    assertManualRecovery(error, pendingPath);
+    assert.match(error.cause.message, /boundary abstention violates its closed contract/u);
+    return true;
+  });
+  assert.equal(await readFile(pendingPath, "utf8"), "{}\n");
+  assert.deepEqual(await fs.readdir(options.output), [ARM_ABSTENTION_PENDING_FILE]);
+});
+
+async function identicalPendingFixture(t) {
+  const fixture = await pendingFixture(t);
+  const { options, pendingPath } = fixture;
+  const published = path.join(options.output, ARM_ABSTENTION_FILE);
+  assertBoundaryAbstention(await executeFixture026RsdT02(options));
+  const original = await readFile(published);
+  await fs.rename(published, pendingPath);
+  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
+  return { ...fixture, original, flags };
+}
+
+test("pending sync refuses a substituted file even with identical bytes", async (t) => {
+  const fixture = await identicalPendingFixture(t);
+  const { options, pendingPath, original, flags } = fixture;
+  const substitute = path.join(path.dirname(options.output), "substitute.json");
+  await writeFile(substitute, original, { flag: "wx" });
+  await assertPendingRejection(t, fixture, () => fs.open(substitute, flags), (error) => {
+    assert.match(error.cause.message, /Pending file changed before publication/u);
+  }, flags);
+  assert.deepEqual(await fs.readdir(options.output), [ARM_ABSTENTION_PENDING_FILE]);
+  assert.deepEqual(await readFile(pendingPath), original);
+});
+
+test("identical pending bytes must sync before link", async (t) => {
+  const fixture = await identicalPendingFixture(t);
+  const { options, pendingPath, original, flags } = fixture;
+  for (const step of ["sync", "open", "close", "sync and close"]) {
+    const failure = new Error(`injected pending reuse ${step} failure`);
+    const closeFailure = new Error("injected secondary close failure");
+    let handle;
+    await assertPendingRejection(t, fixture, async (open) => {
+      if (step === "open") throw failure;
+      handle = await open();
+      if (step.startsWith("sync")) t.mock.method(handle, "sync", async () => { throw failure; });
+      if (step === "close") failClose(t, handle, failure);
+      if (step === "sync and close") failClose(t, handle, closeFailure);
+      return handle;
+    }, (error) => {
+      assert.equal(error.cause, failure);
+      if (step === "sync and close") {
+        assert.ok(error instanceof AggregateError);
+        assert.deepEqual(error.errors, [failure, closeFailure]);
+      }
+    }, flags);
+    if (handle) assert.equal(handle.fd, -1);
+    assert.deepEqual(await fs.readdir(options.output), [ARM_ABSTENTION_PENDING_FILE]);
+    assert.deepEqual(await readFile(pendingPath), original);
+  }
+});
+
 test("pending sync and close failures retain both errors and the pending file", async (t) => {
   const fixture = await pendingFixture(t);
   const failure = new Error("injected pending sync failure");
   const closeFailure = new Error("injected pending close failure");
   await assertPendingRejection(t, fixture, async (open) => {
     const handle = await open();
-    const close = handle.close.bind(handle);
     t.mock.method(handle, "sync", async () => { throw failure; });
-    t.mock.method(handle, "close", async () => {
-      await close();
-      throw closeFailure;
-    });
+    failClose(t, handle, closeFailure);
     return handle;
   }, (error) => {
     assert.ok(error instanceof AggregateError);
