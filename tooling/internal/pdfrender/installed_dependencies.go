@@ -22,6 +22,7 @@ const (
 	maximumDependencyMetadataBytes = 32 * 1024 * 1024
 	maximumInstalledPackages       = 4096
 	maximumDependencyPathDepth     = 16
+	maximumDependencyNameBytes     = 214
 	installedDependencyTimeout     = 30 * time.Second
 )
 
@@ -198,7 +199,7 @@ func validateBundledDependency(lock dependencyLock, relative string) error {
 	return nil
 }
 
-func sortedDependencyKeys(packages map[string]json.RawMessage) []string {
+func sortedDependencyKeys[T any](packages map[string]T) []string {
 	keys := make([]string, 0, len(packages))
 	for key := range packages {
 		keys = append(keys, key)
@@ -229,11 +230,29 @@ const rendererDependencyPlatform = "linux/x64/glibc"
 
 const maximumMissingDependencyPaths = 5
 
-type dependencyPlatform struct {
-	OS   []string `json:"os"`
-	CPU  []string `json:"cpu"`
-	Libc []string `json:"libc"`
+type rendererPackageMetadata struct {
+	OS                   []string          `json:"os"`
+	CPU                  []string          `json:"cpu"`
+	Libc                 []string          `json:"libc"`
+	Optional             bool              `json:"optional"`
+	Dependencies         map[string]string `json:"dependencies"`
+	DevDependencies      map[string]string `json:"devDependencies"`
+	OptionalDependencies map[string]string `json:"optionalDependencies"`
+	PeerDependencies     map[string]string `json:"peerDependencies"`
+	PeerDependenciesMeta map[string]struct {
+		Optional bool `json:"optional"`
+	} `json:"peerDependenciesMeta"`
 }
+
+type rendererPackage struct {
+	excluded        bool
+	optionalMissing bool
+	dependents      int
+	dependencies    []*rendererPackage
+	children        []*rendererPackage
+}
+
+type rendererGraph map[string]*rendererPackage
 
 type missingRendererDependencies struct {
 	paths []string
@@ -246,17 +265,14 @@ func (missing *missingRendererDependencies) Error() string {
 }
 
 func requireRendererDependencies(declared dependencyLock, actual map[string]bool) error {
+	paths := sortedDependencyKeys(declared.Packages)
+	packages, err := buildRendererGraph(declared, actual, paths)
+	if err != nil {
+		return err
+	}
 	missing := &missingRendererDependencies{paths: make([]string, 0, maximumMissingDependencyPaths)}
-	// readLock bounds the inventory to maximumInstalledPackages+1 records.
-	for _, relative := range sortedDependencyKeys(declared.Packages) {
-		if relative == "" || actual[relative] {
-			continue
-		}
-		required, err := rendererPackageRequired(declared, relative)
-		if err != nil {
-			return err
-		}
-		if !required {
+	for _, relative := range paths {
+		if relative == "" || actual[relative] || packages[relative].excluded {
 			continue
 		}
 		missing.count++
@@ -270,29 +286,139 @@ func requireRendererDependencies(declared dependencyLock, actual map[string]bool
 	return nil
 }
 
-// Bundled and nested children also inherit their containing package's platform
-// exclusions (for example the lock's wasm32-only oxide archive).
-func rendererPackageRequired(declared dependencyLock, relative string) (bool, error) {
-	target := strings.Split(rendererDependencyPlatform, "/")
-	for depth := 0; depth < maximumDependencyPathDepth; depth++ {
-		if body := declared.Packages[relative]; body != nil {
-			var platform dependencyPlatform
-			if err := json.Unmarshal(body, &platform); err != nil {
-				return false, fmt.Errorf("decode package-lock.json platform constraints for %s: %w", relative, err)
-			}
-			if !admitsDependencyTarget(platform.OS, target[0]) ||
-				!admitsDependencyTarget(platform.CPU, target[1]) ||
-				!admitsDependencyTarget(platform.Libc, target[2]) {
-				return false, nil
-			}
-		}
-		boundary := strings.LastIndex(relative, "/node_modules/")
-		if boundary < 0 {
-			return true, nil
-		}
-		relative = relative[:boundary]
+func buildRendererGraph(declared dependencyLock, actual map[string]bool, paths []string) (rendererGraph, error) {
+	packages := make(rendererGraph, len(paths))
+	for _, relative := range paths {
+		packages[relative] = &rendererPackage{}
 	}
-	return false, errors.New("renderer package ancestry exceeds dependency path depth bound")
+	var excluded []*rendererPackage
+	for _, relative := range paths {
+		var metadata rendererPackageMetadata
+		if err := json.Unmarshal(declared.Packages[relative], &metadata); err != nil {
+			return nil, fmt.Errorf("decode package-lock.json renderer metadata for %q: %w", relative, err)
+		}
+		pkg := packages[relative]
+		pkg.optionalMissing = metadata.Optional && !actual[relative]
+		if relative != "" && metadata.platformExcluded() {
+			pkg.excluded = true
+			excluded = append(excluded, pkg)
+		}
+		packages.linkParent(relative)
+		if err := packages.linkDependencies(relative, metadata); err != nil {
+			return nil, fmt.Errorf("package-lock.json renderer metadata for %q: %w", relative, err)
+		}
+	}
+	propagateRendererExclusions(excluded)
+	return packages, nil
+}
+
+// Link only the nearest locked ancestor. Containment does not count as a
+// dependency, and an intermediate directory may have no lock entry.
+func (packages rendererGraph) linkParent(relative string) {
+	for parent := dependencyParent(relative); parent != ""; parent = dependencyParent(parent) {
+		if pkg := packages[parent]; pkg != nil {
+			pkg.children = append(pkg.children, packages[relative])
+			return
+		}
+	}
+}
+
+func validateDependencyName(name string) error {
+	if len(name) > maximumDependencyNameBytes {
+		return fmt.Errorf("invalid dependency name: exceeds %d bytes", maximumDependencyNameBytes)
+	}
+	if scoped, ok := strings.CutPrefix(name, "@"); ok {
+		scope, pkg, found := strings.Cut(scoped, "/")
+		if found && validDependencySegment(scope) && validDependencySegment(pkg) {
+			return nil
+		}
+	} else if !strings.HasPrefix(name, "_") && validDependencySegment(name) {
+		return nil
+	}
+	return fmt.Errorf("invalid dependency name %q", name)
+}
+
+func validDependencySegment(segment string) bool {
+	return segment != "node_modules" && dependencyNamePattern.MatchString(segment)
+}
+
+func (packages rendererGraph) linkDependencies(relative string, metadata rendererPackageMetadata) error {
+	pkg := packages[relative]
+	// The renderer's npm ci installs devDependencies only for the lock root.
+	if relative != "" {
+		metadata.DevDependencies = nil
+	}
+	for _, group := range []struct {
+		names map[string]string
+		peers bool
+	}{
+		{names: metadata.Dependencies},
+		{names: metadata.DevDependencies},
+		{names: metadata.OptionalDependencies},
+		{names: metadata.PeerDependencies, peers: true},
+	} {
+		for _, name := range sortedDependencyKeys(group.names) {
+			if err := validateDependencyName(name); err != nil {
+				return err
+			}
+			// npm does not automatically install optional peers.
+			if group.peers && metadata.PeerDependenciesMeta[name].Optional {
+				continue
+			}
+			if dep := packages.resolve(relative, name); dep != nil {
+				pkg.dependencies = append(pkg.dependencies, dep)
+				dep.dependents++
+			}
+		}
+	}
+	return nil
+}
+
+// Each locked path enters the queue at most once. Nested packages inherit
+// exclusions unconditionally. Other optional packages must lose their last
+// dependent, so cycles and unreferenced entries stay required.
+func propagateRendererExclusions(queue []*rendererPackage) {
+	exclude := func(pkg *rendererPackage) {
+		if !pkg.excluded {
+			pkg.excluded = true
+			queue = append(queue, pkg)
+		}
+	}
+	for i := 0; i < len(queue); i++ {
+		for _, child := range queue[i].children {
+			exclude(child)
+		}
+		for _, dep := range queue[i].dependencies {
+			dep.dependents--
+			if dep.dependents == 0 && dep.optionalMissing {
+				exclude(dep)
+			}
+		}
+	}
+}
+
+func (metadata rendererPackageMetadata) platformExcluded() bool {
+	target := strings.Split(rendererDependencyPlatform, "/")
+	return !admitsDependencyTarget(metadata.OS, target[0]) ||
+		!admitsDependencyTarget(metadata.CPU, target[1]) ||
+		!admitsDependencyTarget(metadata.Libc, target[2])
+}
+
+func (packages rendererGraph) resolve(relative, name string) *rendererPackage {
+	for ; relative != ""; relative = dependencyParent(relative) {
+		if pkg := packages[relative+"/node_modules/"+name]; pkg != nil {
+			return pkg
+		}
+	}
+	return packages["node_modules/"+name]
+}
+
+// readLock limits each path to maximumDependencyPathDepth components.
+func dependencyParent(relative string) string {
+	if boundary := strings.LastIndex(relative, "/node_modules/"); boundary >= 0 {
+		return relative[:boundary]
+	}
+	return ""
 }
 
 func admitsDependencyTarget(constraints []string, target string) bool {
