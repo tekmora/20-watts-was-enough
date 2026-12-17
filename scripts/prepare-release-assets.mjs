@@ -93,13 +93,13 @@ function parseYaml(bytes, relativePath) {
   return document.toJS();
 }
 
-async function readRegularFile(root, relativePath) {
+async function readRegularFile(root, relativePath, maximumBytes = maximumReleaseAssetBytes) {
   const absolutePath = path.join(root, relativePath);
   try {
     return await readStableOpenedFile(absolutePath, {
       label: `release input ${relativePath}`,
       containedBy: root,
-      maximumBytes: maximumReleaseAssetBytes,
+      maximumBytes,
     });
   } catch (error) {
     if (error?.code === "ENOENT") {
@@ -543,8 +543,12 @@ export async function verifyReleaseChecksums(assetsRoot) {
 // byte-exact notices of packages the project redistributes. Release assets
 // are flat, so the texts of both folders ship under their unique file names.
 const licenseTextDirectories = ["LICENSES", "third_party/licenses"];
+const maximumLicenseTextCount = 64;
+const maximumLicenseTextBytes = 4 * 1024 * 1024;
 
-async function readLicenseTexts(root, directory, bytesByPath) {
+// The byte limit covers both folders: each file may use only what is left of
+// it, so an oversized text is refused before its bytes are read.
+async function readLicenseTexts(root, directory, bytesByPath, usedBytes) {
   const licensesRoot = path.join(root, ...directory.split("/"));
   const initialSnapshot = await directorySnapshot(licensesRoot, directory);
   invariant(initialSnapshot.entries.length > 0, `${directory} must contain at least one licence text`);
@@ -552,15 +556,24 @@ async function readLicenseTexts(root, directory, bytesByPath) {
     initialSnapshot.entries.every((entry) => entry.regular),
     `${directory} may contain only regular files for release packaging`,
   );
+  invariant(
+    initialSnapshot.entries.length <= maximumLicenseTextCount,
+    `${directory} exceeds the ${maximumLicenseTextCount}-file limit`,
+  );
+  let totalBytes = usedBytes;
   for (const entry of initialSnapshot.entries) {
     const relativePath = `${directory}/${entry.name}`;
-    bytesByPath.set(relativePath, await readRegularFile(root, relativePath));
+    invariant(totalBytes < maximumLicenseTextBytes, `Licence texts exceed the ${maximumLicenseTextBytes}-byte aggregate limit`);
+    const bytes = await readRegularFile(root, relativePath, maximumLicenseTextBytes - totalBytes);
+    totalBytes += bytes.byteLength;
+    bytesByPath.set(relativePath, bytes);
   }
   const finalSnapshot = await directorySnapshot(licensesRoot, directory);
   invariant(
     sameDirectorySnapshot(initialSnapshot, finalSnapshot),
     `${directory} inventory changed while release inputs were read`,
   );
+  return totalBytes;
 }
 
 async function loadReleaseInputs(root, version) {
@@ -581,8 +594,9 @@ async function loadReleaseInputs(root, version) {
     relativePath,
     await readRegularFile(root, relativePath),
   ])));
+  let licenseBytes = 0;
   for (const directory of licenseTextDirectories) {
-    await readLicenseTexts(root, directory, bytesByPath);
+    licenseBytes = await readLicenseTexts(root, directory, bytesByPath, licenseBytes);
   }
   return bytesByPath;
 }
