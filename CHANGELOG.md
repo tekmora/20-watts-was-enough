@@ -144,6 +144,10 @@ the exact diff; this file records why the project changed.
 
 ### Security
 
+- Fixture 007 and Fixture 019 install `login.defs` and `passwd` from
+  trixie-security, at least 1:4.17.5-0+deb13u1, and fail to build with an
+  older version. CI's Trivy scan reported CVE-2026-150246 (HIGH) in
+  `20w-fixture-007`. Both pinned trixie bases ship 1:4.17.4-2.
 - vite moves from 8.3.6 to 8.3.7 (GHSA-p4f5-76q4-ffq7, critical: a
   development server exposed on the network permits remote code
   execution). Its Rolldown range moves Rolldown from 1.2.16 to 1.2.19 and

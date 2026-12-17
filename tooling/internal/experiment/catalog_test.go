@@ -3,8 +3,43 @@ package experiment
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
+
+// Both pinned trixie images carry shadow 1:4.17.4-2 (CVE-2026-150246).
+// Keep the upgrade and its fail-closed version checks together until repinning.
+func TestFixtureImagesRequireFixedShadowPackages(t *testing.T) {
+	t.Parallel()
+	for _, file := range []string{"Dockerfile.node-artifact", "fixture-019/Dockerfile"} {
+		path := filepath.Join("..", "..", "..", "experiments", "workstation", file)
+		body, err := boundedfile.Read(path, boundedfile.RepositoryFileLimit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		joined := strings.ReplaceAll(string(body), "\\\n", " ")
+		_, step, _ := strings.Cut(joined, "\nRUN set -eu;")
+		step, _, _ = strings.Cut(step, "\n")
+		_, install, _ := strings.Cut(step, "apt-get install ")
+		packages, checks, _ := strings.Cut(install, ";")
+		commands := strings.Split(checks, ";")
+		for i, command := range commands {
+			commands[i] = strings.TrimSpace(command)
+		}
+		for _, pkg := range []string{"login.defs", "passwd"} {
+			if !slices.Contains(strings.Fields(packages), pkg) {
+				t.Errorf("%s: missing apt upgrade for %s", file, pkg)
+			}
+			guard := `dpkg --compare-versions "$(dpkg-query --show --showformat='${Version}' ` + pkg + `)" ge '1:4.17.5-0+deb13u1'`
+			if !slices.Contains(commands, guard) {
+				t.Errorf("%s: missing shadow security floor for %s", file, pkg)
+			}
+		}
+	}
+}
 
 func TestLoadCatalogSortsAndClassifiesRuntimeNeeds(t *testing.T) {
 	t.Parallel()
