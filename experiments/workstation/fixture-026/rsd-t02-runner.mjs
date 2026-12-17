@@ -403,25 +403,29 @@ function preservePendingRecovery(pendingPath) {
   return `Preserve ${pendingPath}. It may belong to another runner revision. Resume with the revision that wrote it or move it out of the run directory for review.`;
 }
 
+class InvalidArtifactContentError extends Error {}
+
 async function readCanonicalJsonArtifact(file, label) {
   const bytes = await readStableOpenedFile(file, {
     label,
     containedBy: repositoryRoot,
   });
+  const decoder = new TextDecoder("utf-8", { fatal: true });
   let text;
   try {
-    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    text = decoder.decode(bytes);
   } catch (cause) {
-    throw new Error(`${label} is not valid UTF-8.`, { cause });
+    throw new InvalidArtifactContentError(`${label} is not valid UTF-8.`, { cause });
   }
   let document;
   try {
     document = JSON.parse(text);
   } catch (cause) {
-    throw new Error(`${label} is not valid JSON.`, { cause });
+    if (!(cause instanceof SyntaxError)) throw cause;
+    throw new InvalidArtifactContentError(`${label} is not valid JSON.`, { cause });
   }
   if (text !== `${canonicalize(document)}\n`) {
-    throw new Error(`${label} is not canonical LF JSON.`);
+    throw new InvalidArtifactContentError(`${label} is not canonical LF JSON.`);
   }
   return Object.freeze({
     document,
@@ -430,12 +434,12 @@ async function readCanonicalJsonArtifact(file, label) {
   });
 }
 
-async function withPendingHandle(handle, pendingPath, operation) {
+async function withPendingHandle(handle, recovery, operation) {
   let result;
   try {
     result = await operation(handle);
   } catch (failure) {
-    const message = `Failed to write or sync the pending file. ${discardPendingRecovery(pendingPath)}`;
+    const message = `Failed to write or sync the pending file. ${recovery}`;
     const errors = [failure];
     try {
       await handle.close();
@@ -448,7 +452,7 @@ async function withPendingHandle(handle, pendingPath, operation) {
   try {
     await handle.close();
   } catch (cause) {
-    throw new Error(`Failed to close the pending file. ${discardPendingRecovery(pendingPath)}`, { cause });
+    throw new Error(`Failed to close the pending file. ${recovery}`, { cause });
   }
   return result;
 }
@@ -483,7 +487,7 @@ async function reusePendingJson(pendingPath, label, body, conflict) {
       handle = await open(pendingPath, flags);
     }
   } catch (cause) {
-    throw new Error(`Failed to reopen the pending file. ${discardPendingRecovery(pendingPath)}`, { cause });
+    throw new Error(`Failed to reopen the pending file. ${preservePendingRecovery(pendingPath)}`, { cause });
   }
   if (!existing) {
     throw new Error(
@@ -491,7 +495,7 @@ async function reusePendingJson(pendingPath, label, body, conflict) {
       { cause: conflict },
     );
   }
-  return withPendingHandle(handle, pendingPath, async (file) => {
+  return withPendingHandle(handle, preservePendingRecovery(pendingPath), async (file) => {
     const opened = await file.stat({ bigint: true });
     assertSamePendingFile(existing, opened);
     await file.sync();
@@ -510,7 +514,7 @@ async function writePendingJson(pendingPath, pendingLabel, body) {
     const synced = await reusePendingJson(pendingPath, pendingLabel, body, error);
     return { synced, created: false };
   }
-  const synced = await withPendingHandle(handle, pendingPath, async (file) => {
+  const synced = await withPendingHandle(handle, discardPendingRecovery(pendingPath), async (file) => {
     await file.writeFile(body, "utf8");
     await file.sync();
     return file.stat({ bigint: true });
@@ -987,21 +991,20 @@ async function assertNoEvaluatorStateForBoundaryAbstention(directory) {
 }
 
 async function readPendingAbstention(pendingPath, context) {
-  let pending;
   try {
-    pending = await readCanonicalJsonArtifact(
+    const pending = await readCanonicalJsonArtifact(
       pendingPath,
       "Fixture 026 RSD-T02 pending boundary abstention",
     );
-  } catch (cause) {
-    throw new Error(`${cause.message} ${discardPendingRecovery(pendingPath)}`, { cause });
-  }
-  try {
     validateFixture026RsdT02BoundaryAbstention(pending.document, context);
+    return pending;
   } catch (cause) {
-    throw new Error(`${cause.message} ${preservePendingRecovery(pendingPath)}`, { cause });
+    const recovery = preservePendingRecovery(pendingPath);
+    const inspection = cause instanceof InvalidArtifactContentError
+      ? " Inspect the file and remove it only if it is an incomplete write."
+      : "";
+    throw new Error(`${cause.message} ${recovery}${inspection}`, { cause });
   }
-  return pending;
 }
 
 async function readBoundaryAbstentionState({ directory, identity, inputs, units }) {

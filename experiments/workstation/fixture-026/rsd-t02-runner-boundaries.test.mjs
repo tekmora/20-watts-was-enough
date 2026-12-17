@@ -181,6 +181,14 @@ function assertManualRecovery(error, pendingPath) {
   return true;
 }
 
+function assertIncompleteWriteAdvice(error, pendingPath) {
+  assert.ok(error.message.includes(pendingPath), error.message);
+  assert.match(error.message, /preserve .*another runner revision/iu);
+  assert.match(error.message, /remove it only if it is an incomplete write/iu);
+  assert.doesNotMatch(error.message, /remove it by hand before retrying/iu);
+  return true;
+}
+
 function assertPreservation(error, pendingPath) {
   assert.ok(error.message.includes(pendingPath), error.message);
   assert.match(error.message, /preserve .*another runner revision/iu);
@@ -231,7 +239,7 @@ test("ENOSPC leaves only the partial pending file in place until manual removal"
 
   await assert.rejects(
     () => executeFixture026RsdT02(options),
-    (error) => assertManualRecovery(error, pendingPath),
+    (error) => assertIncompleteWriteAdvice(error, pendingPath),
   );
   assert.equal(await readFile(pendingPath, "utf8"), "{");
   await rm(pendingPath);
@@ -276,16 +284,21 @@ test("close failure after pending write and sync names the retained file", async
   assert.equal(text, `${canonicalize(JSON.parse(text))}\n`);
 });
 
-test("truncated pending JSON requires inspection and manual removal", async (t) => {
-  const { options, pendingPath } = await pendingFixture(t);
-  const truncated = '{"schema":1,';
-  await writeFile(pendingPath, truncated, { flag: "wx" });
-  await assert.rejects(() => executeFixture026RsdT02(options), (error) => {
-    assert.match(error.cause.message, /not valid JSON/u);
-    return assertManualRecovery(error, pendingPath);
+for (const [description, bytes, diagnostic] of [
+  ["truncated JSON", Buffer.from('{"schema":1,'), /not valid JSON/u],
+  ["invalid UTF-8", Buffer.from([0xff]), /not valid UTF-8/u],
+  ["non-canonical JSON", Buffer.from("{}"), /not canonical LF JSON/u],
+]) {
+  test(`pending ${description} permits removal only for an incomplete write`, async (t) => {
+    const { options, pendingPath } = await pendingFixture(t);
+    await writeFile(pendingPath, bytes, { flag: "wx" });
+    await assert.rejects(() => executeFixture026RsdT02(options), (error) => {
+      assert.match(error.cause.message, diagnostic);
+      return assertIncompleteWriteAdvice(error, pendingPath);
+    });
+    assert.deepEqual(await readFile(pendingPath), bytes);
   });
-  assert.equal(await readFile(pendingPath, "utf8"), truncated);
-});
+}
 
 test("schema-invalid pending abstention names the file and preserves the validator error", async (t) => {
   const { options, pendingPath } = await pendingFixture(t);
@@ -315,6 +328,29 @@ function revisedAbstention(original, changes) {
   delete body.abstention_sha256;
   return `${canonicalize({ ...body, abstention_sha256: sha256Hex(canonicalize(body)) })}\n`;
 }
+
+test("EIO reading a pre-existing pending abstention requires preservation", async (t) => {
+  const fixture = await identicalPendingFixture(t);
+  const failure = Object.assign(new Error("injected pending read failure"), { code: "EIO" });
+  await assertPendingRejection(t, fixture, async (open) => {
+    const handle = await open();
+    t.mock.method(handle, "readFile", async () => { throw failure; });
+    return handle;
+  }, (error) => assert.equal(error.cause, failure), { flags: "r", recovery: assertPreservation });
+  assert.deepEqual(await fs.readdir(fixture.options.output), [ARM_ABSTENTION_PENDING_FILE]);
+  assert.deepEqual(await readFile(fixture.pendingPath), fixture.original);
+});
+
+test("EACCES reopening identical pending bytes requires preservation", async (t) => {
+  const fixture = await identicalPendingFixture(t);
+  const failure = Object.assign(new Error("injected pending reopen failure"), { code: "EACCES" });
+  await assertPendingRejection(t, fixture, async () => { throw failure; }, (error) => {
+    assert.equal(error.cause, failure);
+    assert.match(error.message, /Failed to reopen/u);
+  }, { flags: fixture.flags, recovery: assertPreservation });
+  assert.deepEqual(await fs.readdir(fixture.options.output), [ARM_ABSTENTION_PENDING_FILE]);
+  assert.deepEqual(await readFile(fixture.pendingPath), fixture.original);
+});
 
 test("a complete pending abstention from a different run must be preserved", async (t) => {
   const { options, pendingPath, original } = await identicalPendingFixture(t);
@@ -423,7 +459,7 @@ test("pending reuse refuses a FIFO swapped in at reopen without blocking", {
   });
   await assertMockedPendingRejection(t, fixture, (error) => {
     assert.match(error.cause.message, /not a regular file/u);
-  });
+  }, assertPreservation);
   assert.equal(handle.fd, -1);
   assert.ok((await fs.lstat(pendingPath)).isFIFO());
   await assert.rejects(fs.lstat(path.join(fixture.options.output, ARM_ABSTENTION_FILE)), { code: "ENOENT" });
@@ -436,7 +472,7 @@ test("pending sync refuses a substituted file even with identical bytes", async 
   await writeFile(substitute, original, { flag: "wx" });
   await assertPendingRejection(t, fixture, () => fs.open(substitute, flags), (error) => {
     assert.match(error.cause.message, /Pending file changed before publication/u);
-  }, { flags });
+  }, { flags, recovery: assertPreservation });
   assert.deepEqual(await fs.readdir(options.output), [ARM_ABSTENTION_PENDING_FILE]);
   assert.deepEqual(await readFile(pendingPath), original);
 });
@@ -444,12 +480,11 @@ test("pending sync refuses a substituted file even with identical bytes", async 
 test("identical pending bytes must sync before link", async (t) => {
   const fixture = await identicalPendingFixture(t);
   const { options, pendingPath, original, flags } = fixture;
-  for (const step of ["sync", "open", "close", "sync and close"]) {
+  for (const step of ["sync", "close", "sync and close"]) {
     const failure = new Error(`injected pending reuse ${step} failure`);
     const closeFailure = new Error("injected secondary close failure");
     let handle;
     await assertPendingRejection(t, fixture, async (open) => {
-      if (step === "open") throw failure;
       handle = await open();
       if (step.startsWith("sync")) t.mock.method(handle, "sync", async () => { throw failure; });
       if (step === "close") failClose(t, handle, failure);
@@ -461,7 +496,7 @@ test("identical pending bytes must sync before link", async (t) => {
         assert.ok(error instanceof AggregateError);
         assert.deepEqual(error.errors, [failure, closeFailure]);
       }
-    }, { flags });
+    }, { flags, recovery: assertPreservation });
     if (handle) assert.equal(handle.fd, -1);
     assert.deepEqual(await fs.readdir(options.output), [ARM_ABSTENTION_PENDING_FILE]);
     assert.deepEqual(await readFile(pendingPath), original);

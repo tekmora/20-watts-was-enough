@@ -310,8 +310,9 @@ revalidates and replays the exact artifact; replacement, disappearance,
 mutation or coexistence with evaluator-bearing state fails closed.
 
 If the runner fails to write or sync `FILE.pending`, it leaves the file in
-place and reports its full path. Inspect the file and remove it by hand
-before retrying. Issue #597 tracks automatic cleanup.
+place and reports its full path. If the failed run created the file,
+inspect it and remove it by hand before retrying. Issue #597 tracks
+automatic cleanup.
 
 Keep any complete pending record that the runner cannot validate for this
 run or that differs from the durable artifact, as another runner revision
