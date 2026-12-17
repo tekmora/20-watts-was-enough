@@ -41,7 +41,18 @@ RUN set -eu; \
 	if err := checkShadowPackages(withComment); err != nil {
 		t.Errorf("comment inside continuation: %v", err)
 	}
+	for _, word := range []string{`'a # b'`, `"a # b"`, "foo#bar", `foo\ #bar`, `"a \" # b"`} {
+		withWord := strings.Replace(dockerfile, "apt-get install", ": "+word+"; apt-get install", 1)
+		if err := checkShadowPackages(withWord); err != nil {
+			t.Errorf("literal hash in %s: %v", word, err)
+		}
+	}
 	for _, tc := range []struct{ name, old, replacement string }{
+		{"comment at step start", "set -eu;", "set -eu;# ignored;"},
+		{"inline comment before packages", "login.defs passwd", "libc-bin # login.defs passwd"},
+		{"inline comment before floors", "passwd;", "passwd; # skipped;"},
+		{"comment after tab", "passwd;", "passwd;\t# skipped;"},
+		{"comment after semicolon", "passwd;", "passwd;# skipped;"},
 		{"commented install", "apt-get install", "# apt-get install"},
 		{"comment containing a semicolon", "apt-get install", "# ignored; apt-get install"},
 		{"echoed install", "apt-get install", "echo apt-get install"},
@@ -64,7 +75,8 @@ func hardeningCommands(body string) []string {
 	var lines []string
 	for line := range strings.SplitSeq(step, "\n") {
 		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "#") {
+		// The first line already had a RUN prefix, so any comment there is inline.
+		if len(lines) > 0 && strings.HasPrefix(line, "#") {
 			continue
 		}
 		part, continued := strings.CutSuffix(line, `\`)
@@ -73,11 +85,35 @@ func hardeningCommands(body string) []string {
 			break
 		}
 	}
-	commands := strings.Split(strings.Join(lines, " "), ";")
+	active := stripShellComment(strings.Join(lines, " "))
+	commands := strings.Split(active, ";")
 	for i, command := range commands {
 		commands[i] = strings.TrimSpace(command)
 	}
 	return commands
+}
+
+// Scan the joined RUN step so a shell comment also hides subsequent continuations.
+func stripShellComment(line string) string {
+	var quote byte
+	wordStart := true
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		switch {
+		case c == '\\' && quote != '\'':
+			i++ // Skip the escaped byte, keeping it in the current word.
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '\'' || c == '"':
+			quote = c
+		case c == '#' && wordStart:
+			return line[:i]
+		}
+		wordStart = strings.IndexByte(" \t;", c) >= 0
+	}
+	return line
 }
 
 func checkShadowPackages(body string) error {
