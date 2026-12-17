@@ -1263,6 +1263,32 @@ const goCrossPlatformVetCommand = [
   "GOOS=darwin GOARCH=arm64 go -C tooling vet ./...",
 ].join("\n");
 
+const readGuardInstallStep = "Install the pinned Go read guard";
+const readGuardInstallCommand = [
+  'python -m venv "$RUNNER_TEMP/semgrep"',
+  '"$RUNNER_TEMP/semgrep/bin/pip" install --no-deps --require-hashes -r tooling/.semgrep/requirements.txt',
+  "printf '%s\\n' \"$RUNNER_TEMP/semgrep/bin\" >> \"$GITHUB_PATH\"",
+].join("\n");
+
+// The Linux Go tests and lint:go run Semgrep, so a job running them without
+// the locked install fails, or passes with an unpinned Semgrep from PATH.
+export function validateReadGuardSemgrepWorkflowObject(workflow, jobName, isGateStep, relativePath = "workflow.yml") {
+  const steps = workflow?.jobs?.[jobName]?.steps;
+  const gateIndex = Array.isArray(steps) ? steps.findIndex(isGateStep) : -1;
+  const installIndex = Array.isArray(steps)
+    ? unconditionalStepIndex(steps, (step) => (
+      step?.name === readGuardInstallStep && step?.run?.trim() === readGuardInstallCommand
+    ))
+    : -1;
+  if (gateIndex < 0) {
+    return [`${relativePath}: job ${jobName} must run the Go gate`];
+  }
+  if (installIndex < 0 || installIndex > gateIndex) {
+    return [`${relativePath}: job ${jobName} must install the hash-locked Semgrep before the Go gate`];
+  }
+  return [];
+}
+
 export function validateGoGateScriptObject(scripts, relativePath = "package.json") {
   if (scripts?.["test:go"] !== goRaceTestCommand) {
     return [`${relativePath}: test:go must run the complete tooling test gate under the race detector and vet, bypassing the test cache with -count=1`];
@@ -5447,6 +5473,12 @@ function validateReleaseWorkflowPolicy(workflow, relativePath, lock, findings) {
   ));
   findings.push(...validateJavaScriptRuntimeWorkflowObject(workflow, "release", relativePath));
   findings.push(...validateGoRuntimeWorkflowObject(workflow, "release", relativePath));
+  findings.push(...validateReadGuardSemgrepWorkflowObject(
+    workflow,
+    "release",
+    (step) => step?.run?.trim() === "npm run check",
+    relativePath,
+  ));
   findings.push(...validatePDFRendererReproducibilityWorkflowObject(workflow, relativePath));
 }
 
@@ -5457,6 +5489,12 @@ function validateCiWorkflowPolicy(workflow, relativePath, lock, findings) {
   findings.push(...validateCiCodeShapeResetWorkflowObject(workflow, relativePath));
   findings.push(...validateCiNativeReleaseWorkflowObject(workflow, relativePath));
   findings.push(...validateCiGoRaceAndPlatformWorkflowObject(workflow, relativePath));
+  findings.push(...validateReadGuardSemgrepWorkflowObject(
+    workflow,
+    "lane-go",
+    (step) => step?.run?.trim() === goRaceTestCommand,
+    relativePath,
+  ));
   findings.push(...validateResearchLanePythonWorkflowObject(workflow, relativePath));
   findings.push(...validateScientificRuntimeWorkflowObject(
     workflow,

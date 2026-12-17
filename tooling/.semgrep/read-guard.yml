@@ -10,10 +10,40 @@ rules:
           - pattern-inside: |
               import "os"
               ...
+          # A parameter or local named os hides the package.
+          - pattern-not-inside: |
+              func $F(..., os $T, ...) $R { ... }
+          - pattern-not-inside: |
+              func $F(..., os $T, ...) { ... }
+          - pattern-not-inside: |
+              func ($RECV) $F(..., os $T, ...) $R { ... }
+          - pattern-not-inside: |
+              func ($RECV) $F(..., os $T, ...) { ... }
+          - pattern-not-inside: |
+              os := $X
+              ...
+          - pattern-not-inside: |
+              var os $T
+              ...
           - pattern: os.ReadFile
       - patterns:
           - pattern-inside: |
               import $OS "os"
+              ...
+          # A parameter or local named $OS hides the package.
+          - pattern-not-inside: |
+              func $F(..., $OS $T, ...) $R { ... }
+          - pattern-not-inside: |
+              func $F(..., $OS $T, ...) { ... }
+          - pattern-not-inside: |
+              func ($RECV) $F(..., $OS $T, ...) $R { ... }
+          - pattern-not-inside: |
+              func ($RECV) $F(..., $OS $T, ...) { ... }
+          - pattern-not-inside: |
+              $OS := $X
+              ...
+          - pattern-not-inside: |
+              var $OS $T
               ...
           - pattern: $OS.ReadFile
       - patterns:

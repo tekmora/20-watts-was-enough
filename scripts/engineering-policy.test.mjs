@@ -70,6 +70,7 @@ import {
   validateFundingConfig,
   validateFullCiFanOutCoverageObject,
   validateGoGateScriptObject,
+  validateReadGuardSemgrepWorkflowObject,
   validateGoCodeQlWorkflowObject,
   validateGoRuntimeWorkflowObject,
   validateIssueConfig,
@@ -1310,6 +1311,27 @@ test("workflow validation accepts only the reviewed action digests", () => {
   assert.deepEqual(validateWorkflowObject(stale), [
     "workflow.yml: root.jobs.check.steps[0].uses must use the approved actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 pin; got actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
   ]);
+});
+
+test("jobs that run the Go gate install the hash-locked Semgrep first", () => {
+  const install = {
+    name: "Install the pinned Go read guard",
+    run: [
+      'python -m venv "$RUNNER_TEMP/semgrep"',
+      '"$RUNNER_TEMP/semgrep/bin/pip" install --no-deps --require-hashes -r tooling/.semgrep/requirements.txt',
+      "printf '%s\\n' \"$RUNNER_TEMP/semgrep/bin\" >> \"$GITHUB_PATH\"",
+    ].join("\n"),
+  };
+  const gate = { run: "npm run check" };
+  const isGate = (step) => step?.run === "npm run check";
+  const check = (steps) => validateReadGuardSemgrepWorkflowObject({ jobs: { release: { steps } } }, "release", isGate);
+  const refused = ["workflow.yml: job release must install the hash-locked Semgrep before the Go gate"];
+  assert.deepEqual(check([install, gate]), []);
+  assert.deepEqual(check([gate]), refused);
+  assert.deepEqual(check([gate, install]), refused);
+  assert.deepEqual(check([{ ...install, run: install.run.replace("--no-deps ", "") }, gate]), refused);
+  assert.deepEqual(check([{ ...install, if: "false" }, gate]), refused);
+  assert.deepEqual(check([install]), ["workflow.yml: job release must run the Go gate"]);
 });
 
 test("scientific workflows must provision the fixture-locked Python and NumPy runtime", () => {

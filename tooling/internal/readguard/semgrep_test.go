@@ -1,4 +1,4 @@
-//go:build linux || readguard_semgrep
+//go:build readguard_semgrep
 
 package readguard
 
@@ -16,8 +16,33 @@ import (
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
-// lint:go opts in on every platform. Linux CI also installs Semgrep
-// for the ordinary Go suite, which additionally runs the planted fixtures.
+// The Semgrep on PATH must be the locked release, since another version can
+// report different findings than CI.
+func TestSemgrepMatchesLock(t *testing.T) {
+	lock, err := boundedfile.Read("../../.semgrep/requirements.txt", boundedfile.RepositoryFileLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := ""
+	for line := range strings.Lines(string(lock)) {
+		if version, ok := strings.CutPrefix(line, "semgrep=="); ok {
+			want = strings.TrimSuffix(strings.TrimSpace(version), " \\")
+		}
+	}
+	if want == "" {
+		t.Fatal("tooling/.semgrep/requirements.txt pins no semgrep release")
+	}
+	body, err := Run(t.Context(), ".", hostTarget(), "semgrep", "--version")
+	if err != nil {
+		t.Fatalf("semgrep --version: %v", err)
+	}
+	if got := strings.TrimSpace(string(body)); got != want {
+		t.Errorf("semgrep on PATH is %q, want %q from tooling/.semgrep/requirements.txt", got, want)
+	}
+}
+
+// Only lint:go builds these tests, so the ordinary Go suite needs no
+// Semgrep. On Linux, lint:go also runs the planted fixtures.
 func TestSemgrepModule(t *testing.T) {
 	if got := semgrepFindings(t, "../../..", 0); len(got) != 0 {
 		t.Errorf("use boundedfile.Read at %v", got)

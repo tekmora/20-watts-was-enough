@@ -40,7 +40,9 @@ The complete validation gate currently binds these development tools:
 - Go 1.27.5 from `tooling/go.mod`;
 - the official Node.js 26.15.0 distribution or a pinned project container;
 - npm 12.2.2 with the committed `package-lock.json`;
-- CPython 3.15.2 with NumPy 2.5.4; and
+- CPython 3.15.2 with NumPy 2.5.4;
+- Semgrep from `tooling/.semgrep/requirements.txt`, which the Go read guard
+  runs; and
 - an OCI runtime with Docker Buildx for container changes and authoritative PDF
   generation.
 
@@ -51,6 +53,10 @@ runtime before editing:
 npm ci
 npm run validate:runtime
 python -m pip install --disable-pip-version-check --no-deps --require-hashes -r requirements-ci.txt
+python -m venv "$HOME/.cache/20w-semgrep"
+"$HOME/.cache/20w-semgrep/bin/pip" install --no-deps --require-hashes -r tooling/.semgrep/requirements.txt
+export PATH="$HOME/.cache/20w-semgrep/bin:$PATH"
+semgrep --version
 go -C tooling version
 python --version
 python -c "import numpy; print(numpy.__version__)"

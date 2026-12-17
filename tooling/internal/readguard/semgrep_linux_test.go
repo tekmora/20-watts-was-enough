@@ -1,3 +1,5 @@
+//go:build readguard_semgrep
+
 package readguard
 
 import (
@@ -22,7 +24,7 @@ func TestSemgrepReadGuard(t *testing.T) {
 		"tooling/grouped.go:5", "tooling/grouped_dot.go:5",
 		"tooling/ignore.go:5", "tooling/implicit.go:4", "tooling/internal/boundedfile/boundedfile_test.go:3",
 		"tooling/internal/testdata/loader/load.go:3", "tooling/large.go:3",
-		"tooling/other/internal/boundedfile/boundedfile.go:3", "tooling/pure.go:5",
+		"tooling/other/internal/boundedfile/boundedfile.go:3", "tooling/pure.go:5", "tooling/shadow_scope.go:9",
 		"tooling/sub/testdata/read.go:3", "tooling/testdata/read.go:3",
 		"tooling/tests/read.go:3", "tooling/value.go:3",
 	}
@@ -36,6 +38,8 @@ func writeSemgrepFixtures(t *testing.T, dir string) {
 	const plain = "package fixture\nimport \"os\"\nvar _, _ = os.ReadFile(\"path\")\n"
 	const alias = "package fixture\nimport x \"os\"\n"
 	const dot = "package fixture\nimport . \"os\"\n"
+	// A parameter or local named os hides the package in these files.
+	const shadowed = "package fixture\nimport \"os\"\nvar _ = os.ErrNotExist\n"
 	for path, source := range map[string]string{
 		"cgo.go":                              "//go:build cgo\n\n" + plain,
 		"pure.go":                             "//go:build !cgo\n\n" + plain,
@@ -64,6 +68,12 @@ func writeSemgrepFixtures(t *testing.T, dir string) {
 		"tools/go.mod":                              "module example.com/tools\n",
 		"tools/read.go":                             plain,
 		"field.go":                                  "package fixture\nfunc field(os struct{ ReadFile int }) int { return os.ReadFile }\n",
+		"shadow.go":                                 shadowed + "func shadow(os struct{ ReadFile int }) int { return os.ReadFile }\n",
+		"shadow_method.go":                          shadowed + "type T struct{}\nfunc (T) m(n int, os struct{ ReadFile int }) (int, error) { return os.ReadFile, nil }\n",
+		"shadow_local.go":                           shadowed + "func local() int {\nos := struct{ ReadFile int }{}\nreturn os.ReadFile\n}\n",
+		"shadow_var.go":                             shadowed + "func local() int {\nvar os struct{ ReadFile int }\nreturn os.ReadFile\n}\n",
+		"shadow_alias.go":                           "package fixture\nimport x \"os\"\nvar _ = x.ErrNotExist\nfunc alias(x struct{ ReadFile int }) int { return x.ReadFile }\n",
+		"shadow_scope.go":                           shadowed + "func scope() {\n{\nos := 1\n_ = os\n}\n_, _ = os.ReadFile(\"path\")\n}\n",
 		"other.go":                                  "package fixture\nimport x \"other\"\nvar _ = x.ReadFile\n",
 	} {
 		name := filepath.Join(dir, "tooling", path)
