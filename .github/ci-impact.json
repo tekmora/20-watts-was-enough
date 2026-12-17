@@ -404,8 +404,10 @@
         "LICENSE",
         "LICENSES/**",
         "LICENSING.md",
+        "REUSE.toml",
         "THIRD_PARTY_NOTICES.txt",
-        "public/**"
+        "public/**",
+        "third_party/licenses/**"
       ],
       "lanes": [
         "release",

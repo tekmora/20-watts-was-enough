@@ -356,7 +356,7 @@ func writeDependencyMetadata(stagingRoot, moduleRoot string, artifacts []Artifac
 	if len(dependencies) != 1 || dependencies[0].Path != goldmarkModule || dependencies[0].Version != goldmarkVersion {
 		return fmt.Errorf("unreviewed Go release dependency graph: %+v", dependencies)
 	}
-	licensePath := filepath.Join(filepath.Dir(moduleRoot), "LICENSES", "goldmark-MIT.txt")
+	licensePath := filepath.Join(filepath.Dir(moduleRoot), "third_party", "licenses", "goldmark-MIT.txt")
 	licenseInformation, err := os.Lstat(licensePath)
 	if err != nil || !licenseInformation.Mode().IsRegular() {
 		return errors.New("tracked Goldmark licence must be a regular file")
@@ -466,7 +466,7 @@ func goSBOMPackages(options Options, dependencies []dependency) []map[string]any
 
 func renderGoNotices(module dependency, licenseBytes []byte, digest string) []byte {
 	return []byte(fmt.Sprintf(
-		"THIRD-PARTY NOTICES — 20w native command\n\nIncluded Go module\n------------------\n- %s@%s — MIT\n- Go module checksum: %s\n- Licence source: LICENSES/goldmark-MIT.txt\n- Licence SHA-256: %s\n\n%s",
+		"THIRD-PARTY NOTICES — 20w native command\n\nIncluded Go module\n------------------\n- %s@%s — MIT\n- Go module checksum: %s\n- Licence source: third_party/licenses/goldmark-MIT.txt\n- Licence SHA-256: %s\n\n%s",
 		module.Path,
 		module.Version,
 		module.Sum,

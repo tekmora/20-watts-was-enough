@@ -7,6 +7,10 @@ material, not merely its filename extension. A file-specific copyright or
 licence notice overrides this general allocation for that file or identified
 part.
 
+[`REUSE.toml`](REUSE.toml) states the resulting licence of every tracked file
+in a form that tools can read. This page decides; where the two disagree, this
+page applies.
+
 ## Technical material: EUPL v1.2 or later
 
 Project-authored software and technical execution material is licensed under
@@ -70,12 +74,12 @@ package is bundled without a matching source offer here.
 
 Tagged native `20w` files carry a separate generated Go-module notice and SPDX
 inventory. The reviewed Goldmark MIT text is retained verbatim in
-[`LICENSES/goldmark-MIT.txt`](LICENSES/goldmark-MIT.txt); release preparation
+[`third_party/licenses/goldmark-MIT.txt`](third_party/licenses/goldmark-MIT.txt); release preparation
 fails if that text or the compiled module graph differs from the reviewed
 identity.
 
 The CLRS generator wheelhouse foundation retains the reviewed Promise 2.3 MIT
-text verbatim in [`LICENSES/promise-MIT.txt`](LICENSES/promise-MIT.txt). Its
+text verbatim in [`third_party/licenses/promise-MIT.txt`](third_party/licenses/promise-MIT.txt). Its
 source distribution and candidate wheel keep their own MIT terms; the
 foundation fails if the retained text differs from the recorded identity.
 

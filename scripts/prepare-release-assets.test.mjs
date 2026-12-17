@@ -161,6 +161,7 @@ async function createFixture(t) {
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(path.join(root, "public", "downloads"), { recursive: true });
   await mkdir(path.join(root, "LICENSES"));
+  await mkdir(path.join(root, "third_party", "licenses"), { recursive: true });
   await mkdir(path.join(root, "research", "disclosures"), { recursive: true });
   await mkdir(path.join(root, "tooling", "pdf-renderer"), { recursive: true });
 
@@ -179,6 +180,7 @@ async function createFixture(t) {
     writeFile(path.join(root, "THIRD_PARTY_NOTICES.txt"), "Notices fixture\n"),
     writeFile(path.join(root, "LICENSES", "CC-BY-SA-4.0.txt"), "CC fixture\n"),
     writeFile(path.join(root, "LICENSES", "OFL-1.1.txt"), "OFL fixture\n"),
+    writeFile(path.join(root, "third_party", "licenses", "package-MIT.txt"), "MIT fixture\n"),
     writeFile(path.join(root, disclosureRelativePath), fixtureDisclosure()),
     writeFile(path.join(root, "tooling", "pdf-renderer", "lock.json"), rendererLock),
   ]);
@@ -225,6 +227,7 @@ test("release preparation binds versions, the locked graph, licence material, no
     "LICENSING.md",
     "CC-BY-SA-4.0.txt",
     "OFL-1.1.txt",
+    "package-MIT.txt",
     disclosureAssetName,
     "THIRD_PARTY_NOTICES.txt",
     "sbom.spdx.json",
@@ -235,6 +238,8 @@ test("release preparation binds versions, the locked graph, licence material, no
     await readFile(path.join(assetsRoot, disclosureAssetName), "utf8"),
     fixtureDisclosure(),
   );
+  assert.equal(await readFile(path.join(assetsRoot, "CC-BY-SA-4.0.txt"), "utf8"), "CC fixture\n");
+  assert.equal(await readFile(path.join(assetsRoot, "package-MIT.txt"), "utf8"), "MIT fixture\n");
 
   const sbom = JSON.parse(await readFile(path.join(assetsRoot, "sbom.spdx.json"), "utf8"));
   assert.equal(sbom.spdxVersion, "SPDX-2.3");
@@ -250,6 +255,47 @@ test("release preparation binds versions, the locked graph, licence material, no
     await directorySnapshot(secondOutputRoot),
     "fixed release inputs must produce byte-identical workspaces",
   );
+});
+
+test("release preparation rejects a missing, empty, or non-flat licence folder", async (t) => {
+  for (const directory of ["LICENSES", "third_party/licenses"]) {
+    const { root } = await createFixture(t);
+    const licensesRoot = path.join(root, ...directory.split("/"));
+    await mkdir(path.join(licensesRoot, "nested"));
+    await assert.rejects(prepareReleaseAssets({ root, tag }), new RegExp(`${directory} may contain only regular files`, "u"));
+    await rm(licensesRoot, { recursive: true });
+    await assert.rejects(prepareReleaseAssets({ root, tag }), { code: "ENOENT" });
+    await mkdir(licensesRoot);
+    await assert.rejects(prepareReleaseAssets({ root, tag }), new RegExp(`${directory} must contain at least one`, "u"));
+  }
+});
+
+test("release preparation rejects licence texts whose file names collide", async (t) => {
+  const { root } = await createFixture(t);
+  await writeFile(path.join(root, "third_party", "licenses", "ofl-1.1.txt"), "other text\n");
+  await assert.rejects(prepareReleaseAssets({ root, tag }), /unique without case distinctions/u);
+});
+
+test("release preparation bounds the licence texts by count and by their total size", async (t) => {
+  const { root } = await createFixture(t);
+  const licensesRoot = path.join(root, "third_party", "licenses");
+  const outputRoot = path.join(root, "build", "release");
+  const filler = path.join(licensesRoot, "filler.txt");
+  const fixtureBytes = "CC fixture\nOFL fixture\nMIT fixture\n".length;
+  await writeFile(filler, "x");
+  await truncate(filler, 4 * 1024 * 1024 - fixtureBytes);
+  await writeFile(path.join(licensesRoot, "zero.txt"), "");
+  await prepareReleaseAssets({ root, outputRoot, tag });
+  await truncate(filler, 4 * 1024 * 1024 - fixtureBytes + 1);
+  await assert.rejects(prepareReleaseAssets({ root, tag }), /exceeds the \d+-byte limit/u);
+  await rm(path.join(licensesRoot, "zero.txt"));
+
+  await rm(filler);
+  const extra = (index) => path.join(licensesRoot, `extra-${index}.txt`);
+  await Promise.all(Array.from({ length: 63 }, (_, index) => writeFile(extra(index), "x")));
+  await prepareReleaseAssets({ root, outputRoot: path.join(root, "build", "full"), tag });
+  await writeFile(extra(63), "x");
+  await assert.rejects(prepareReleaseAssets({ root, tag }), /third_party\/licenses exceeds the 64-file limit/u);
 });
 
 test("release preparation ingests additional binary assets into deterministic checksums", async (t) => {
@@ -503,6 +549,8 @@ test("checksum verification detects post-packaging asset tampering", async (t) =
     verifyReleaseChecksums(assetsRoot),
     /checksum mismatch: research-output-disclosure-v0\.1\.0\.md/u,
   );
+  await appendFile(path.join(assetsRoot, "package-MIT.txt"), "tampered\n");
+  await assert.rejects(verifyReleaseChecksums(assetsRoot), /checksum mismatch: package-MIT\.txt/u);
 });
 
 test("SPDX generation rejects an unlocked graph or invalid timestamp", () => {

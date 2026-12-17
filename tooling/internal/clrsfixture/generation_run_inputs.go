@@ -86,7 +86,7 @@ func loadGenerationRunInputs(ctx context.Context, options GeneratorFixtureRunOpt
 		"upstream.json": trackedSourcePath, "contract.json": trackedGenerationPath,
 		"lock-input.json": trackedLockInputPath, "image-contract.json": trackedImageContractPath,
 		"pyproject.toml": trackedGeneratorProjectPath, "uv.lock": trackedGeneratorDependencyLockPath,
-		"wheelhouse.json": trackedGeneratorWheelhousePath, "promise-MIT.txt": "LICENSES/promise-MIT.txt",
+		"wheelhouse.json": trackedGeneratorWheelhousePath, "promise-MIT.txt": "third_party/licenses/promise-MIT.txt",
 		"pdf-renderer-lock.json": inputs.authority.image.Builder.AuthorityPath,
 	} {
 		body, err := readGeneratorFileWithInterlock(options.RepositoryRoot, path, 16<<20, ctx.Err)
