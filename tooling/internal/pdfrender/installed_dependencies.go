@@ -198,7 +198,7 @@ func validateBundledDependency(lock dependencyLock, relative string) error {
 	return nil
 }
 
-func sortedDependencyKeys(packages map[string]json.RawMessage) []string {
+func sortedDependencyKeys[T any](packages map[string]T) []string {
 	keys := make([]string, 0, len(packages))
 	for key := range packages {
 		keys = append(keys, key)
@@ -247,6 +247,7 @@ type rendererPackage struct {
 	optionalMissing bool
 	dependents      int
 	dependencies    []*rendererPackage
+	children        []*rendererPackage
 }
 
 type rendererGraph map[string]*rendererPackage
@@ -289,7 +290,6 @@ func buildRendererGraph(declared dependencyLock, actual map[string]bool, paths [
 		packages[relative] = &rendererPackage{}
 	}
 	var excluded []*rendererPackage
-	// Sorted lock paths put containing packages before their nested children.
 	for _, relative := range paths {
 		var metadata rendererPackageMetadata
 		if err := json.Unmarshal(declared.Packages[relative], &metadata); err != nil {
@@ -297,10 +297,11 @@ func buildRendererGraph(declared dependencyLock, actual map[string]bool, paths [
 		}
 		pkg := packages[relative]
 		pkg.optionalMissing = metadata.Optional && !actual[relative]
-		if relative != "" && packages.platformExcluded(relative, metadata) {
+		if relative != "" && metadata.platformExcluded() {
 			pkg.excluded = true
 			excluded = append(excluded, pkg)
 		}
+		packages.linkParent(relative)
 		packages.linkDependencies(relative, metadata.Dependencies)
 		packages.linkDependencies(relative, metadata.OptionalDependencies)
 		// npm does not automatically install optional peers.
@@ -315,9 +316,20 @@ func buildRendererGraph(declared dependencyLock, actual map[string]bool, paths [
 	return packages, nil
 }
 
+// Link only the nearest locked ancestor. Containment does not count as a
+// dependency, and an intermediate directory may have no lock entry.
+func (packages rendererGraph) linkParent(relative string) {
+	for parent := dependencyParent(relative); parent != ""; parent = dependencyParent(parent) {
+		if pkg := packages[parent]; pkg != nil {
+			pkg.children = append(pkg.children, packages[relative])
+			return
+		}
+	}
+}
+
 func (packages rendererGraph) linkDependencies(relative string, dependencies map[string]string) {
 	pkg := packages[relative]
-	for name := range dependencies {
+	for _, name := range sortedDependencyKeys(dependencies) {
 		if dep := packages.resolve(relative, name); dep != nil {
 			pkg.dependencies = append(pkg.dependencies, dep)
 			dep.dependents++
@@ -325,35 +337,34 @@ func (packages rendererGraph) linkDependencies(relative string, dependencies map
 	}
 }
 
-// Each of readLock's bounded paths enters the queue at most once. Only losing
-// the last dependent excludes an optional package, so cycles and unreferenced
-// entries stay required.
+// Each locked path enters the queue at most once. Nested packages inherit
+// exclusions unconditionally. Other optional packages must lose their last
+// dependent, so cycles and unreferenced entries stay required.
 func propagateRendererExclusions(queue []*rendererPackage) {
+	exclude := func(pkg *rendererPackage) {
+		if !pkg.excluded {
+			pkg.excluded = true
+			queue = append(queue, pkg)
+		}
+	}
 	for i := 0; i < len(queue); i++ {
+		for _, child := range queue[i].children {
+			exclude(child)
+		}
 		for _, dep := range queue[i].dependencies {
 			dep.dependents--
-			if dep.dependents == 0 && dep.optionalMissing && !dep.excluded {
-				dep.excluded = true
-				queue = append(queue, dep)
+			if dep.dependents == 0 && dep.optionalMissing {
+				exclude(dep)
 			}
 		}
 	}
 }
 
-// Bundled and nested children inherit their containing package's platform exclusions.
-func (packages rendererGraph) platformExcluded(relative string, metadata rendererPackageMetadata) bool {
+func (metadata rendererPackageMetadata) platformExcluded() bool {
 	target := strings.Split(rendererDependencyPlatform, "/")
-	if !admitsDependencyTarget(metadata.OS, target[0]) ||
+	return !admitsDependencyTarget(metadata.OS, target[0]) ||
 		!admitsDependencyTarget(metadata.CPU, target[1]) ||
-		!admitsDependencyTarget(metadata.Libc, target[2]) {
-		return true
-	}
-	for parent := dependencyParent(relative); parent != ""; parent = dependencyParent(parent) {
-		if pkg := packages[parent]; pkg != nil {
-			return pkg.excluded
-		}
-	}
-	return false
+		!admitsDependencyTarget(metadata.Libc, target[2])
 }
 
 func (packages rendererGraph) resolve(relative, name string) *rendererPackage {

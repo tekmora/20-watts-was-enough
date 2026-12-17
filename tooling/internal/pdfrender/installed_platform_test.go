@@ -21,6 +21,11 @@ func addPlatformDependency(t *testing.T, root, relative string, constraints map[
 	for key, value := range constraints {
 		entry[key] = value
 	}
+	addLockPackage(t, root, relative, entry, installed)
+}
+
+func addLockPackage(t *testing.T, root, relative string, entry map[string]any, installed bool) {
+	t.Helper()
 	for _, file := range []string{"package-lock.json", "node_modules/.package-lock.json"} {
 		if file != "package-lock.json" && !installed {
 			continue
@@ -177,6 +182,46 @@ func TestRendererHoistedTransitiveDependencies(t *testing.T) {
 	// A root reference still resolves to the hoisted copy.
 	addPlatformDependency(t, root, "", map[string]any{"dependencies": map[string]string{"core": "1"}}, false)
 	checkMissingRendererPackages(t, root, []string{"node_modules/core"})
+}
+
+func TestRendererHoistedNestedDependencies(t *testing.T) {
+	t.Parallel()
+	const runtimePath = "node_modules/runtime"
+	const helperPath = runtimePath + "/node_modules/helper"
+	for _, tc := range []struct {
+		name   string
+		shared bool
+		deep   bool
+		want   []string
+	}{
+		{name: "excluded-bundled-child"},
+		{name: "shared-bundled-child", shared: true, want: []string{runtimePath, helperPath}},
+		{name: "two-level-nesting", deep: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeInstalledDependencyFixture(t, root)
+			deps := map[string]string{"runtime": "1"}
+			addPlatformDependency(t, root, "node_modules/wasm", map[string]any{
+				"cpu": []string{"wasm32"}, "dependencies": deps,
+			}, false)
+			addPlatformDependency(t, root, runtimePath, map[string]any{
+				"bundleDependencies": []string{"helper"},
+			}, false)
+			addLockPackage(t, root, helperPath, map[string]any{"version": "1.0.0", "inBundle": true}, false)
+			if tc.shared {
+				addPlatformDependency(t, root, linuxBindingPackage, map[string]any{"dependencies": deps}, true)
+			}
+			if tc.deep {
+				addPlatformDependency(t, root, helperPath+"/node_modules/leaf", map[string]any{
+					"optional": false, "dependencies": map[string]string{"core": "1"},
+				}, false)
+				addPlatformDependency(t, root, "node_modules/core", nil, false)
+			}
+			checkMissingRendererPackages(t, root, tc.want)
+		})
+	}
 }
 
 func TestRendererRejectsMalformedDependencyMap(t *testing.T) {
