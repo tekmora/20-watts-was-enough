@@ -193,7 +193,8 @@ function assertPreservation(error, pendingPath) {
   assert.ok(error.message.includes(pendingPath), error.message);
   assert.match(error.message, /preserve .*another runner revision/iu);
   assert.match(error.message, /resume .*revision that wrote it.*move .*out of the run directory for review/iu);
-  assert.doesNotMatch(error.message, /remove/iu);
+  // The absolute path may itself contain "remove"; only the advice text counts.
+  assert.doesNotMatch(error.message.replaceAll(pendingPath, "<pending>"), /remove/iu);
   return true;
 }
 
