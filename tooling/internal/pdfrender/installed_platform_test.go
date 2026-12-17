@@ -255,6 +255,78 @@ func TestRendererRejectsMalformedDependencyMap(t *testing.T) {
 	}
 }
 
+func TestRendererRejectsDependencyPathFromExcludedPackage(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeInstalledDependencyFixture(t, root)
+	const core = "node_modules/runtime/node_modules/core"
+	addPlatformDependency(t, root, "node_modules/runtime", nil, true)
+	addPlatformDependency(t, root, core, map[string]any{"optional": true}, false)
+	checkMissingRendererPackages(t, root, []string{core})
+
+	const excluded = "node_modules/wasm"
+	addPlatformDependency(t, root, excluded, map[string]any{
+		"cpu":          []string{"wasm32"},
+		"dependencies": map[string]string{"runtime/node_modules/core": "1"},
+	}, false)
+	_, err := inspectInstalledDependencies(context.Background(), root)
+	if err == nil || !strings.Contains(err.Error(), excluded) || !strings.Contains(err.Error(), "invalid dependency name") {
+		t.Fatalf("inspection = %v, want invalid dependency name from %s", err, excluded)
+	}
+}
+
+func TestRendererRejectsMalformedDependencyNames(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ field, name string }{
+		{"dependencies", "../x"},
+		{"optionalDependencies", "@scope"},
+		{"peerDependencies", "@scope/a/b"},
+		{"dependencies", "node_modules/x"},
+		{"dependencies", "a/b"},
+		{"dependencies", "a\\b"},
+		{"dependencies", ""},
+		{"dependencies", "@/name"},
+		{"dependencies", "@scope/"},
+		{"dependencies", "@./name"},
+		{"dependencies", "@scope/.."},
+		{"dependencies", "node_modules"},
+		{"dependencies", "@node_modules/name"},
+		{"dependencies", "@scope/node_modules"},
+		{"dependencies", ".hidden"},
+		{"dependencies", "_private"},
+		{"dependencies", "bad name"},
+		{"dependencies", "@s/" + strings.Repeat("x", 212)},
+	} {
+		t.Run(tc.field+"/"+tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeInstalledDependencyFixture(t, root)
+			entry := map[string]any{tc.field: map[string]string{tc.name: "1"}}
+			if tc.field == "peerDependencies" {
+				entry["peerDependenciesMeta"] = map[string]any{tc.name: map[string]bool{"optional": true}}
+			}
+			addPlatformDependency(t, root, linuxBindingPackage, entry, true)
+			_, err := inspectInstalledDependencies(context.Background(), root)
+			if err == nil || !strings.Contains(err.Error(), linuxBindingPackage) || !strings.Contains(err.Error(), "invalid dependency name") {
+				t.Fatalf("inspection = %v, want invalid %s name %q with package path", err, tc.field, tc.name)
+			}
+		})
+	}
+}
+
+func TestRendererAcceptsDependencyNames(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeInstalledDependencyFixture(t, root)
+	deps := map[string]string{"name": "1", "@scope/name": "1", "@s/" + strings.Repeat("x", 211): "1"}
+	addPlatformDependency(t, root, "node_modules/wasm", map[string]any{
+		"cpu": []string{"wasm32"}, "dependencies": deps,
+	}, false)
+	for name := range deps {
+		addPlatformDependency(t, root, "node_modules/"+name, nil, false)
+	}
+	checkMissingRendererPackages(t, root, nil)
+}
+
 func TestRendererOptionalDependencyCycleFailsClosed(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

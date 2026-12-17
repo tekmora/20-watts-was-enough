@@ -22,6 +22,7 @@ const (
 	maximumDependencyMetadataBytes = 32 * 1024 * 1024
 	maximumInstalledPackages       = 4096
 	maximumDependencyPathDepth     = 16
+	maximumDependencyNameBytes     = 214
 	installedDependencyTimeout     = 30 * time.Second
 )
 
@@ -302,15 +303,9 @@ func buildRendererGraph(declared dependencyLock, actual map[string]bool, paths [
 			excluded = append(excluded, pkg)
 		}
 		packages.linkParent(relative)
-		packages.linkDependencies(relative, metadata.Dependencies)
-		packages.linkDependencies(relative, metadata.OptionalDependencies)
-		// npm does not automatically install optional peers.
-		for name, peer := range metadata.PeerDependenciesMeta {
-			if peer.Optional {
-				delete(metadata.PeerDependencies, name)
-			}
+		if err := packages.linkDependencies(relative, metadata); err != nil {
+			return nil, fmt.Errorf("package-lock.json renderer metadata for %q: %w", relative, err)
 		}
-		packages.linkDependencies(relative, metadata.PeerDependencies)
 	}
 	propagateRendererExclusions(excluded)
 	return packages, nil
@@ -327,14 +322,50 @@ func (packages rendererGraph) linkParent(relative string) {
 	}
 }
 
-func (packages rendererGraph) linkDependencies(relative string, dependencies map[string]string) {
+func validateDependencyName(name string) error {
+	if len(name) > maximumDependencyNameBytes {
+		return fmt.Errorf("invalid dependency name: exceeds %d bytes", maximumDependencyNameBytes)
+	}
+	if scoped, ok := strings.CutPrefix(name, "@"); ok {
+		scope, pkg, found := strings.Cut(scoped, "/")
+		if found && validDependencySegment(scope) && validDependencySegment(pkg) {
+			return nil
+		}
+	} else if !strings.HasPrefix(name, "_") && validDependencySegment(name) {
+		return nil
+	}
+	return fmt.Errorf("invalid dependency name %q", name)
+}
+
+func validDependencySegment(segment string) bool {
+	return segment != "node_modules" && dependencyNamePattern.MatchString(segment)
+}
+
+func (packages rendererGraph) linkDependencies(relative string, metadata rendererPackageMetadata) error {
 	pkg := packages[relative]
-	for _, name := range sortedDependencyKeys(dependencies) {
-		if dep := packages.resolve(relative, name); dep != nil {
-			pkg.dependencies = append(pkg.dependencies, dep)
-			dep.dependents++
+	for _, group := range []struct {
+		names map[string]string
+		peers bool
+	}{
+		{names: metadata.Dependencies},
+		{names: metadata.OptionalDependencies},
+		{names: metadata.PeerDependencies, peers: true},
+	} {
+		for _, name := range sortedDependencyKeys(group.names) {
+			if err := validateDependencyName(name); err != nil {
+				return err
+			}
+			// npm does not automatically install optional peers.
+			if group.peers && metadata.PeerDependenciesMeta[name].Optional {
+				continue
+			}
+			if dep := packages.resolve(relative, name); dep != nil {
+				pkg.dependencies = append(pkg.dependencies, dep)
+				dep.dependents++
+			}
 		}
 	}
+	return nil
 }
 
 // Each locked path enters the queue at most once. Nested packages inherit
