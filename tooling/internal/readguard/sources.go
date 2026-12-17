@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/fileidentity"
 )
 
 type visitor func(string, []byte) error
@@ -104,19 +105,27 @@ func sourceEntries(root *os.Root, d sourceDir, remaining int) (entries []os.File
 	if !opened.IsDir() || !os.SameFile(d.info, opened) {
 		return nil, fmt.Errorf("%s: source directory changed before scan", d.path)
 	}
-	entries, err = dir.Readdir(remaining + 1)
+	listed, err := dir.ReadDir(remaining + 1)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("read source directory %s: %w", d.path, err)
 	}
-	if len(entries) > remaining {
+	if len(listed) > remaining {
 		return nil, fmt.Errorf("tooling entry limit exceeded at %s", d.path)
+	}
+	entries = make([]os.FileInfo, 0, len(listed))
+	for _, entry := range listed {
+		info, err := fileidentity.Info(entry)
+		if err != nil {
+			return nil, fmt.Errorf("inspect source entry %s: %w", filepath.Join(d.path, entry.Name()), err)
+		}
+		entries = append(entries, info)
 	}
 	slices.SortFunc(entries, func(a, b os.FileInfo) int { return strings.Compare(a.Name(), b.Name()) })
 	return entries, d.checkName(root)
 }
 
 func walkSources(dir string, moduleOnly bool, visit visitor) (err error) {
-	before, err := os.Lstat(dir)
+	before, err := fileidentity.Lstat(dir)
 	if err != nil {
 		return fmt.Errorf("inspect tooling root: %w", err)
 	}
