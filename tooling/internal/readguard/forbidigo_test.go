@@ -46,7 +46,7 @@ func TestForbidigoWindows(t *testing.T) {
 func forbidigoFindings(t *testing.T, dir string) []Target {
 	t.Helper()
 	// Resolve a native executable once before changing the build context.
-	path, err := Run(t.Context(), "../..", hostTarget(), "go", "tool", "-modfile=tools/go.mod", "-n", "golangci-lint")
+	path, err := Run(t.Context(), "../..", hostTarget(), "go", "tool", "-modfile=lint/go.mod", "-n", "golangci-lint")
 	if err != nil {
 		t.Fatalf("resolve pinned golangci-lint: %v", err)
 	}

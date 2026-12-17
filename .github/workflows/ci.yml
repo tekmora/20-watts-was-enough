@@ -226,7 +226,7 @@ jobs:
       - name: Install the pinned Go read guard
         run: |
           python -m venv "$RUNNER_TEMP/semgrep"
-          "$RUNNER_TEMP/semgrep/bin/pip" install --require-hashes -r tooling/.semgrep/requirements.txt
+          "$RUNNER_TEMP/semgrep/bin/pip" install --no-deps --require-hashes -r tooling/.semgrep/requirements.txt
           printf '%s\n' "$RUNNER_TEMP/semgrep/bin" >> "$GITHUB_PATH"
       - name: Fetch the locked CLRS retained inputs
         run: |
@@ -248,7 +248,7 @@ jobs:
       - name: Test and vet Go packages
         run: go -C tooling test -race -count=1 ./... && go -C tooling vet ./...
       - name: Require bounded Go file reads
-        run: go -C tooling test -count=1 -tags=readguard_semgrep ./internal/readguard/ && go -C tooling tool -modfile=tools/go.mod golangci-lint run --allow-serial-runners --config .golangci.yml ./...
+        run: go -C tooling test -count=1 -tags=readguard_semgrep ./internal/readguard/ && go -C tooling tool -modfile=lint/go.mod golangci-lint run --allow-serial-runners --config .golangci.yml ./...
       - name: Type-check the Windows and macOS builds
         run: |
           GOOS=windows GOARCH=amd64 go -C tooling vet ./...

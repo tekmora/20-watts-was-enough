@@ -659,7 +659,7 @@ test("the CI impact authority check runs in the aggregate gate and every impact 
 });
 
 const readGuard = "go -C tooling test -count=1 -tags=readguard_semgrep ./internal/readguard/";
-const goLint = "go -C tooling tool -modfile=tools/go.mod golangci-lint run --allow-serial-runners --config .golangci.yml ./...";
+const goLint = "go -C tooling tool -modfile=lint/go.mod golangci-lint run --allow-serial-runners --config .golangci.yml ./...";
 const narrowedGoLint = goLint.replace("./...", "./cmd/...");
 
 test("full-mode lanes cover every non-workstation check and lane-go satisfies Go tests and vet", () => {

@@ -221,7 +221,7 @@ func TestToolingDoesNotSuppressReadGuard(t *testing.T) {
 }
 
 func lintFixtures(parent context.Context, tool string) ([]byte, error) {
-	return Run(parent, "testdata", hostTarget(), "go", "tool", "-modfile=../../../tools/go.mod",
+	return Run(parent, "testdata", hostTarget(), "go", "tool", "-modfile=../../../lint/go.mod",
 		tool, "run", "--allow-serial-runners", "--config", "../../../.golangci.yml", "--output.json.path=stdout",
 		"--show-stats=false", fmt.Sprintf("--issues-exit-code=%d", findingsExit),
 		"--max-same-issues=0", "./...")
