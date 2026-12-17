@@ -395,8 +395,12 @@ async function writeJsonStable(file, value, { durable = false } = {}) {
   }
 }
 
-function pendingRecovery(pendingPath) {
+function discardPendingRecovery(pendingPath) {
   return `Inspect ${pendingPath} and remove it by hand before retrying.`;
+}
+
+function preservePendingRecovery(pendingPath) {
+  return `Preserve ${pendingPath}. It may belong to another runner revision. Resume with the revision that wrote it or move it out of the run directory for review.`;
 }
 
 async function readCanonicalJsonArtifact(file, label) {
@@ -431,7 +435,7 @@ async function withPendingHandle(handle, pendingPath, operation) {
   try {
     result = await operation(handle);
   } catch (failure) {
-    const message = `Failed to write or sync the pending file. ${pendingRecovery(pendingPath)}`;
+    const message = `Failed to write or sync the pending file. ${discardPendingRecovery(pendingPath)}`;
     const errors = [failure];
     try {
       await handle.close();
@@ -444,7 +448,7 @@ async function withPendingHandle(handle, pendingPath, operation) {
   try {
     await handle.close();
   } catch (cause) {
-    throw new Error(`Failed to close the pending file. ${pendingRecovery(pendingPath)}`, { cause });
+    throw new Error(`Failed to close the pending file. ${discardPendingRecovery(pendingPath)}`, { cause });
   }
   return result;
 }
@@ -479,11 +483,11 @@ async function reusePendingJson(pendingPath, label, body, conflict) {
       handle = await open(pendingPath, flags);
     }
   } catch (cause) {
-    throw new Error(`Failed to reopen the pending file. ${pendingRecovery(pendingPath)}`, { cause });
+    throw new Error(`Failed to reopen the pending file. ${discardPendingRecovery(pendingPath)}`, { cause });
   }
   if (!existing) {
     throw new Error(
-      `Refusing to replace non-identical ${path.basename(pendingPath)}. ${pendingRecovery(pendingPath)}`,
+      `Refusing to replace non-identical ${path.basename(pendingPath)}. ${preservePendingRecovery(pendingPath)}`,
       { cause: conflict },
     );
   }
@@ -503,25 +507,30 @@ async function writePendingJson(pendingPath, pendingLabel, body) {
     handle = await open(pendingPath, "wx");
   } catch (error) {
     if (error.code !== "EEXIST") throw error;
-    return reusePendingJson(pendingPath, pendingLabel, body, error);
+    const synced = await reusePendingJson(pendingPath, pendingLabel, body, error);
+    return { synced, created: false };
   }
-  return withPendingHandle(handle, pendingPath, async (file) => {
+  const synced = await withPendingHandle(handle, pendingPath, async (file) => {
     await file.writeFile(body, "utf8");
     await file.sync();
     return file.stat({ bigint: true });
   });
+  return { synced, created: true };
 }
 
-async function verifyPendingLink(file, pendingPath, synced) {
+async function verifyPendingLink(file, pendingPath, { synced, created }) {
+  let recovery = preservePendingRecovery;
   try {
     // Creating the link can change ctime, so compare only type and identity here.
-    for (const name of [file, pendingPath]) {
-      if (!samePendingIdentity(synced, await lstat(name, { bigint: true }))) {
-        throw new Error(`File identity changed at ${name}.`);
-      }
+    if (!samePendingIdentity(synced, await lstat(pendingPath, { bigint: true }))) {
+      throw new Error(`File identity changed at ${pendingPath}.`);
+    }
+    if (created) recovery = discardPendingRecovery;
+    if (!samePendingIdentity(synced, await lstat(file, { bigint: true }))) {
+      throw new Error(`File identity changed at ${file}.`);
     }
   } catch (cause) {
-    throw new Error(`Failed to verify publication of ${file}. ${pendingRecovery(pendingPath)}`, { cause });
+    throw new Error(`Failed to verify publication of ${file}. ${recovery(pendingPath)}`, { cause });
   }
 }
 
@@ -535,10 +544,10 @@ async function publishCanonicalJsonAtomic(file, value, label) {
   await assertSafeRepositoryPath(file, { ...fileOptions, label });
   await assertSafeRepositoryPath(pendingPath, { ...fileOptions, label: pendingLabel });
   const body = `${canonicalize(value)}\n`;
-  const synced = await writePendingJson(pendingPath, pendingLabel, body);
+  const pending = await writePendingJson(pendingPath, pendingLabel, body);
   try {
     await link(pendingPath, file);
-    await verifyPendingLink(file, pendingPath, synced);
+    await verifyPendingLink(file, pendingPath, pending);
   } catch (error) {
     if (error.code !== "EEXIST") throw error;
     await assertSafeRepositoryPath(file, { finalType: "file", label });
@@ -978,16 +987,21 @@ async function assertNoEvaluatorStateForBoundaryAbstention(directory) {
 }
 
 async function readPendingAbstention(pendingPath, context) {
+  let pending;
   try {
-    const pending = await readCanonicalJsonArtifact(
+    pending = await readCanonicalJsonArtifact(
       pendingPath,
       "Fixture 026 RSD-T02 pending boundary abstention",
     );
-    validateFixture026RsdT02BoundaryAbstention(pending.document, context);
-    return pending;
   } catch (cause) {
-    throw new Error(`${cause.message} ${pendingRecovery(pendingPath)}`, { cause });
+    throw new Error(`${cause.message} ${discardPendingRecovery(pendingPath)}`, { cause });
   }
+  try {
+    validateFixture026RsdT02BoundaryAbstention(pending.document, context);
+  } catch (cause) {
+    throw new Error(`${cause.message} ${preservePendingRecovery(pendingPath)}`, { cause });
+  }
+  return pending;
 }
 
 async function readBoundaryAbstentionState({ directory, identity, inputs, units }) {
@@ -1015,7 +1029,7 @@ async function readBoundaryAbstentionState({ directory, identity, inputs, units 
     validateFixture026RsdT02BoundaryAbstention(existing.document, { identity, inputs, units });
     if (pending && canonicalize(pending.document) !== canonicalize(existing.document)) {
       throw new Error(
-        `Fixture 026 RSD-T02 pending boundary abstention differs from the durable artifact. ${pendingRecovery(pendingPath)}`,
+        `Fixture 026 RSD-T02 pending boundary abstention differs from the durable artifact. ${preservePendingRecovery(pendingPath)}`,
       );
     }
   }

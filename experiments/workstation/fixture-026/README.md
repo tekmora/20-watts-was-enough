@@ -309,9 +309,13 @@ synchronization and atomic publication remain enforced. A repeated invocation
 revalidates and replays the exact artifact; replacement, disappearance,
 mutation or coexistence with evaluator-bearing state fails closed.
 
-If a write or sync fails during publication, the runner leaves `FILE.pending`
-in place and gives its full path in the error. Inspect the file and remove it
-by hand before retrying. Issue #597 tracks automatic cleanup.
+If the runner fails to write or sync `FILE.pending`, it leaves the file in
+place and reports its full path. Inspect the file and remove it by hand
+before retrying. Issue #597 tracks automatic cleanup.
+
+Keep any complete pending record that the runner cannot validate for this
+run or that differs from the durable artifact, as another runner revision
+may need it for replay.
 
 The active policy computation no longer relies on the parent process's
 statically imported policy helpers: it loads a checked-in content-addressed
