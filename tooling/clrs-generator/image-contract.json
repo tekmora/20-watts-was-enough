@@ -37,7 +37,7 @@
     "dockerfile_path": "tooling/clrs-generator/Dockerfile",
     "dockerfile_sha256": "",
     "wheelhouse_manifest_path": "tooling/clrs-generator/wheelhouse.json",
-    "wheelhouse_manifest_sha256": "8db0ce2a32d5fad36ae1f5883bc01665077ed5a8b8618147a6a44832794df527",
+    "wheelhouse_manifest_sha256": "d1aa8d96260ed632dd5f54147a56cc4acfe17c87c796480c15f736cd183e1481",
     "context_sha256": "",
     "install_network": "none"
   },

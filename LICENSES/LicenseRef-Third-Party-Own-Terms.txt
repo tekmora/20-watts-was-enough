@@ -1,0 +1,13 @@
+Third-party material under its own terms
+
+Files with this tag are third-party material, or records of it, that this
+repository does not relicense. The tag grants nothing. LICENSING.md, section
+"Material not relicensed by this repository", sets this boundary.
+
+The terms of each file are the ones recorded beside it:
+
+- sources/: sources/README.md and, for the classification extracts,
+  sources/taxonomies/2026-08-25/README.md. The DFG classification labels are
+  held under the DFG scientific-redistribution terms recorded there.
+- tooling/pdf-tools/notices/: the Poppler and Xpdf notices themselves.
+- THIRD_PARTY_NOTICES.txt: the licence texts it reproduces.

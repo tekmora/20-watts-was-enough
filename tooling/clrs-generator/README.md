@@ -53,7 +53,7 @@ the controller, validator and fixture-import boundary.
   The reviewed executable procedure and admitted reproduction receipt remain
   explicitly missing; the candidate command below does not change those
   authority fields. The Promise MIT text is retained at
-  [`LICENSES/promise-MIT.txt`](../../LICENSES/promise-MIT.txt); the manifest
+  [`third_party/licenses/promise-MIT.txt`](../../third_party/licenses/promise-MIT.txt); the manifest
   binds its source and built-wheel paths, hash and size. The complete selected
   set is 825,757,190 bytes; those bytes remain ignored build inputs rather than
   Git content.

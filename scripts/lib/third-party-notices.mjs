@@ -10,15 +10,15 @@ import { readStableOpenedFileSync } from "./opened-file.mjs";
 const LICENSE_FILE = /^(?:licen[cs]e|copying|notice)(?:[._-].*)?$/iu;
 const LICENSE_OVERRIDES = Object.freeze({
   "fastdom@1.0.12": {
-    path: "LICENSES/fastdom-MIT.txt",
+    path: "third_party/licenses/fastdom-MIT.txt",
     source: "fastdom 1.0.12 npm package README licence section",
   },
   "rehype-katex@7.0.1": {
-    path: "LICENSES/remark-math-MIT.txt",
+    path: "third_party/licenses/remark-math-MIT.txt",
     source: "remarkjs/remark-math tag rehype-katex@7.0.1, root license",
   },
   "remark-math@6.0.0": {
-    path: "LICENSES/remark-math-MIT.txt",
+    path: "third_party/licenses/remark-math-MIT.txt",
     source: "remarkjs/remark-math upstream root license shared by the package",
   },
 });
