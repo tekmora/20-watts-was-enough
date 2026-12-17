@@ -1270,8 +1270,9 @@ const readGuardInstallCommand = [
   "printf '%s\\n' \"$RUNNER_TEMP/semgrep/bin\" >> \"$GITHUB_PATH\"",
 ].join("\n");
 
-// The Linux Go tests and lint:go run Semgrep, so a job running them without
-// the locked install fails, or passes with an unpinned Semgrep from PATH.
+// lint:go runs Semgrep, so a job running it without the locked install
+// fails, or passes with an unpinned Semgrep from PATH. isGateStep may match
+// several steps; the install must precede the first of them.
 export function validateReadGuardSemgrepWorkflowObject(workflow, jobName, isGateStep, relativePath = "workflow.yml") {
   const steps = workflow?.jobs?.[jobName]?.steps;
   const gateIndex = Array.isArray(steps) ? steps.findIndex(isGateStep) : -1;
@@ -1287,6 +1288,17 @@ export function validateReadGuardSemgrepWorkflowObject(workflow, jobName, isGate
     return [`${relativePath}: job ${jobName} must install the hash-locked Semgrep before the Go gate`];
   }
   return [];
+}
+
+// The Go lane runs the race tests and the read guard; the install must come
+// before whichever of them runs first.
+export function validateCiGoLaneSemgrepWorkflowObject(workflow, relativePath = ".github/workflows/ci.yml") {
+  return validateReadGuardSemgrepWorkflowObject(
+    workflow,
+    "lane-go",
+    (step) => [goRaceTestCommand, goLintCommand].includes(step?.run?.trim()),
+    relativePath,
+  );
 }
 
 export function validateGoGateScriptObject(scripts, relativePath = "package.json") {
@@ -5489,12 +5501,7 @@ function validateCiWorkflowPolicy(workflow, relativePath, lock, findings) {
   findings.push(...validateCiCodeShapeResetWorkflowObject(workflow, relativePath));
   findings.push(...validateCiNativeReleaseWorkflowObject(workflow, relativePath));
   findings.push(...validateCiGoRaceAndPlatformWorkflowObject(workflow, relativePath));
-  findings.push(...validateReadGuardSemgrepWorkflowObject(
-    workflow,
-    "lane-go",
-    (step) => step?.run?.trim() === goRaceTestCommand,
-    relativePath,
-  ));
+  findings.push(...validateCiGoLaneSemgrepWorkflowObject(workflow, relativePath));
   findings.push(...validateResearchLanePythonWorkflowObject(workflow, relativePath));
   findings.push(...validateScientificRuntimeWorkflowObject(
     workflow,

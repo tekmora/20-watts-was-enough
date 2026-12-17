@@ -71,6 +71,7 @@ import {
   validateFullCiFanOutCoverageObject,
   validateGoGateScriptObject,
   validateReadGuardSemgrepWorkflowObject,
+  validateCiGoLaneSemgrepWorkflowObject,
   validateGoCodeQlWorkflowObject,
   validateGoRuntimeWorkflowObject,
   validateIssueConfig,
@@ -1332,6 +1333,22 @@ test("jobs that run the Go gate install the hash-locked Semgrep first", () => {
   assert.deepEqual(check([{ ...install, run: install.run.replace("--no-deps ", "") }, gate]), refused);
   assert.deepEqual(check([{ ...install, if: "false" }, gate]), refused);
   assert.deepEqual(check([install]), ["workflow.yml: job release must run the Go gate"]);
+});
+
+test("the Go lane installs Semgrep before both its race tests and its read guard", () => {
+  const ci = workflow("ci");
+  const steps = ci.jobs["lane-go"].steps;
+  const install = steps.findIndex((step) => step?.name === "Install the pinned Go read guard");
+  const lint = steps.findIndex((step) => step?.name === "Require bounded Go file reads");
+  assert.ok(install >= 0 && lint > install);
+  assert.deepEqual(validateCiGoLaneSemgrepWorkflowObject(ci), []);
+  const reordered = structuredClone(ci);
+  const moved = reordered.jobs["lane-go"].steps;
+  const [lintStep] = moved.splice(lint, 1);
+  moved.splice(install, 0, lintStep);
+  assert.deepEqual(validateCiGoLaneSemgrepWorkflowObject(reordered), [
+    ".github/workflows/ci.yml: job lane-go must install the hash-locked Semgrep before the Go gate",
+  ]);
 });
 
 test("scientific workflows must provision the fixture-locked Python and NumPy runtime", () => {

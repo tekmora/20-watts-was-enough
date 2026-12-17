@@ -10,7 +10,7 @@ rules:
           - pattern-inside: |
               import "os"
               ...
-          # A parameter or local named os hides the package.
+          # A parameter, receiver, named result or local named os hides the package.
           - pattern-not-inside: |
               func $F(..., os $T, ...) $R { ... }
           - pattern-not-inside: |
@@ -19,6 +19,22 @@ rules:
               func ($RECV) $F(..., os $T, ...) $R { ... }
           - pattern-not-inside: |
               func ($RECV) $F(..., os $T, ...) { ... }
+          - pattern-not-inside: |
+              func (os $T) $F(...) $R { ... }
+          - pattern-not-inside: |
+              func (os $T) $F(...) { ... }
+          - pattern-not-inside: |
+              func $F(...) (os $T) { ... }
+          - pattern-not-inside: |
+              func $F(...) (..., os $T, ...) { ... }
+          - pattern-not-inside: |
+              func ($RECV) $F(...) (os $T) { ... }
+          - pattern-not-inside: |
+              func ($RECV) $F(...) (..., os $T, ...) { ... }
+          - pattern-not-inside: |
+              func(..., os $T, ...) $R { ... }
+          - pattern-not-inside: |
+              func(..., os $T, ...) { ... }
           - pattern-not-inside: |
               os := $X
               ...
@@ -30,7 +46,7 @@ rules:
           - pattern-inside: |
               import $OS "os"
               ...
-          # A parameter or local named $OS hides the package.
+          # A parameter, receiver, named result or local named $OS hides the package.
           - pattern-not-inside: |
               func $F(..., $OS $T, ...) $R { ... }
           - pattern-not-inside: |
@@ -39,6 +55,22 @@ rules:
               func ($RECV) $F(..., $OS $T, ...) $R { ... }
           - pattern-not-inside: |
               func ($RECV) $F(..., $OS $T, ...) { ... }
+          - pattern-not-inside: |
+              func ($OS $T) $F(...) $R { ... }
+          - pattern-not-inside: |
+              func ($OS $T) $F(...) { ... }
+          - pattern-not-inside: |
+              func $F(...) ($OS $T) { ... }
+          - pattern-not-inside: |
+              func $F(...) (..., $OS $T, ...) { ... }
+          - pattern-not-inside: |
+              func ($RECV) $F(...) ($OS $T) { ... }
+          - pattern-not-inside: |
+              func ($RECV) $F(...) (..., $OS $T, ...) { ... }
+          - pattern-not-inside: |
+              func(..., $OS $T, ...) $R { ... }
+          - pattern-not-inside: |
+              func(..., $OS $T, ...) { ... }
           - pattern-not-inside: |
               $OS := $X
               ...

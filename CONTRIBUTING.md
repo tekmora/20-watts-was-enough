@@ -55,7 +55,9 @@ npm run validate:runtime
 python -m pip install --disable-pip-version-check --no-deps --require-hashes -r requirements-ci.txt
 python -m venv "$HOME/.cache/20w-semgrep"
 "$HOME/.cache/20w-semgrep/bin/pip" install --no-deps --require-hashes -r tooling/.semgrep/requirements.txt
-export PATH="$HOME/.cache/20w-semgrep/bin:$PATH"
+mkdir -p "$HOME/.cache/20w-semgrep-bin"
+ln -sf "$HOME/.cache/20w-semgrep/bin/semgrep" "$HOME/.cache/20w-semgrep-bin/semgrep"
+export PATH="$HOME/.cache/20w-semgrep-bin:$PATH"
 semgrep --version
 go -C tooling version
 python --version
