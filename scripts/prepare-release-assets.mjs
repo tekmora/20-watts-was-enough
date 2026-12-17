@@ -553,17 +553,16 @@ async function readLicenseTexts(root, directory, bytesByPath, usedBytes) {
   const initialSnapshot = await directorySnapshot(licensesRoot, directory);
   invariant(initialSnapshot.entries.length > 0, `${directory} must contain at least one licence text`);
   invariant(
-    initialSnapshot.entries.every((entry) => entry.regular),
-    `${directory} may contain only regular files for release packaging`,
-  );
-  invariant(
     initialSnapshot.entries.length <= maximumLicenseTextCount,
     `${directory} exceeds the ${maximumLicenseTextCount}-file limit`,
+  );
+  invariant(
+    initialSnapshot.entries.every((entry) => entry.regular),
+    `${directory} may contain only regular files for release packaging`,
   );
   let totalBytes = usedBytes;
   for (const entry of initialSnapshot.entries) {
     const relativePath = `${directory}/${entry.name}`;
-    invariant(totalBytes < maximumLicenseTextBytes, `Licence texts exceed the ${maximumLicenseTextBytes}-byte aggregate limit`);
     const bytes = await readRegularFile(root, relativePath, maximumLicenseTextBytes - totalBytes);
     totalBytes += bytes.byteLength;
     bytesByPath.set(relativePath, bytes);

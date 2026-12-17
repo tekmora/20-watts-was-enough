@@ -284,9 +284,11 @@ test("release preparation bounds the licence texts by count and by their total s
   const fixtureBytes = "CC fixture\nOFL fixture\nMIT fixture\n".length;
   await writeFile(filler, "x");
   await truncate(filler, 4 * 1024 * 1024 - fixtureBytes);
+  await writeFile(path.join(licensesRoot, "zero.txt"), "");
   await prepareReleaseAssets({ root, outputRoot, tag });
   await truncate(filler, 4 * 1024 * 1024 - fixtureBytes + 1);
-  await assert.rejects(prepareReleaseAssets({ root, tag }), /exceeds? the \d+-byte/u);
+  await assert.rejects(prepareReleaseAssets({ root, tag }), /exceeds the \d+-byte limit/u);
+  await rm(path.join(licensesRoot, "zero.txt"));
 
   await rm(filler);
   const extra = (index) => path.join(licensesRoot, `extra-${index}.txt`);
