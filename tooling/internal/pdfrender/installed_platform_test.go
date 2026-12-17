@@ -109,6 +109,7 @@ func TestRendererHoistedDependencies(t *testing.T) {
 		{"shared-dependency", true, "dependencies", []string{runtimePath}},
 		{"shared-optional", true, "optionalDependencies", []string{runtimePath}},
 		{"shared-peer", true, "peerDependencies", []string{runtimePath}},
+		{"non-root-dev", true, "devDependencies", nil},
 		{"non-optional", false, "", []string{runtimePath}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -125,6 +126,33 @@ func TestRendererHoistedDependencies(t *testing.T) {
 			}
 			checkMissingRendererPackages(t, root, tc.want)
 		})
+	}
+}
+
+func TestRendererHoistedRootDevDependency(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeInstalledDependencyFixture(t, root)
+	deps := map[string]string{"core": "1"}
+	addPlatformDependency(t, root, "node_modules/wasm", map[string]any{
+		"cpu": []string{"wasm32"}, "dependencies": deps,
+	}, false)
+	addPlatformDependency(t, root, "node_modules/core", nil, false)
+	addLockPackage(t, root, "", map[string]any{}, false)
+	checkMissingRendererPackages(t, root, nil)
+
+	addLockPackage(t, root, "", map[string]any{"devDependencies": deps}, false)
+	checkMissingRendererPackages(t, root, []string{"node_modules/core"})
+}
+
+func TestRendererRejectsMalformedRootDevDependencyName(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeInstalledDependencyFixture(t, root)
+	addLockPackage(t, root, "", map[string]any{"devDependencies": map[string]string{"../core": "1"}}, false)
+	_, err := inspectInstalledDependencies(context.Background(), root)
+	if err == nil || !strings.Contains(err.Error(), `renderer metadata for "": invalid dependency name "../core"`) {
+		t.Fatalf("inspection = %v, want invalid root devDependency name", err)
 	}
 }
 

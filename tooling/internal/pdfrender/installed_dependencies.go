@@ -236,6 +236,7 @@ type rendererPackageMetadata struct {
 	Libc                 []string          `json:"libc"`
 	Optional             bool              `json:"optional"`
 	Dependencies         map[string]string `json:"dependencies"`
+	DevDependencies      map[string]string `json:"devDependencies"`
 	OptionalDependencies map[string]string `json:"optionalDependencies"`
 	PeerDependencies     map[string]string `json:"peerDependencies"`
 	PeerDependenciesMeta map[string]struct {
@@ -343,11 +344,16 @@ func validDependencySegment(segment string) bool {
 
 func (packages rendererGraph) linkDependencies(relative string, metadata rendererPackageMetadata) error {
 	pkg := packages[relative]
+	// The renderer's npm ci installs devDependencies only for the lock root.
+	if relative != "" {
+		metadata.DevDependencies = nil
+	}
 	for _, group := range []struct {
 		names map[string]string
 		peers bool
 	}{
 		{names: metadata.Dependencies},
+		{names: metadata.DevDependencies},
 		{names: metadata.OptionalDependencies},
 		{names: metadata.PeerDependencies, peers: true},
 	} {

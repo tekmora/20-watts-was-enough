@@ -27,7 +27,7 @@ ENV EXPERIMENT_ARTIFACT="${EXPERIMENT_ARTIFACT}" \
 # The pinned base also ships libc6 and libc-bin 2.41-12+deb13u4 with CVE-2026-136270;
 # reject versions below trixie-security's 2.41-12+deb13u6 the same way.
 # The pinned base ships login.defs and passwd 1:4.17.4-2 with CVE-2026-150246.
-# Reject versions below trixie-security's 1:4.17.5-0+deb13u1.
+# Require 1:4.17.5-0+deb13u1 (first published in trixie-security) or later.
 RUN set -eu; \
     apt-get update -qq; \
     apt-get install -y --no-install-recommends zlib1g libzstd1 libssl3t64 openssl-provider-legacy libc6 libc-bin login.defs passwd; \
