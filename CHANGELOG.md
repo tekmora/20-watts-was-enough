@@ -10,7 +10,7 @@ the exact diff; this file records why the project changed.
 - Declare the copyright and licence of every file in `REUSE.toml`, following
   the split in `LICENSING.md`. The licence texts of four redistributed
   packages move unchanged from `LICENSES/` to `third_party/licenses/`, and
-  releases ship both folders. The dated skip of the `reuse-lint`
+  release assets include the texts of both folders under their file names. The dated skip of the `reuse-lint`
   pre-commit job is removed, so the job runs on every commit.
 
 - Add the F-009 T4 (E-ACOUSTIC-04) public-development smoke harness: a

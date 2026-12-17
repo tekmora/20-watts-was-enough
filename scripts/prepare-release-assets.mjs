@@ -540,7 +540,8 @@ export async function verifyReleaseChecksums(assetsRoot) {
 }
 
 // LICENSES/ holds the texts REUSE.toml names; third_party/licenses/ holds the
-// byte-exact notices of packages the project redistributes. Releases ship both.
+// byte-exact notices of packages the project redistributes. Release assets
+// are flat, so the texts of both folders ship under their unique file names.
 const licenseTextDirectories = ["LICENSES", "third_party/licenses"];
 
 async function readLicenseTexts(root, directory, bytesByPath) {
