@@ -1,10 +1,12 @@
 # Candidate 001 cluster-placement development harness
 
-This slice implements the A0 infrastructure for the
+This directory holds the measurement harness and the scheduling arms for the
 [pre-registered cluster-placement track](../../candidates/001-adaptive-topology.md#cluster-placement-track).
 Candidate 001 is the protocol's stable identifier for adaptive topology.
-A0 uses stock kube-scheduler with its default profile. A1–A4 and A3f have no
-implementation here; the A3 constants are frozen configuration for a later slice.
+Arm A0 is the stock kube-scheduler with its default profile. Arms A1 to A4, the
+frozen-weights ablation A3f and two development-only A4 ablations are Go programs
+in [`arms/`](arms/), which run as out-of-tree schedulers inside the same VM.
+Smoke and calibration run A0 only; development blocks run every arm.
 Every output carries `NO_RESULT`. The [execution manifest](../manifests/candidate-001.json)
 records `scaffold` readiness because smoke requires an Incus VM. Unit tests exercise fake transports and
 fake subprocesses; they do not demonstrate that a VM run succeeds.

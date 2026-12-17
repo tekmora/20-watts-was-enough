@@ -60,7 +60,7 @@ energy comparison, or claim-promotion evidence.
 
 | Artifact | Entry point | Authority |
 | --- | --- | --- |
-| [Candidate 001](candidate-001/README.md) | `node experiments/workstation/candidate-001/vm-run.mjs --profile smoke --out <new-directory>` | A0 development infrastructure; `NO_RESULT`; no smoke manifest or workstation-readiness claim |
+| [Candidate 001](candidate-001/README.md) | `node experiments/workstation/candidate-001/vm-run.mjs --profile smoke --out <new-directory>` | Placement harness with arms A0 to A4 in development; `NO_RESULT`; no smoke manifest or workstation-readiness claim |
 
 Candidate 001 freezes the cluster-placement workload and execution bounds,
 provides calibration and stock-scheduler VM orchestration, and keeps confirmation
