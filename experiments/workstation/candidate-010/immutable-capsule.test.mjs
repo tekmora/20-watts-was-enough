@@ -246,20 +246,6 @@ test("a wide directory closes at the first excess entry without reading the rest
   }
 });
 
-function mockModeChange(t, implementation) {
-  const change = t.mock.fn(implementation);
-  t.mock.method(fs, "chmod", change);
-  if (process.platform !== "win32") {
-    const open = fs.open;
-    t.mock.method(fs, "open", async (name, ...args) => {
-      const handle = await open(name, ...args);
-      handle.chmod = (mode) => change(name, mode);
-      return handle;
-    });
-  }
-  return change;
-}
-
 test("seal preserves every mode when a later subtree exceeds the walk limit", async (t) => {
   const capsule = await smallCapsuleModule();
   const value = await fixture();
@@ -271,7 +257,7 @@ test("seal preserves every mode when a later subtree exceeds the walk limit", as
   let root;
   let before;
   try {
-    const changeMode = mockModeChange(t, async () => assert.fail("unexpected chmod"));
+    const changeMode = t.mock.method(fs, "chmod");
     t.mock.method(fs, "opendir", async (directory) => {
       if (directory === root && !before) {
         // The pre-seal inventory fit. Visit candidate/ before the oversized scripts/.
@@ -321,124 +307,13 @@ test("destroy preserves every sealed mode when the walk exceeds its limit", asyn
   }
 });
 
-// Intercept the first mode operation on the file, after the directory walk.
-// The path hook also exercises the original implementation and regressions to it.
-function swapOnModeChange(t, swap, afterStat) {
-  const { open, chmod: changeMode } = fs;
-  const isTarget = (name) => name.endsWith(path.sep + sourcePaths[0]);
-  t.mock.method(fs, "chmod", async (name, mode) => {
-    if (isTarget(name)) await swap(name);
-    return changeMode(name, mode);
-  });
-  t.mock.method(fs, "open", async (name, flags, ...args) => {
-    if (!isTarget(name) || typeof flags !== "number") return open(name, flags, ...args);
-    if (!afterStat) await swap(name);
-    const handle = await open(name, flags, ...args);
-    if (afterStat) {
-      const stat = handle.stat.bind(handle);
-      handle.stat = async (options) => {
-        const identity = await stat(options);
-        await swap(name);
-        return identity;
-      };
-    }
-    return handle;
-  });
-  syncBuiltinESMExports();
-}
-
-function assertModeRefusal(result, target, parent) {
-  assert.ok(result instanceof Error);
-  const refusal = result instanceof AggregateError ? result.cause : result;
-  assert.match(refusal.message, /identity changed/);
-  assert.ok(refusal.message.includes(target));
-  if (!parent) assert.equal(refusal.cause.code, "ELOOP");
-}
-
-async function assertOpenedMode(result, displaced, operation) {
-  const mode = (await fs.stat(displaced)).mode & 0o777;
-  if (operation === "destroy") {
-    assert.equal(result, true);
-    assert.equal(mode, 0o600);
-  } else {
-    // The post-seal inventory sees the replacement after the original was sealed.
-    assert.ok(result.cause.message.endsWith(`symbolic link or reparse point: ${sourcePaths[0]}`));
-    assert.equal(mode, 0o444);
-  }
-}
-
-async function checkModeSwap(t, operation, parent, afterStat = false) {
-  const value = await fixture();
-  const outside = path.join(value.capsuleParent, "outside", path.basename(sourcePaths[0]));
-  const displaced = path.join(value.capsuleParent, "displaced");
-  const build = () => buildImmutableExecutionCapsule({ ...value, sourcePaths: [sourcePaths[0]] });
-  let target;
-  try {
-    const descriptor = operation === "destroy" ? await build() : null;
-    await mkdir(path.dirname(outside));
-    await writeFile(outside, "outside");
-    await chmod(outside, 0o700);
-    const before = (await fs.stat(outside)).mode;
-    swapOnModeChange(t, async (name) => {
-      if (target) return;
-      target = name;
-      const entry = parent ? path.dirname(name) : name;
-      await fs.rename(entry, displaced);
-      await symlink(parent ? path.dirname(outside) : outside, entry);
-    }, afterStat);
-    const result = await (descriptor ? destroyImmutableExecutionCapsule(descriptor) : build())
-      .catch((error) => error);
-    assert.ok(target, "the swap must run");
-    assert.equal((await fs.stat(outside)).mode, before, "outside file mode changed");
-    if (afterStat) await assertOpenedMode(result, displaced, operation);
-    else assertModeRefusal(result, target, parent);
-  } finally {
-    t.mock.restoreAll();
-    syncBuiltinESMExports();
-    if (target && operation === "seal") {
-      // Even a regressed seal can leave read-only directories behind.
-      await chmod(path.dirname(path.dirname(target)), 0o700);
-      await chmod(parent ? path.dirname(outside) : path.dirname(target), 0o700);
-    }
-    await cleanupFixture(value);
-  }
-}
-
-for (const operation of ["seal", "destroy"]) {
-  for (const entry of ["file", "parent"]) {
-    test(`${operation} refuses a ${entry} symlink swap before open`, { skip: process.platform === "win32" },
-      (t) => checkModeSwap(t, operation, entry === "parent"));
-  }
-  test(`${operation} chmod stays on the opened file after a symlink swap following stat`,
-    { skip: process.platform === "win32" }, (t) => checkModeSwap(t, operation, false, true));
-}
-
-test("seal records ordinary chmod failures in file then directory order", async (t) => {
-  const value = await fixture();
-  let descriptor;
-  try {
-    mockModeChange(t, async () => { throw Object.assign(new Error("chmod failed"), { code: "EIO" }); });
-    syncBuiltinESMExports();
-    descriptor = await buildImmutableExecutionCapsule({ ...value, sourcePaths: [sourcePaths[0]] });
-    assert.equal(descriptor.read_only.all_requests_succeeded, false);
-    assert.deepEqual(descriptor.read_only.failures, [sourcePaths[0], "candidate", ""].map(
-      (name) => `${path.join(descriptor.capsule_root, name)}:EIO`,
-    ));
-  } finally {
-    t.mock.restoreAll();
-    syncBuiltinESMExports();
-    if (descriptor) await destroyImmutableExecutionCapsule(descriptor);
-    await cleanupFixture(value);
-  }
-});
-
 test("failed build leaves the capsule on disk after a cleanup I/O error", async (t) => {
   const value = await fixture();
   const primary = new Error("write failed");
   const failure = Object.assign(new Error("chmod failed"), { code: "EIO" });
   try {
     t.mock.method(fs, "writeFile", async () => { throw primary; });
-    mockModeChange(t, async () => { throw failure; });
+    t.mock.method(fs, "chmod", async () => { throw failure; });
     const remove = t.mock.method(fs, "rm");
     syncBuiltinESMExports();
     await assert.rejects(buildImmutableExecutionCapsule({ ...value, sourcePaths }), (error) => {
@@ -799,7 +674,7 @@ test("capsule construction reports removal failure and ignores ENOENT only once 
       throw removal;
     });
     await assert.rejects(build(), (error) => error === primary);
-    mockModeChange(t, async () => { throw removal; });
+    t.mock.method(fs, "chmod", async () => { throw removal; });
     syncBuiltinESMExports();
     await assert.rejects(build(), cleanupFailed);
     assert.equal(remove.mock.callCount(), 3);
@@ -965,6 +840,21 @@ test("capsule verification refuses byte mutation and destroy remains contained a
     );
     assert.equal(await destroyImmutableExecutionCapsule(descriptor), true);
     assert.equal(await destroyImmutableExecutionCapsule(descriptor), false);
+    await assert.rejects(access(descriptor.capsule_root), (error) => error.code === "ENOENT");
+    descriptor = null;
+  } finally {
+    if (descriptor) await destroyImmutableExecutionCapsule(descriptor);
+    await cleanupFixture(value);
+  }
+});
+
+test("destroy removes a capsule that holds an owner mode-000 file", { skip: process.platform === "win32" }, async () => {
+  const value = await fixture();
+  let descriptor;
+  try {
+    descriptor = await buildImmutableExecutionCapsule({ ...value, sourcePaths, candidateDirectory: "candidate" });
+    await chmod(path.join(descriptor.capsule_root, "candidate", "entry.mjs"), 0o000);
+    assert.equal(await destroyImmutableExecutionCapsule(descriptor), true);
     await assert.rejects(access(descriptor.capsule_root), (error) => error.code === "ENOENT");
     descriptor = null;
   } finally {

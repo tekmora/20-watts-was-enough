@@ -2,11 +2,9 @@ import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import {
   chmod,
-  constants,
   lstat,
   mkdir,
   mkdtemp,
-  open,
   opendir,
   realpath,
   rm,
@@ -27,6 +25,10 @@ const MAXIMUM_CANONICAL_VALUES = 5 + 4 * MAXIMUM_CAPSULE_ENTRIES;
 const CAPSULE_PREFIX = "candidate-010-capsule-";
 
 export const IMMUTABLE_CAPSULE_VERSION = "candidate-010-immutable-capsule-v1";
+// The walks are bounded, but modes change by path after the walk: a concurrent
+// writer inside the capsule directory can still redirect a mode change or a
+// removal (link or inode swap between walk and use). That writer is outside
+// these limits; closing it needs traversal by directory handle.
 export const IMMUTABLE_CAPSULE_LIMITS = Object.freeze({
   execution_authority: "none",
   dependencies_included: false,
@@ -35,8 +37,8 @@ export const IMMUTABLE_CAPSULE_LIMITS = Object.freeze({
   statement: "This capsule freezes committed repository bytes only; it does not execute Candidate code or establish a malicious-host boundary.",
 });
 
-function refuse(reason, cause) {
-  throw new Error(`Refusing immutable capsule: ${reason}`, cause ? { cause } : undefined);
+function refuse(reason) {
+  throw new Error(`Refusing immutable capsule: ${reason}`);
 }
 
 function sha256(body) {
@@ -256,21 +258,12 @@ class CapsuleWalkLimitError extends Error {
   }
 }
 
-function operationAndCloseError(absolute, primary, closeError) {
+function directoryReadError(directory, readError, closeError) {
   return new AggregateError(
-    [primary, closeError],
-    `${primary.message}. Closing ${absolute} failed: ${closeError.message}`,
-    { cause: primary },
+    [readError, closeError],
+    `${readError.message}. Closing ${directory} failed: ${closeError.message}`,
+    { cause: readError },
   );
-}
-
-async function closeHandle(handle, absolute, primary) {
-  try {
-    await handle.close();
-  } catch (closeError) {
-    if (!primary) throw closeError;
-    throw operationAndCloseError(absolute, primary, closeError);
-  }
 }
 
 async function directoryFrame(directory, prefix, walk) {
@@ -284,7 +277,11 @@ async function directoryFrame(directory, prefix, walk) {
       entries.push(entry);
     }
   } catch (readError) {
-    await closeHandle(listing, directory, readError);
+    try {
+      await listing.close();
+    } catch (closeError) {
+      throw directoryReadError(directory, readError, closeError);
+    }
     throw readError;
   }
   await listing.close();
@@ -351,80 +348,23 @@ async function inventory(capsuleRoot) {
   });
 }
 
-async function modeTarget(absolute, directory) {
-  // Windows retains path-based chmod and the walk's reparse-point checks.
-  if (process.platform === "win32") return { absolute };
-  const named = await lstat(absolute, { bigint: true });
-  if (directory ? !named.isDirectory() : !named.isFile()) {
-    refuse(`entry type changed during capsule walk: ${absolute}`);
-  }
-  return { absolute, directory, dev: named.dev, ino: named.ino };
-}
-
-async function modeTargets(capsuleRoot, sealing) {
-  const directories = [await modeTarget(capsuleRoot, true)];
-  const files = [];
-  for await (const { entry, absolute } of capsuleEntries(capsuleRoot)) {
-    if (entry.isSymbolicLink()) {
-      refuse(sealing ? "cannot seal a capsule containing symbolic links or reparse points"
-        : "destroy refuses a capsule containing symbolic links or reparse points");
-    }
-    if (entry.isDirectory()) directories.push(await modeTarget(absolute, true));
-    else if (entry.isFile()) files.push(await modeTarget(absolute, false));
-    else refuse(sealing ? "cannot seal a capsule containing unsupported filesystem entries"
-      : "destroy refuses unsupported capsule entries");
-  }
-  return { directories, files };
-}
-
-async function openModeTarget({ absolute, directory }) {
-  // A file replaced by a FIFO must not block open before we can check its identity.
-  const flags = constants.O_RDONLY | constants.O_NOFOLLOW
-    | (directory ? constants.O_DIRECTORY : constants.O_NONBLOCK);
-  try {
-    return await open(absolute, flags);
-  } catch (error) {
-    if (error.code === "ELOOP" || error.code === "ENOTDIR") {
-      refuse(`entry identity changed before chmod: ${absolute}`, error);
-    }
-    throw error;
-  }
-}
-
-async function verifyModeTarget(handle, target) {
-  const opened = await handle.stat({ bigint: true });
-  if (opened.dev !== target.dev || opened.ino !== target.ino
-    || (target.directory ? !opened.isDirectory() : !opened.isFile())) {
-    refuse(`entry identity changed before chmod: ${target.absolute}`);
-  }
-}
-
-async function changeMode(target, mode, failures) {
-  const { absolute } = target;
-  const handle = process.platform === "win32" ? null : await openModeTarget(target);
-  let primary;
-  try {
-    if (handle) await verifyModeTarget(handle, target);
-    const request = handle ? handle.chmod(mode) : chmod(absolute, mode);
-    await request.catch((error) => {
-      if (!failures) throw error;
-      primary = error;
-      failures.push(`${absolute}:${error.code ?? error.message}`);
-    });
-  } catch (error) {
-    primary = error;
-    throw error;
-  } finally {
-    if (handle) await closeHandle(handle, absolute, primary);
-  }
-}
-
 async function makeReadOnly(capsuleRoot) {
   const failures = [];
-  const { directories, files } = await modeTargets(capsuleRoot, true);
-  for (const file of files) await changeMode(file, 0o444, failures);
-  directories.sort((left, right) => right.absolute.length - left.absolute.length);
-  for (const directory of directories) await changeMode(directory, 0o555, failures);
+  const directories = [capsuleRoot];
+  const files = [];
+  for await (const { entry, absolute } of capsuleEntries(capsuleRoot)) {
+    if (entry.isSymbolicLink()) refuse("cannot seal a capsule containing symbolic links or reparse points");
+    if (entry.isDirectory()) directories.push(absolute);
+    else if (entry.isFile()) files.push(absolute);
+    else refuse("cannot seal a capsule containing unsupported filesystem entries");
+  }
+  for (const file of files) {
+    await chmod(file, 0o444).catch((error) => failures.push(`${file}:${error.code ?? error.message}`));
+  }
+  directories.sort((left, right) => right.length - left.length);
+  for (const directory of directories) {
+    await chmod(directory, 0o555).catch((error) => failures.push(`${directory}:${error.code ?? error.message}`));
+  }
   return Object.freeze({
     requested: true,
     practical_only: true,
@@ -434,9 +374,16 @@ async function makeReadOnly(capsuleRoot) {
 }
 
 async function makeWritableForRemoval(capsuleRoot) {
-  const { directories, files } = await modeTargets(capsuleRoot, false);
-  for (const directory of directories) await changeMode(directory, 0o700);
-  for (const file of files) await changeMode(file, 0o600);
+  const directories = [capsuleRoot];
+  const files = [];
+  for await (const { entry, absolute } of capsuleEntries(capsuleRoot)) {
+    if (entry.isSymbolicLink()) refuse("destroy refuses a capsule containing symbolic links or reparse points");
+    if (entry.isDirectory()) directories.push(absolute);
+    else if (entry.isFile()) files.push(absolute);
+    else refuse("destroy refuses unsupported capsule entries");
+  }
+  for (const directory of directories) await chmod(directory, 0o700);
+  for (const file of files) await chmod(file, 0o600);
 }
 
 function validateDescriptor(descriptor) {
