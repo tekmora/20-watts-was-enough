@@ -285,6 +285,7 @@
         "tooling/internal/secretscan/**",
         "tooling/internal/soak/**",
         "tooling/internal/vulnscan/**",
+        "tooling/lint/**",
         "tooling/tools/**"
       ],
       "lanes": [

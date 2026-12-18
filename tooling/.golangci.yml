@@ -1,0 +1,23 @@
+version: "2"
+
+run:
+  timeout: 2m
+  relative-path-mode: gomod
+  tests: true
+
+linters:
+  default: none
+  enable: [forbidigo]
+  settings:
+    forbidigo:
+      analyze-types: true
+      exclude-godoc-examples: false
+      forbid:
+        - pattern: '^os\.ReadFile$'
+          pkg: '^os$'
+          msg: use boundedfile.Read
+  exclusions:
+    generated: disable
+    rules:
+      - path: '^internal/boundedfile/boundedfile\.go$'
+        linters: [forbidigo]

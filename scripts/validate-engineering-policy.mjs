@@ -1256,15 +1256,57 @@ export function validateCiNativeReleaseWorkflowObject(
 // Windows and macOS sources compile nowhere else (decision 0037 keeps the
 // Windows implementation authoritative).
 const goRaceTestCommand = "go -C tooling test -race -count=1 ./... && go -C tooling vet ./...";
+const goLintCommand = "go -C tooling test -count=1 -tags=readguard_semgrep ./internal/readguard/ && go -C tooling tool -modfile=lint/go.mod golangci-lint run --allow-serial-runners --config .golangci.yml ./...";
 const goCrossPlatformVetStep = "Type-check the Windows and macOS builds";
 const goCrossPlatformVetCommand = [
   "GOOS=windows GOARCH=amd64 go -C tooling vet ./...",
   "GOOS=darwin GOARCH=arm64 go -C tooling vet ./...",
 ].join("\n");
 
+const readGuardInstallStep = "Install the pinned Go read guard";
+const readGuardInstallCommand = [
+  'python -m venv "$RUNNER_TEMP/semgrep"',
+  '"$RUNNER_TEMP/semgrep/bin/pip" install --no-deps --require-hashes -r tooling/.semgrep/requirements.txt',
+  "printf '%s\\n' \"$RUNNER_TEMP/semgrep/bin\" >> \"$GITHUB_PATH\"",
+].join("\n");
+
+// lint:go runs Semgrep, so a job running it without the locked install
+// fails, or passes with an unpinned Semgrep from PATH. isGateStep may match
+// several steps; the install must precede the first of them.
+export function validateReadGuardSemgrepWorkflowObject(workflow, jobName, isGateStep, relativePath = "workflow.yml") {
+  const steps = workflow?.jobs?.[jobName]?.steps;
+  const gateIndex = Array.isArray(steps) ? steps.findIndex(isGateStep) : -1;
+  const installIndex = Array.isArray(steps)
+    ? unconditionalStepIndex(steps, (step) => (
+      step?.name === readGuardInstallStep && step?.run?.trim() === readGuardInstallCommand
+    ))
+    : -1;
+  if (gateIndex < 0) {
+    return [`${relativePath}: job ${jobName} must run the Go gate`];
+  }
+  if (installIndex < 0 || installIndex > gateIndex) {
+    return [`${relativePath}: job ${jobName} must install the hash-locked Semgrep before the Go gate`];
+  }
+  return [];
+}
+
+// The Go lane runs the race tests and the read guard; the install must come
+// before whichever of them runs first.
+export function validateCiGoLaneSemgrepWorkflowObject(workflow, relativePath = ".github/workflows/ci.yml") {
+  return validateReadGuardSemgrepWorkflowObject(
+    workflow,
+    "lane-go",
+    (step) => [goRaceTestCommand, goLintCommand].includes(step?.run?.trim()),
+    relativePath,
+  );
+}
+
 export function validateGoGateScriptObject(scripts, relativePath = "package.json") {
   if (scripts?.["test:go"] !== goRaceTestCommand) {
     return [`${relativePath}: test:go must run the complete tooling test gate under the race detector and vet, bypassing the test cache with -count=1`];
+  }
+  if (scripts?.["lint:go"] !== goLintCommand) {
+    return [`${relativePath}: lint:go must run the pinned read guard over the tooling module`];
   }
   return [];
 }
@@ -4286,7 +4328,7 @@ function workstationShardCommand(files) {
 }
 
 const aggregateTestScripts = Object.freeze([
-  "test:go", "validate:tooling", "validate:policy", "validate:topics", "validate:impact", "test:runtime", "test:policy",
+  "test:go", "lint:go", "validate:tooling", "validate:policy", "validate:topics", "validate:impact", "test:runtime", "test:policy",
   "test:release", "check:code-shape", "test:code-shape", "check:prose", "test:prose",
   "typecheck", "lint", "test:site-unit", "test:site-browser", "validate:translations", "test:translations",
   "validate:docs", "test:sources", "validate:coverage", "validate:plots", "validate:mechanism-index", "test:mechanism-index",
@@ -4595,9 +4637,9 @@ function validatePackageScripts(manifest, relativePath) {
   findings.push(...validateToolingValidationScript(scripts["validate:tooling"], relativePath));
   if (
     typeof scripts.test !== "string"
-    || !scripts.test.startsWith("npm run test:go && npm run validate:tooling && ")
+    || !scripts.test.startsWith("npm run test:go && npm run lint:go && npm run validate:tooling && ")
   ) {
-    findings.push(`${relativePath}: the aggregate test gate must begin with Go tests and real catalogue validation`);
+    findings.push(`${relativePath}: the aggregate test gate must begin with Go tests, the read guard and real catalogue validation`);
   }
   if (scripts.pretest !== "npm run validate:runtime") {
     findings.push(`${relativePath}: pretest must fail fast on the exact Node runtime policy`);
@@ -4678,13 +4720,11 @@ export function validateFullCiFanOutCoverageObject(
 
   const goJob = workflow?.jobs?.["lane-go"];
   const goSteps = Array.isArray(goJob?.steps) ? goJob.steps : [];
-  const hasGoTestStep = continueOnErrorIsDisabled(goJob)
-    && unconditionalStepIndex(
-      goSteps,
-      (step) => step?.run?.trim() === goRaceTestCommand,
-    ) >= 0;
-  if (hasGoTestStep) {
-    coveredEntries.add("npm run test:go");
+  for (const [script, command] of [["test:go", goRaceTestCommand], ["lint:go", goLintCommand]]) {
+    if (continueOnErrorIsDisabled(goJob)
+      && unconditionalStepIndex(goSteps, (step) => step?.run?.trim() === command) >= 0) {
+      coveredEntries.add(`npm run ${script}`);
+    }
   }
 
   const fullEntries = String(scripts["check:full-without-workstation"] ?? "")
@@ -5445,6 +5485,12 @@ function validateReleaseWorkflowPolicy(workflow, relativePath, lock, findings) {
   ));
   findings.push(...validateJavaScriptRuntimeWorkflowObject(workflow, "release", relativePath));
   findings.push(...validateGoRuntimeWorkflowObject(workflow, "release", relativePath));
+  findings.push(...validateReadGuardSemgrepWorkflowObject(
+    workflow,
+    "release",
+    (step) => step?.run?.trim() === "npm run check",
+    relativePath,
+  ));
   findings.push(...validatePDFRendererReproducibilityWorkflowObject(workflow, relativePath));
 }
 
@@ -5455,6 +5501,7 @@ function validateCiWorkflowPolicy(workflow, relativePath, lock, findings) {
   findings.push(...validateCiCodeShapeResetWorkflowObject(workflow, relativePath));
   findings.push(...validateCiNativeReleaseWorkflowObject(workflow, relativePath));
   findings.push(...validateCiGoRaceAndPlatformWorkflowObject(workflow, relativePath));
+  findings.push(...validateCiGoLaneSemgrepWorkflowObject(workflow, relativePath));
   findings.push(...validateResearchLanePythonWorkflowObject(workflow, relativePath));
   findings.push(...validateScientificRuntimeWorkflowObject(
     workflow,

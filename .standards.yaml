@@ -108,12 +108,6 @@ overrides:
 # Dated exceptions (one rule, one path, one reason, one end date each). An
 # expired entry fails like a missing one. Decision 0095, point 9.
 exceptions:
-  - rule: "declared-linters"
-    tool: "semgrep"
-    category: "A"
-    entered: "2026-10-13"
-    reason: "codeql.yml runs the security-extended and security-and-quality queries on the JavaScript, TypeScript and Go code; a semgrep job needs a pinned rule set and a planted-finding proof, which is a unit of its own; category A, interval 90 days from the 2026-10-13 entry"
-    expires: "2027-01-11"
   - rule: "job-timeout"
     path: ".github/workflows/praetor-api.yml"
     category: "C"

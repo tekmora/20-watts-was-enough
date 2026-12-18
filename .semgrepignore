@@ -1,0 +1,2 @@
+# Use tooling/.semgrepignore for the Go guard. Semgrep's built-in ignores
+# would otherwise drop Go tests from scans rooted at this Git repository.
