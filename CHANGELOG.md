@@ -46,6 +46,12 @@ the exact diff; this file records why the project changed.
 
 ### Changed
 
+- Run the npm suite once in `make test`: `npm run check` only runs `npm test`,
+  so the generated recipe ran every step twice. The pinned Praetor engine
+  renders the Makefile without the alias; a policy test now refuses a second
+  run and a `check` script that does more than the alias. This updates item 1
+  of [Decision 0138](decisions/0138-drop-the-declared-verify-skip.md).
+
 - The tooling module reads files through one size-limited reader,
   `tooling/internal/boundedfile`, instead of `os.ReadFile`, in tests too.
 

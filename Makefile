@@ -21,7 +21,6 @@ audit:
 	@$(PRAETORCTL) audit
 
 test: build
-	@exec 'npm' 'run' 'check'
 	@exec 'npm' 'run' 'test'
 
 build:
