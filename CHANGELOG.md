@@ -150,6 +150,14 @@ the exact diff; this file records why the project changed.
 
 ### Security
 
+- Semgrep moves from 1.183.0 to 1.189.0 for the Go read guard. 1.189.0
+  allows OpenTelemetry 1.45, so the lock moves the whole OpenTelemetry
+  family from 1.37.0 to 1.45.3 (GHSA-mf5v-w3w3-f6cg and GHSA-xcq7-p3pf-p88h,
+  both fixed in `opentelemetry-api` 1.45.2). Raising `opentelemetry-api`
+  alone breaks Semgrep, which needs matching OpenTelemetry packages.
+  Semgrep still pins `wcmatch` to 8.x, so an override keeps the fixed 11.2
+  (GHSA-53pm-wgxf-c6qf) next to the existing `mcp` override.
+
 - Fixture 007 and Fixture 019 fail to build if either `login.defs` or
   `passwd` is older than 1:4.17.5-0+deb13u1, the fixed version first published
   in trixie-security. CI's Trivy scan reported CVE-2026-150246 (HIGH) in
