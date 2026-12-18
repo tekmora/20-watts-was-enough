@@ -5440,11 +5440,30 @@ test("lint refuses the three rules ESLint 10 adds to its recommended set", async
   assert.deepEqual(await ruleIds(fixed), []);
 });
 
+// Returns the prerequisites and recipe lines of one Makefile rule.
+function makeRule(makefile, target) {
+  const lines = makefile.split("\n");
+  const start = lines.findIndex((line) => line.startsWith(`${target}:`));
+  assert.ok(start >= 0, `Makefile has no ${target} rule`);
+  const recipe = [];
+  for (let index = start + 1; index < lines.length && lines[index].startsWith("\t"); index += 1) {
+    recipe.push(lines[index].slice(1));
+  }
+  return { prerequisites: lines[start].slice(target.length + 1).trim().split(/\s+/u).filter(Boolean), recipe };
+}
+
 test("verify-all runs the npm scripts directly", () => {
   const makefile = readFileSync("Makefile", "utf8");
-  for (const name of ["check", "test", "build"]) {
-    assert.match(makefile, new RegExp(`^\\t@exec 'npm' 'run' '${name}'$`, "mu"), name);
-  }
+  assert.deepEqual(makeRule(makefile, "test"), { prerequisites: ["build"], recipe: ["@exec 'npm' 'run' 'test'"] });
+  assert.deepEqual(makeRule(makefile, "build"), { prerequisites: [], recipe: ["@exec 'npm' 'run' 'build'"] });
+  // No other recipe line may start the suite again, in any spelling.
+  const npmLines = makefile.split("\n").filter((line) => line.startsWith("\t") && /\bnpm\b/u.test(line));
+  assert.deepEqual(npmLines, ["\t@exec 'npm' 'run' 'test'", "\t@exec 'npm' 'run' 'build'"], "each suite runs once");
+  // The engine leaves check out only because it is an alias of test; a
+  // precheck or postcheck hook would run with check but not with test.
+  const scripts = JSON.parse(readFileSync("package.json", "utf8")).scripts;
+  assert.equal(scripts.check, "npm test");
+  assert.deepEqual(Object.keys(scripts).filter((name) => /^(pre|post)check$/u.test(name)), []);
   assert.doesNotMatch(makefile, /declared-verify/u);
   assert.equal(existsSync("scripts/declared-verify-npm.mjs"), false);
 });
