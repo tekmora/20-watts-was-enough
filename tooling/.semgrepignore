@@ -1,0 +1,6 @@
+# Include Go tests even when Semgrep's default ignores would skip them.
+!**/*.go
+/internal/boundedfile/boundedfile.go
+# Nested module (issue 603).
+/tools/
+/internal/readguard/testdata/

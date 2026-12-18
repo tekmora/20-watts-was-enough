@@ -70,6 +70,8 @@ import {
   validateFundingConfig,
   validateFullCiFanOutCoverageObject,
   validateGoGateScriptObject,
+  validateReadGuardSemgrepWorkflowObject,
+  validateCiGoLaneSemgrepWorkflowObject,
   validateGoCodeQlWorkflowObject,
   validateGoRuntimeWorkflowObject,
   validateIssueConfig,
@@ -658,6 +660,10 @@ test("the CI impact authority check runs in the aggregate gate and every impact 
   assert.equal(validateImpactAuthorityScriptsObject({}).length, 2);
 });
 
+const readGuard = "go -C tooling test -count=1 -tags=readguard_semgrep ./internal/readguard/";
+const goLint = "go -C tooling tool -modfile=lint/go.mod golangci-lint run --allow-serial-runners --config .golangci.yml ./...";
+const narrowedGoLint = goLint.replace("./...", "./cmd/...");
+
 test("full-mode lanes cover every non-workstation check and lane-go satisfies Go tests and vet", () => {
   const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   const validCi = workflow("ci");
@@ -678,6 +684,29 @@ test("full-mode lanes cover every non-workstation check and lane-go satisfies Go
   );
   assert.deepEqual(validateFullCiFanOutCoverageObject(manifest, droppedTestGo), [
     "package.json: full-mode lanes drop npm run test:go from check:full-without-workstation",
+  ]);
+
+  const skippedReadGuard = structuredClone(validCi);
+  skippedReadGuard.jobs["lane-go"].steps.find(
+    (step) => step.run === manifest.scripts["lint:go"],
+  ).if = "false";
+  assert.deepEqual(validateFullCiFanOutCoverageObject(manifest, skippedReadGuard), [
+    "package.json: full-mode lanes drop npm run lint:go from check:full-without-workstation",
+  ]);
+
+  const narrowedReadGuard = structuredClone(validCi);
+  const guard = narrowedReadGuard.jobs["lane-go"].steps.find(
+    (step) => step.name === "Require bounded Go file reads",
+  );
+  assert.equal(guard.run, manifest.scripts["lint:go"]);
+  guard.run = guard.run.replace(goLint, narrowedGoLint);
+  assert.deepEqual(validateFullCiFanOutCoverageObject(manifest, narrowedReadGuard), [
+    "package.json: full-mode lanes drop npm run lint:go from check:full-without-workstation",
+  ]);
+
+  guard.run = manifest.scripts["lint:go"].replace(" -tags=readguard_semgrep", "");
+  assert.deepEqual(validateFullCiFanOutCoverageObject(manifest, narrowedReadGuard), [
+    "package.json: full-mode lanes drop npm run lint:go from check:full-without-workstation",
   ]);
 
   const detachedLane = structuredClone(validCi);
@@ -1282,6 +1311,43 @@ test("workflow validation accepts only the reviewed action digests", () => {
   stale.jobs.check.steps[0].uses = "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803";
   assert.deepEqual(validateWorkflowObject(stale), [
     "workflow.yml: root.jobs.check.steps[0].uses must use the approved actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 pin; got actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+  ]);
+});
+
+test("jobs that run the Go gate install the hash-locked Semgrep first", () => {
+  const install = {
+    name: "Install the pinned Go read guard",
+    run: [
+      'python -m venv "$RUNNER_TEMP/semgrep"',
+      '"$RUNNER_TEMP/semgrep/bin/pip" install --no-deps --require-hashes -r tooling/.semgrep/requirements.txt',
+      "printf '%s\\n' \"$RUNNER_TEMP/semgrep/bin\" >> \"$GITHUB_PATH\"",
+    ].join("\n"),
+  };
+  const gate = { run: "npm run check" };
+  const isGate = (step) => step?.run === "npm run check";
+  const check = (steps) => validateReadGuardSemgrepWorkflowObject({ jobs: { release: { steps } } }, "release", isGate);
+  const refused = ["workflow.yml: job release must install the hash-locked Semgrep before the Go gate"];
+  assert.deepEqual(check([install, gate]), []);
+  assert.deepEqual(check([gate]), refused);
+  assert.deepEqual(check([gate, install]), refused);
+  assert.deepEqual(check([{ ...install, run: install.run.replace("--no-deps ", "") }, gate]), refused);
+  assert.deepEqual(check([{ ...install, if: "false" }, gate]), refused);
+  assert.deepEqual(check([install]), ["workflow.yml: job release must run the Go gate"]);
+});
+
+test("the Go lane installs Semgrep before both its race tests and its read guard", () => {
+  const ci = workflow("ci");
+  const steps = ci.jobs["lane-go"].steps;
+  const install = steps.findIndex((step) => step?.name === "Install the pinned Go read guard");
+  const lint = steps.findIndex((step) => step?.name === "Require bounded Go file reads");
+  assert.ok(install >= 0 && lint > install);
+  assert.deepEqual(validateCiGoLaneSemgrepWorkflowObject(ci), []);
+  const reordered = structuredClone(ci);
+  const moved = reordered.jobs["lane-go"].steps;
+  const [lintStep] = moved.splice(lint, 1);
+  moved.splice(install, 0, lintStep);
+  assert.deepEqual(validateCiGoLaneSemgrepWorkflowObject(reordered), [
+    ".github/workflows/ci.yml: job lane-go must install the hash-locked Semgrep before the Go gate",
   ]);
 });
 
@@ -1968,9 +2034,28 @@ test("CI builds and executes the native release binary in the Go lane", () => {
   assert.deepEqual(validateCiNativeReleaseWorkflowObject(beforeFuzz), [finding("lane-go")]);
 });
 
-test("Go gates run under the race detector and type-check the Windows and macOS builds", () => {
+test("the read guard requires suppression tests, a source scan and typed module lint", () => {
   const scripts = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts;
   assert.deepEqual(validateGoGateScriptObject(scripts), []);
+  const commands = scripts["lint:go"].split(" && ");
+  const finding = "package.json: lint:go must run the pinned read guard over the tooling module";
+  assert.deepEqual(commands, [readGuard, goLint]);
+  for (const mutation of [
+    goLint,
+    readGuard,
+    [readGuard, narrowedGoLint].join(" && "),
+    commands.join(" && ").replace(" -tags=readguard_semgrep", ""),
+    commands.join(" && ").replace("test -count=1", "test -run=^$"),
+  ]) {
+    assert.deepEqual(validateGoGateScriptObject({
+      ...scripts,
+      "lint:go": mutation,
+    }), [finding]);
+  }
+});
+
+test("Go gates run under the race detector and type-check the Windows and macOS builds", () => {
+  const scripts = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts;
   assert.deepEqual(validateGoGateScriptObject({
     ...scripts,
     "test:go": "go -C tooling test ./... && go -C tooling vet ./...",

@@ -148,4 +148,8 @@ func TestToolsModulePinsGitleaks(t *testing.T) {
 			t.Errorf("tooling/tools/go.mod lacks %q", line)
 		}
 	}
+	// Another tool here can raise a dependency that gitleaks cannot build with.
+	if got := strings.Count(string(content), "\ntool "); got != 2 {
+		t.Errorf("tooling/tools/go.mod declares %d tools, want only gitleaks and govulncheck; give other tools their own module", got)
+	}
 }

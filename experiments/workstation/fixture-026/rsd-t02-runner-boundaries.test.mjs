@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
-import {
+import { execFileSync } from "node:child_process";
+import fs, {
+  constants,
   mkdir,
   readFile,
   rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import test from "node:test";
 
@@ -161,6 +164,386 @@ test("policy-boundary failure is durably abstained before evaluator open and rep
   }
 });
 
+async function pendingFixture(t) {
+  const fixture = await temporaryOutput("fixture-026-rsd-t02-pending-");
+  t.after(() => cleanup(fixture));
+  await mkdir(fixture.output, { mode: 0o700 });
+  await fs.chmod(fixture.output, 0o700);
+  return {
+    options: { profile: "smoke", output: fixture.output, resume: true, policyTimeoutMs: 1 },
+    pendingPath: path.join(fixture.output, ARM_ABSTENTION_PENDING_FILE),
+  };
+}
+
+function assertManualRecovery(error, pendingPath) {
+  assert.ok(error.message.includes(pendingPath), error.message);
+  assert.match(error.message, /inspect .*remove .*by hand before retrying/iu);
+  return true;
+}
+
+function assertIncompleteWriteAdvice(error, pendingPath) {
+  assert.ok(error.message.includes(pendingPath), error.message);
+  assert.match(error.message, /preserve .*another runner revision/iu);
+  assert.match(error.message, /remove it only if it is an incomplete write/iu);
+  assert.doesNotMatch(error.message, /remove it by hand before retrying/iu);
+  return true;
+}
+
+function assertPreservation(error, pendingPath) {
+  assert.ok(error.message.includes(pendingPath), error.message);
+  assert.match(error.message, /preserve .*another runner revision/iu);
+  assert.match(error.message, /resume .*revision that wrote it.*move .*out of the run directory for review/iu);
+  // The absolute path may itself contain "remove"; only the advice text counts.
+  assert.doesNotMatch(error.message.replaceAll(pendingPath, "<pending>"), /remove/iu);
+  return true;
+}
+
+async function assertMockedPendingRejection(t, { options, pendingPath }, checkError, recovery = assertManualRecovery) {
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(() => executeFixture026RsdT02(options), (error) => {
+      checkError(error);
+      return recovery(error, pendingPath);
+    });
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+}
+
+async function assertPendingRejection(t, fixture, openPending, checkError, { flags = "wx", recovery } = {}) {
+  const openFile = fs.open;
+  t.mock.method(fs, "open", async (...args) => {
+    if (args[0] === fixture.pendingPath && args[1] === flags) return openPending(() => openFile(...args));
+    return openFile(...args);
+  });
+  await assertMockedPendingRejection(t, fixture, checkError, recovery);
+}
+
+test("ENOSPC leaves only the partial pending file in place until manual removal", async (t) => {
+  const fixture = await pendingFixture(t);
+  const { options, pendingPath } = fixture;
+  const failure = Object.assign(new Error("injected partial pending write"), { code: "ENOSPC" });
+  let handle;
+  await assertPendingRejection(t, fixture, async (open) => {
+    handle = await open();
+    const write = handle.writeFile.bind(handle);
+    t.mock.method(handle, "writeFile", async () => {
+      await write("{");
+      throw failure;
+    });
+    return handle;
+  }, (error) => assert.equal(error.cause, failure));
+  assert.equal(handle.fd, -1);
+  assert.deepEqual(await fs.readdir(options.output), [ARM_ABSTENTION_PENDING_FILE]);
+  assert.equal(await readFile(pendingPath, "utf8"), "{");
+
+  await assert.rejects(
+    () => executeFixture026RsdT02(options),
+    (error) => assertIncompleteWriteAdvice(error, pendingPath),
+  );
+  assert.equal(await readFile(pendingPath, "utf8"), "{");
+  await rm(pendingPath);
+  const retried = await executeFixture026RsdT02(options);
+  assertBoundaryAbstention(retried);
+  const published = await readFile(path.join(options.output, ARM_ABSTENTION_FILE), "utf8");
+  assertStoredAbstention(published, JSON.parse(published), retried);
+});
+
+test("a conflicting earlier publication survives the exclusive open", async (t) => {
+  const fixture = await pendingFixture(t);
+  const earlier = '{"earlier":true}\n';
+  await assertPendingRejection(t, fixture, async (open) => {
+    // Let another writer win after preflight but before the exclusive open.
+    await writeFile(fixture.pendingPath, earlier, { flag: "wx" });
+    return open();
+  }, (error) => {
+    assert.match(error.message, /Refusing to replace non-identical/u);
+    assert.equal(error.cause.code, "EEXIST");
+  }, { recovery: assertPreservation });
+  assert.equal(await readFile(fixture.pendingPath, "utf8"), earlier);
+});
+
+function failClose(t, handle, failure) {
+  const close = handle.close.bind(handle);
+  t.mock.method(handle, "close", async () => {
+    await close();
+    throw failure;
+  });
+}
+
+test("close failure after pending write and sync names the retained file", async (t) => {
+  const fixture = await pendingFixture(t);
+  const failure = new Error("injected pending close failure");
+  await assertPendingRejection(t, fixture, async (open) => {
+    const handle = await open();
+    failClose(t, handle, failure);
+    return handle;
+  }, (error) => assert.equal(error.cause, failure));
+  assert.deepEqual(await fs.readdir(fixture.options.output), [ARM_ABSTENTION_PENDING_FILE]);
+  const text = await readFile(fixture.pendingPath, "utf8");
+  assert.equal(text, `${canonicalize(JSON.parse(text))}\n`);
+});
+
+for (const [description, bytes, diagnostic] of [
+  ["truncated JSON", Buffer.from('{"schema":1,'), /not valid JSON/u],
+  ["invalid UTF-8", Buffer.from([0xff]), /not valid UTF-8/u],
+  ["non-canonical JSON", Buffer.from("{}"), /not canonical LF JSON/u],
+]) {
+  test(`pending ${description} permits removal only for an incomplete write`, async (t) => {
+    const { options, pendingPath } = await pendingFixture(t);
+    await writeFile(pendingPath, bytes, { flag: "wx" });
+    await assert.rejects(() => executeFixture026RsdT02(options), (error) => {
+      assert.match(error.cause.message, diagnostic);
+      return assertIncompleteWriteAdvice(error, pendingPath);
+    });
+    assert.deepEqual(await readFile(pendingPath), bytes);
+  });
+}
+
+test("schema-invalid pending abstention names the file and preserves the validator error", async (t) => {
+  const { options, pendingPath } = await pendingFixture(t);
+  await writeFile(pendingPath, "{}\n", { flag: "wx" });
+  await assert.rejects(() => executeFixture026RsdT02(options), (error) => {
+    assertPreservation(error, pendingPath);
+    assert.match(error.cause.message, /boundary abstention violates its closed contract/u);
+    return true;
+  });
+  assert.equal(await readFile(pendingPath, "utf8"), "{}\n");
+  assert.deepEqual(await fs.readdir(options.output), [ARM_ABSTENTION_PENDING_FILE]);
+});
+
+async function identicalPendingFixture(t) {
+  const fixture = await pendingFixture(t);
+  const { options, pendingPath } = fixture;
+  const published = path.join(options.output, ARM_ABSTENTION_FILE);
+  assertBoundaryAbstention(await executeFixture026RsdT02(options));
+  const original = await readFile(published);
+  await fs.rename(published, pendingPath);
+  const flags = constants.O_RDWR | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+  return { ...fixture, original, flags };
+}
+
+function revisedAbstention(original, changes) {
+  const body = { ...JSON.parse(original), ...changes };
+  delete body.abstention_sha256;
+  return `${canonicalize({ ...body, abstention_sha256: sha256Hex(canonicalize(body)) })}\n`;
+}
+
+test("EIO reading a pre-existing pending abstention requires preservation", async (t) => {
+  const fixture = await identicalPendingFixture(t);
+  const failure = Object.assign(new Error("injected pending read failure"), { code: "EIO" });
+  await assertPendingRejection(t, fixture, async (open) => {
+    const handle = await open();
+    t.mock.method(handle, "readFile", async () => { throw failure; });
+    return handle;
+  }, (error) => assert.equal(error.cause, failure), { flags: "r", recovery: assertPreservation });
+  assert.deepEqual(await fs.readdir(fixture.options.output), [ARM_ABSTENTION_PENDING_FILE]);
+  assert.deepEqual(await readFile(fixture.pendingPath), fixture.original);
+});
+
+test("EACCES reopening identical pending bytes requires preservation", async (t) => {
+  const fixture = await identicalPendingFixture(t);
+  const failure = Object.assign(new Error("injected pending reopen failure"), { code: "EACCES" });
+  await assertPendingRejection(t, fixture, async () => { throw failure; }, (error) => {
+    assert.equal(error.cause, failure);
+    assert.match(error.message, /Failed to reopen/u);
+  }, { flags: fixture.flags, recovery: assertPreservation });
+  assert.deepEqual(await fs.readdir(fixture.options.output), [ARM_ABSTENTION_PENDING_FILE]);
+  assert.deepEqual(await readFile(fixture.pendingPath), fixture.original);
+});
+
+test("a complete pending abstention from a different run must be preserved", async (t) => {
+  const { options, pendingPath, original } = await identicalPendingFixture(t);
+  const foreign = revisedAbstention(original, { run_id: sha256Hex("another runner revision") });
+  await writeFile(pendingPath, foreign);
+  await assert.rejects(() => executeFixture026RsdT02(options), (error) => {
+    assert.match(error.cause.message, /boundary abstention violates its closed contract/u);
+    return assertPreservation(error, pendingPath);
+  });
+  assert.equal(await readFile(pendingPath, "utf8"), foreign);
+  assert.deepEqual(await fs.readdir(options.output), [ARM_ABSTENTION_PENDING_FILE]);
+});
+
+test("a pending abstention that differs from the durable artifact must be preserved", async (t) => {
+  const { options, pendingPath, original } = await identicalPendingFixture(t);
+  const published = path.join(options.output, ARM_ABSTENTION_FILE);
+  const different = revisedAbstention(original, { boundary_receipt_sha256: sha256Hex("different receipt") });
+  await writeFile(published, different, { flag: "wx" });
+  await assert.rejects(() => executeFixture026RsdT02(options), (error) => {
+    assert.match(error.message, /differs from the durable artifact/u);
+    return assertPreservation(error, pendingPath);
+  });
+  assert.deepEqual(await readFile(pendingPath), original);
+  assert.equal(await readFile(published, "utf8"), different);
+});
+
+function assertPublicationMismatch(error, published, pendingPath) {
+  assert.ok(error.message.replaceAll(pendingPath, "").includes(published), error.message);
+  assert.match(error.cause.message, /identity/u);
+}
+
+test("a pending swap between sync and link preserves both names for recovery", async (t) => {
+  const fixture = await pendingFixture(t);
+  const { options, pendingPath } = fixture;
+  const published = path.join(options.output, ARM_ABSTENTION_FILE);
+  const saved = `${pendingPath}.saved`;
+  const replacement = '{"replacement":true}\n';
+  await assertPendingRejection(t, fixture, async (open) => {
+    const handle = await open();
+    const close = handle.close.bind(handle);
+    t.mock.method(handle, "close", async () => {
+      await close();
+      await fs.rename(pendingPath, saved);
+      await writeFile(pendingPath, replacement, { flag: "wx" });
+    });
+    return handle;
+  }, (error) => assertPublicationMismatch(error, published, pendingPath), { recovery: assertPreservation });
+  assert.notEqual(await readFile(saved, "utf8"), replacement);
+  assert.equal(await readFile(published, "utf8"), replacement);
+  assert.equal(await readFile(pendingPath, "utf8"), replacement);
+});
+
+test("a replaced publication leaves the runner's own new pending file for manual removal", async (t) => {
+  const fixture = await pendingFixture(t);
+  const { options, pendingPath } = fixture;
+  const published = path.join(options.output, ARM_ABSTENTION_FILE);
+  const linkFile = fs.link;
+  t.mock.method(fs, "link", async (from, to) => {
+    await linkFile(from, to);
+    if (from !== pendingPath) return;
+    await fs.rename(to, `${to}.saved`);
+    await writeFile(to, "{}\n", { flag: "wx" });
+  });
+  await assertMockedPendingRejection(t, fixture, (error) => {
+    assertPublicationMismatch(error, published, pendingPath);
+  });
+  assert.deepEqual(await readFile(pendingPath), await readFile(`${published}.saved`));
+});
+
+for (const name of [ARM_ABSTENTION_FILE, ARM_ABSTENTION_PENDING_FILE]) {
+  test(`pending reuse detects identical-byte replacement of ${name} after link`, async (t) => {
+    const fixture = await identicalPendingFixture(t);
+    const { options, pendingPath, original } = fixture;
+    const published = path.join(options.output, ARM_ABSTENTION_FILE);
+    const target = path.join(options.output, name);
+    const linkFile = fs.link;
+    t.mock.method(fs, "link", async (from, to) => {
+      await linkFile(from, to);
+      if (from !== pendingPath) return;
+      await fs.rename(target, `${target}.saved`);
+      await writeFile(target, original, { flag: "wx" });
+    });
+    await assertMockedPendingRejection(t, fixture, (error) => {
+      assertPublicationMismatch(error, published, pendingPath);
+    }, assertPreservation);
+    assert.deepEqual(await readFile(published), original);
+    assert.deepEqual(await readFile(pendingPath), original);
+  });
+}
+
+test("pending reuse refuses a FIFO swapped in at reopen without blocking", {
+  skip: process.platform === "win32", timeout: 60_000,
+}, async (t) => {
+  const fixture = await identicalPendingFixture(t);
+  const { pendingPath } = fixture;
+  const openFile = fs.open;
+  let handle;
+  t.mock.method(fs, "open", async (...args) => {
+    if (args[0] !== pendingPath || typeof args[1] !== "number") return openFile(...args);
+    await fs.rename(pendingPath, `${pendingPath}.saved`);
+    execFileSync("mkfifo", [pendingPath], { timeout: 2_000, maxBuffer: 4096 });
+    // A test timeout alone cannot release a worker stuck opening a reader-only FIFO.
+    assert.ok(args[1] & constants.O_NONBLOCK, "blocking FIFO open");
+    handle = await openFile(...args);
+    return handle;
+  });
+  await assertMockedPendingRejection(t, fixture, (error) => {
+    assert.match(error.cause.message, /not a regular file/u);
+  }, assertPreservation);
+  assert.equal(handle.fd, -1);
+  assert.ok((await fs.lstat(pendingPath)).isFIFO());
+  await assert.rejects(fs.lstat(path.join(fixture.options.output, ARM_ABSTENTION_FILE)), { code: "ENOENT" });
+});
+
+test("pending sync refuses a substituted file even with identical bytes", async (t) => {
+  const fixture = await identicalPendingFixture(t);
+  const { options, pendingPath, original, flags } = fixture;
+  const substitute = path.join(path.dirname(options.output), "substitute.json");
+  await writeFile(substitute, original, { flag: "wx" });
+  await assertPendingRejection(t, fixture, () => fs.open(substitute, flags), (error) => {
+    assert.match(error.cause.message, /Pending file changed before publication/u);
+  }, { flags, recovery: assertPreservation });
+  assert.deepEqual(await fs.readdir(options.output), [ARM_ABSTENTION_PENDING_FILE]);
+  assert.deepEqual(await readFile(pendingPath), original);
+});
+
+test("identical pending bytes must sync before link", async (t) => {
+  const fixture = await identicalPendingFixture(t);
+  const { options, pendingPath, original, flags } = fixture;
+  for (const step of ["sync", "close", "sync and close"]) {
+    const failure = new Error(`injected pending reuse ${step} failure`);
+    const closeFailure = new Error("injected secondary close failure");
+    let handle;
+    await assertPendingRejection(t, fixture, async (open) => {
+      handle = await open();
+      if (step.startsWith("sync")) t.mock.method(handle, "sync", async () => { throw failure; });
+      if (step === "close") failClose(t, handle, failure);
+      if (step === "sync and close") failClose(t, handle, closeFailure);
+      return handle;
+    }, (error) => {
+      assert.equal(error.cause, failure);
+      if (step === "sync and close") {
+        assert.ok(error instanceof AggregateError);
+        assert.deepEqual(error.errors, [failure, closeFailure]);
+      }
+    }, { flags, recovery: assertPreservation });
+    if (handle) assert.equal(handle.fd, -1);
+    assert.deepEqual(await fs.readdir(options.output), [ARM_ABSTENTION_PENDING_FILE]);
+    assert.deepEqual(await readFile(pendingPath), original);
+  }
+});
+
+test("pending reuse opens with write access so its sync works on Windows", async (t) => {
+  const { options, pendingPath, original } = await identicalPendingFixture(t);
+  const openFile = fs.open;
+  const modes = [];
+  t.mock.method(fs, "open", async (...args) => {
+    if (args[0] === pendingPath && typeof args[1] === "number") {
+      modes.push(args[1] & (constants.O_WRONLY | constants.O_RDWR));
+    }
+    return openFile(...args);
+  });
+  syncBuiltinESMExports();
+  let resumed;
+  try {
+    resumed = await executeFixture026RsdT02(options);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  assert.equal(resumed.boundary_status, "abstained");
+  assert.deepEqual(modes, [constants.O_RDWR]);
+  assert.deepEqual(await readFile(path.join(options.output, ARM_ABSTENTION_FILE)), original);
+});
+
+test("pending sync and close failures retain both errors and the pending file", async (t) => {
+  const fixture = await pendingFixture(t);
+  const failure = new Error("injected pending sync failure");
+  const closeFailure = new Error("injected pending close failure");
+  await assertPendingRejection(t, fixture, async (open) => {
+    const handle = await open();
+    t.mock.method(handle, "sync", async () => { throw failure; });
+    failClose(t, handle, closeFailure);
+    return handle;
+  }, (error) => {
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.cause, failure);
+    assert.deepEqual(error.errors, [failure, closeFailure]);
+  });
+  assert.deepEqual(await fs.readdir(fixture.options.output), [ARM_ABSTENTION_PENDING_FILE]);
+});
+
 test("whole-system arm responses are committed before any evaluator-bearing raw record", async () => {
   const fixture = await temporaryOutput("fixture-026-rsd-t02-arm-precommit-");
   try {
@@ -227,7 +610,7 @@ test("every evaluator-bearing artifact blocks a missing arm commitment before po
     const fixture = await temporaryOutput("fixture-026-rsd-t02-missing-arm-preflight-");
     try {
       const statePath = path.join(fixture.output, stateFile);
-      await mkdir(path.dirname(statePath), { recursive: true });
+      await mkdir(path.dirname(statePath), { recursive: true, mode: 0o700 });
       await writeFile(statePath, "occupied\n", "utf8");
       await assert.rejects(
         () => executeFixture026RsdT02({
@@ -255,7 +638,7 @@ test("output containment refuses symbolic-link and junction ancestors", async (c
   const target = path.join(fixture.parent, "real-output-parent");
   const alias = path.join(fixture.parent, "linked-output-parent");
   try {
-    await mkdir(target);
+    await mkdir(target, { mode: 0o700 });
     try {
       await symlink(target, alias, process.platform === "win32" ? "junction" : "dir");
     } catch (error) {
