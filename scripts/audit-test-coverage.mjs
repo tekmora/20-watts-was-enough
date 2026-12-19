@@ -1,4 +1,5 @@
-import { readFile, readdir, writeFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
+import { replaceFileAtomically } from "./lib/atomic-file.mjs";
 import path from "node:path";
 import { validateExecutionManifest } from "./lib/workstation-manifests.mjs";
 import { parseClaimLedger } from "./lib/research-ledger.mjs";
@@ -675,7 +676,7 @@ for (const [outputPath, expected] of outputs) {
       console.error(`Stale generated report: ${toPosix(path.relative(root, outputPath))}`);
     }
   } else {
-    await writeFile(outputPath, expected, "utf8");
+    await replaceFileAtomically(outputPath, expected);
   }
 }
 
