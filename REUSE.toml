@@ -56,6 +56,7 @@ SPDX-License-Identifier = "EUPL-1.2"
 path = [
   "experiments/claim-dispositions/*.json",
   "experiments/test-coverage.json",
+  "experiments/test-readiness-counts.json",
   "experiments/test-readiness-summary.json",
   "research/*.json",
   "research/references.bib",

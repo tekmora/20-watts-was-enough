@@ -432,6 +432,7 @@
         "experiments/proposed/**",
         "experiments/test-coverage.json",
         "experiments/test-coverage.md",
+        "experiments/test-readiness-counts.json",
         "experiments/test-readiness-summary.json",
         "math/**",
         "research/**",

@@ -46,6 +46,16 @@ the exact diff; this file records why the project changed.
 
 ### Changed
 
+- The portal reads its five readiness counts from a new generated file,
+  `experiments/test-readiness-counts.json`, instead of bundling the full
+  readiness summary. `npm run audit:tests` writes both files, and
+  `npm run check:test-coverage` fails when either is stale. The portal's
+  initial JavaScript drops from 398,352 to 357,748 bytes, against the
+  400,000-byte limit in `scripts/validate-github-pages-build.mjs`.
+  The generator now replaces each report through a temporary file and a
+  rename (`scripts/lib/atomic-file.mjs`), so a failed write keeps the
+  previous report.
+
 - Run the npm suite once in `make test`: `npm run check` only runs `npm test`,
   so the generated recipe ran every step twice. The pinned Praetor engine
   renders the Makefile without the alias; a policy test now refuses a second
