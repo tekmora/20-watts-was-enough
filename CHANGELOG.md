@@ -7,6 +7,165 @@ the exact diff; this file records why the project changed.
 
 ### Added
 
+- Let the Candidate 001 shard merge read real invocation directories.
+  The VM name pattern, the name builder and the four per-block VM
+  document names now live once in the VM config. The merge accepts
+  only the auxiliary files, the planned run records and four documents
+  per VM name, within a fixed listing bound, and refuses a
+  confirmation merge by name. Each VM document takes its content by
+  file name, and a test reads every staged document back. It is
+  NO_RESULT development code.
+
+- Shard the Candidate 001 development profile into whole Williams
+  cycles and merge the shards. One run invocation takes one shard or
+  one timing block, writes a per-block time record and a selection
+  receipt with a hash of the whole profile plan. A merge command
+  checks every shard against the same identity, keys each record by
+  seed and run unit, refuses records outside their shard, and allows a
+  rerun only of a shard that ran nothing, so no shard is repeated after
+  its outcomes are seen. The pre-registration records this rule before
+  any frozen block. It is NO_RESULT development code.
+
+- Accept the stock kube-scheduler lease release in the Candidate 001
+  lease audit. A write with an empty holder is a release: it adds no
+  leader coverage, ends the current holder's coverage at its renew
+  time, and is not a holder change, so a release followed by a
+  takeover counts one loss. The last A0 smoke failed on such a write
+  after the window end. It is NO_RESULT development code.
+
+- Check the Candidate 001 guest command set before any guest setup
+  step. One frozen list names the 17 commands that guest code and host
+  incus exec calls find through PATH, each with its Debian package. A
+  static test scans every spawn route for names outside the list, and
+  a guest preflight refuses a missing command right after the sources
+  are staged. The guest version probe now runs systemctl. It is
+  NO_RESULT development code.
+
+- Require an explicit stream phase and canonical ID in the Candidate
+  001 trace streams. Every planned block carries its phase, and the VM
+  runner refuses a block that is not in the development phase before
+  any VM call. A cell lists every fault it hit, one constant bounds
+  the cells per block and one function checks arm membership. It is
+  NO_RESULT development code.
+
+- Record the Candidate 001 scheduler accounting per run unit. A
+  completed record carries cgroup and tick CPU seconds, peak memory,
+  the pids event count and the CPU method, and a cell whose guest tick
+  sum differs from the host sum is a harness fault. Every planned unit
+  names its arm and cell, calibration and smoke included, and a unit
+  or stored trace without an explicit arm is refused before any VM
+  call. It is NO_RESULT development code.
+
+- Plan and record the Candidate 001 arms per run unit. Development
+  blocks run the six confirmatory arms of each cell in Williams order,
+  followed by the two development ablations, over one arm-free trace
+  per cell. Records name the arm, the partition target used and the
+  lease excerpt digest, and the arms report per-replica lease losses
+  and leaderless time. A writer check faults any foreign Binding writer
+  and any write by the agent service account, and a replay function
+  recomputes the lease metrics from the retained excerpt. It is
+  NO_RESULT development code.
+
+- Add the Candidate 001 guest launch for the arms. The guest starts four
+  agents, the replicas of each arm and, for A4, the aggregator through
+  the same runner A0 uses, gives each agent its own service-account
+  token with a bounded duration, and refuses a replay that would start
+  after the common cell start. Each cell runs in a delegated systemd
+  scope: the arm processes move to one child cgroup, whose CPU time,
+  memory peak and pid events are read before replay and after drain.
+  The three arm binaries are built twice, must match the sha256 values
+  in the config, and are checked before any VM call. The A4 arm takes
+  its classes from the pod classes of the cell. It is NO_RESULT
+  development code.
+
+- Add the Candidate 001 commands c001-replica, c001-agent and
+  c001-aggregator and the runner they share. Each command validates
+  every flag before it connects and refuses a flag its arm does not use.
+  One event loop reads a bounded event queue; at most K API workers bind
+  pods, and only while the replica holds its lease. The A2 admit client
+  counts a lost agent reply as a reject and releases the agent debit.
+  The A4 aggregator listens for replicas and agents on two ports and
+  replies to each agent on that agent's own connection. A2 retries now
+  follow the same backoff schedule as the other arms. Every process runs
+  under a two-hour ceiling, refuses a cell deadline past it, and writes
+  one counters file when it stops. It is NO_RESULT development code.
+
+- Add the Candidate 001 Replica role for the arms A2, A4, A4-noctx and
+  A4-nogate. A2 and every A4 variant rank candidate nodes through one
+  sampling path, so the A2 versus A4 contrast isolates gate and context.
+  The role keeps one view of node capacity that counts pods seen bound by
+  any replica plus its own assumed placements, runs each A2 commit as a
+  numbered job that owns its pod until the job returns, parks an
+  unresolved A2 pod until a watch update or the cell deadline resolves it,
+  and sends A4 pending reports to the aggregator once a second. A pod
+  whose resources match no frozen class is counted and refused. It is
+  NO_RESULT development code.
+
+- Add the Candidate 001 Replica role for the late-binding arms A1, A3 and
+  A3f. The role probes through the node agents only between cell start and
+  cell deadline, sends Bindings and reconcile reads as numbered calls with a
+  cap on outstanding calls, holds the pod events of a pod with a call in
+  flight and applies them in a fixed order afterwards, and expires every
+  coordinator at the cell deadline. A3 and A3f reinforce node weights on
+  every accepted placement and count created and reconciled placements
+  apart. Reservation IDs now name the owning replica, the Agent role refuses
+  a cancel or release from another owner, the Aggregator role binds each
+  replica report to one connection, and all roles share one counter
+  snapshot. It is NO_RESULT development code.
+
+- Add the Candidate 001 driver loop and the Agent and Aggregator process
+  roles. Each arm process runs one role in one loop that receives time as an
+  argument and returns all I/O as effects. The Agent role answers every
+  reservation request exactly once, drops frames that contradict a learned
+  peer identity, expires offers after two seconds and releases the
+  reservations of a replica whose lease has lapsed; with A4 on, it reports
+  free capacity per shard each second, and the Aggregator role answers with
+  one scarcity code per agent. It is NO_RESULT development code.
+
+- Add the Candidate 001 Kubernetes adapter and control-port wire. Arm
+  processes reach the API through client-go v0.36.6 with the stock
+  scheduler's lease settings and the reflector's own watch timeouts, pass
+  transport errors through unchanged so client-go retries as it does for the
+  stock scheduler, translate replay nodes and pods with exact quantities only,
+  classify every Binding answer in one place and count API bytes per request
+  class. Replicas, agents and the aggregator exchange length-prefixed JSON
+  frames over loopback TCP with a 64 KiB frame cap, an idle deadline before
+  each frame, per-frame deadlines and per-channel counters. It is NO_RESULT
+  development code.
+
+- Add the Candidate 001 A4 context loop: replicas report pending pods per
+  class, agents report free capacity per shard, and one aggregator turns both
+  into a two-bit scarcity code per resource that agents receive under a 24 bit/s
+  limit and drop after three seconds. A node-local gate holds back small pods
+  when the code says a resource is scarce, and two development-only ablations
+  turn off the context or the gate. A timed-out Binding whose pod is then seen
+  unbound now releases its reservation and retries, as the stock scheduler does.
+  It is NO_RESULT development code.
+
+- Add the Candidate 001 node agents and commit paths: per-node FIFO reservation
+  queues with one outstanding offer per node, Sparrow-style late binding,
+  Vela-style two-level sampling ranked by integer LeastAllocated, and the A2
+  sequential commit over at most three nodes, all sharing one retry schedule
+  and one Binding decision table. It is NO_RESULT development code.
+
+- Add the Candidate 001 arm core: a standard-library Go module with replica pod
+  ownership, node sampling, seeded per-label streams that share vectors with the
+  JavaScript trace generator, and A3/A3f placement weights checked against an
+  independent oracle. It is NO_RESULT development code; CI tests it on the Go
+  lane with the race detector.
+
+- Add Candidate 001 A0 cluster-placement development infrastructure: frozen pins and workload, deterministic traces, audit-based admission emulation and latency/lease metrics, scheduler CPU accounting, VM replay and teardown, receipt-bound calibration and explicit rate freeze, plus isolated unit tests and CI catalogue wiring. Confirmation seeds remain unavailable, and the overlay arms are added in their own entry; outputs retain `NO_RESULT`.
+
+- Add the cluster-placement protocol as a track of Candidate 001 and
+  Candidate 013: hypotheses H-CP1, H-CP0, H-CP1a and H-CP2, six arms (stock
+  kube-scheduler, Sparrow-style and Vela-style sampling, decay/conductance
+  weights with a frozen-weights ablation, and the Candidate 013 gate), a
+  bounded grid of 120 cells per arm, metrics, an equal-budget boundary, and six
+  kill criteria stated before any run. Adds the `ousterhout2013sparrow` and
+  `pusztai2023vela` references. The protocol was written before the harness
+  and the arms, which have their own entries; the status stays `NO_RESULT`,
+  and no claim or principle changes.
+
 - Declare the copyright and licence of every file in `REUSE.toml`, following
   the split in `LICENSING.md`. The licence texts of four redistributed
   packages move unchanged from `LICENSES/` to `third_party/licenses/`, and
@@ -45,6 +204,20 @@ the exact diff; this file records why the project changed.
 - Add a scheduled bounded soak for workstation runner and book renderer resource growth.
 
 ### Changed
+
+- The Candidate 001 commit paths now return an error only for invalid input or
+  a broken invariant. A failed or timed-out reconcile GET parks the pod and
+  counts it as ambiguous instead of returning an error, a Binder error releases
+  the reservation and stops the pod, one function classifies a pod snapshot for
+  both commit paths, and late binding now releases and retries a parked pod that
+  the watch shows unbound. It is NO_RESULT development code.
+
+- The candidate-001 pre-registration records the host-contention amendment
+  before any frozen calibration or confirmatory block: every cell row carries a
+  `host_context` covariate, a block starts only when host CPU pressure some
+  avg10 is at most 30 % and MemAvailable is at least 12 GiB, and guest etcd runs
+  on a size-bounded tmpfs. The harness refuses a block outside those bounds and
+  records its cells as not run with reason `host_contention`.
 
 - The portal reads its five readiness counts from a new generated file,
   `experiments/test-readiness-counts.json`, instead of bundling the full

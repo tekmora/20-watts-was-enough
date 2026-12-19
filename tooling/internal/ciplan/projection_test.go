@@ -45,6 +45,7 @@ func TestProjectEmitsClosedFullSemanticsAndEveryWorkstationJob(t *testing.T) {
 			Artifact: "short-fixtures",
 			Scripts:  "test:workstation:fixture-019 test:workstation:fixture-024 test:workstation:fixture-012 test:workstation:fixture-022 test:workstation:fixture-027 test:workstation:fixture-023 test:workstation:fixture-007 test:workstation:fixture-025 test:workstation:fixture-020 test:workstation:fixture-009",
 		},
+		{Artifact: "candidate-001", Scripts: "test:workstation:candidate-001"},
 	}
 	if !reflect.DeepEqual(jobs, wantJobs) {
 		t.Fatalf("full workstation matrix = %v, want %v", jobs, wantJobs)
@@ -225,7 +226,7 @@ func TestWorkstationJobsReturnsAnIsolatedCompleteCatalogue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(first) != 21 || coreScript != "test:workstation:core" || !reflect.DeepEqual(first, catalogueJobs) {
+	if len(first) != 22 || coreScript != "test:workstation:core" || !reflect.DeepEqual(first, catalogueJobs) {
 		t.Fatalf("workstation catalogue has %d artifacts and core %q", len(first), coreScript)
 	}
 	for index, job := range first {

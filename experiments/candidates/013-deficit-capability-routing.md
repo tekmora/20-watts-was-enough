@@ -457,3 +457,25 @@ dispatches, source-service loss, joules/job, and recovery after failures.
 information, and switching; if movement is instantaneous; if source opportunity
 cost is omitted; or if a mature queueing, flow, inventory, or dynamic-routing
 null ties the tail-service frontier.
+
+## Cluster-placement track
+
+**Domain status.** Status `NO_RESULT`. A development harness and arms exist in
+`experiments/workstation/candidate-001/`; no confirmatory run or measurement
+exists. The
+[Candidate 001 cluster-placement track](001-adaptive-topology.md#cluster-placement-track)
+is the registering protocol: arms, metrics, bounds, and kill criteria are
+stated there, not repeated here.
+
+**Mapping.** H-CP2 applies this candidate's deficit-up, context-down, and
+local-gate loop to pod placement on an unmodified Kubernetes API server that
+keeps single-winner binding. The candidate is arm A4 (late binding with a
+node-local feasibility gate over plain MultiBind). It is distinct only if it is
+better than plain MultiBind (A2) and plain filtering (A0) under the 001
+definitions of "better" and the minimum effect $\delta_{\min}$, frozen in that
+track's harness slice.
+
+**Kill criterion specific to this candidate.** The local gate merely
+duplicates the scheduler's existing filter step: the candidate is rejected and
+the refinement merges into ordinary feasibility filtering. All other kill
+criteria are those of the 001 track.

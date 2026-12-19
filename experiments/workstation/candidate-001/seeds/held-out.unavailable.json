@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "artifact": "candidate-001",
+  "partition": "held-out",
+  "state": "not-created",
+  "contains_seeds": false,
+  "contains_commitment": false,
+  "reason": "A0 development harness only; held-out seeds and commitment are unavailable."
+}

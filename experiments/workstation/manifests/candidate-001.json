@@ -1,0 +1,125 @@
+{
+  "schema": 1,
+  "artifact": "candidate-001",
+  "readiness": "scaffold",
+  "distribution": {
+    "state": "source-only",
+    "runtime_class": "node-source",
+    "authority": "NO_RESULT"
+  },
+  "command": {
+    "prepare": "node experiments/workstation/candidate-001/freeze.mjs --from <calibration-directory> --out <frozen-config-path>",
+    "smoke": "node experiments/workstation/candidate-001/vm-run.mjs --profile smoke --out <run-directory>",
+    "run": "node experiments/workstation/candidate-001/calibrate.mjs --out <calibration-directory>",
+    "analyze": "node experiments/workstation/candidate-001/vm-run.mjs analyze",
+    "validate": "node experiments/workstation/candidate-001/vm-run.mjs validate"
+  },
+  "environment": {
+    "runtime": "Node.js 26.x on the host; pinned Node.js 26.13.0 and pinned cluster binaries inside an Incus VM",
+    "lockfiles": [
+      "package-lock.json"
+    ]
+  },
+  "hardware": {
+    "smoke": {
+      "cpu": "8 vCPUs in an Incus VM; CPU-only development scope, all arms",
+      "memory_bytes": 8589934592,
+      "disk_bytes": 21474836480,
+      "energy": "not measured; shared VM host; no conversion of the CPU proxy to joules"
+    },
+    "workstation": {
+      "cpu": "8 vCPUs in an Incus VM; CPU-only development scope, all arms",
+      "memory_bytes": 8589934592,
+      "disk_bytes": 21474836480,
+      "energy": "not measured; shared VM host; no conversion of the CPU proxy to joules"
+    }
+  },
+  "seeds": {
+    "development": "experiments/workstation/candidate-001/seeds/development.json",
+    "confirmation": "experiments/workstation/candidate-001/seeds/confirmation.unavailable.json",
+    "held_out": "experiments/workstation/candidate-001/seeds/held-out.unavailable.json"
+  },
+  "data": {
+    "generator": "experiments/workstation/candidate-001/trace.mjs",
+    "full_profile": "experiments/workstation/candidate-001/harness.config.json",
+    "external": []
+  },
+  "outputs": {
+    "directory": "experiments/workstation/runs/candidate-001-*",
+    "schema": "experiments/workstation/candidate-001/output.schema.json",
+    "append_only": true,
+    "hash_chain": false
+  },
+  "implementation": {
+    "entrypoint": "experiments/workstation/candidate-001/vm-run.mjs",
+    "tests": [
+      "experiments/workstation/candidate-001/arm-build.test.mjs",
+      "experiments/workstation/candidate-001/audit-metrics.test.mjs",
+      "experiments/workstation/candidate-001/calibrate.test.mjs",
+      "experiments/workstation/candidate-001/cgroup.test.mjs",
+      "experiments/workstation/candidate-001/config.test.mjs",
+      "experiments/workstation/candidate-001/contract.test.mjs",
+      "experiments/workstation/candidate-001/cpu.test.mjs",
+      "experiments/workstation/candidate-001/files.test.mjs",
+      "experiments/workstation/candidate-001/guest.test.mjs",
+      "experiments/workstation/candidate-001/guest-commands.test.mjs",
+      "experiments/workstation/candidate-001/lease-replay.test.mjs",
+      "experiments/workstation/candidate-001/output-schema.test.mjs",
+      "experiments/workstation/candidate-001/plan.test.mjs",
+      "experiments/workstation/candidate-001/replay.test.mjs",
+      "experiments/workstation/candidate-001/shard-merge.test.mjs",
+      "experiments/workstation/candidate-001/stream-vectors.test.mjs",
+      "experiments/workstation/candidate-001/trace.test.mjs",
+      "experiments/workstation/candidate-001/vm-config.test.mjs",
+      "experiments/workstation/candidate-001/vm-run.test.mjs",
+      "experiments/workstation/candidate-001/vm-stage.test.mjs"
+    ],
+    "full_tests": [
+      "experiments/workstation/candidate-001/arm-build.test.mjs",
+      "experiments/workstation/candidate-001/audit-metrics.test.mjs",
+      "experiments/workstation/candidate-001/calibrate.test.mjs",
+      "experiments/workstation/candidate-001/cgroup.test.mjs",
+      "experiments/workstation/candidate-001/config.test.mjs",
+      "experiments/workstation/candidate-001/contract.test.mjs",
+      "experiments/workstation/candidate-001/cpu.test.mjs",
+      "experiments/workstation/candidate-001/files.test.mjs",
+      "experiments/workstation/candidate-001/guest.test.mjs",
+      "experiments/workstation/candidate-001/guest-commands.test.mjs",
+      "experiments/workstation/candidate-001/lease-replay.test.mjs",
+      "experiments/workstation/candidate-001/output-schema.test.mjs",
+      "experiments/workstation/candidate-001/plan.test.mjs",
+      "experiments/workstation/candidate-001/replay.test.mjs",
+      "experiments/workstation/candidate-001/shard-merge.test.mjs",
+      "experiments/workstation/candidate-001/stream-vectors.test.mjs",
+      "experiments/workstation/candidate-001/trace.test.mjs",
+      "experiments/workstation/candidate-001/vm-config.test.mjs",
+      "experiments/workstation/candidate-001/vm-run.test.mjs",
+      "experiments/workstation/candidate-001/vm-stage.test.mjs"
+    ],
+    "execution_claims": [
+      "C-027",
+      "C-034",
+      "C-578"
+    ]
+  },
+  "energy": {
+    "mode": "not-measured",
+    "required": false,
+    "energy_conclusion_allowed": false
+  },
+  "resume": {
+    "supported": false
+  },
+  "promotion_evidence": {
+    "status": "pending",
+    "evidence_path": "experiments/workstation/promotion/candidate-001/evidence.json",
+    "promotion_validation_receipt_path": "experiments/workstation/promotion/candidate-001/promotion-validation.launch-receipt.json",
+    "run_directory": "experiments/workstation/runs/candidate-001-confirmation",
+    "release_root": "experiments/workstation/releases/candidate-001",
+    "release_path": "experiments/workstation/releases/candidate-001/confirmation.release.json",
+    "energy_assignments_path": "experiments/workstation/runs/candidate-001-confirmation/non-energy-boundary.json",
+    "disjoint_seed_pack_paths": [
+      "experiments/workstation/candidate-001/seeds/held-out.unavailable.json"
+    ]
+  }
+}

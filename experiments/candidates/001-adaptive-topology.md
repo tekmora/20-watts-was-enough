@@ -741,3 +741,209 @@ depletion/replenishment, and service under a second disruption.
 switching, unqualified nominal suppliers, ignored common causes, or recovery
 defined only by nominal throughput; also reject if the best calibrated OR null
 matches the lifecycle and tail-service frontier.
+
+## Cluster-placement track
+
+**Domain status.** Status `NO_RESULT`. A development harness and the arms exist
+in `experiments/workstation/candidate-001/`; no confirmatory run or measurement
+exists. This track refines H1, H0, and H1a above, and
+[Candidate 013](013-deficit-capability-routing.md#cluster-placement-track), on
+one substrate: pod placement on an unmodified Kubernetes API server that
+accepts exactly one binding per pod. Cluster scheduling is covered by mature
+methods, so the nulls are strong and the burden sits on the overlay arms.
+Evidence: [C-027](../../research/claims.md#c-027),
+[C-034](../../research/claims.md#c-034),
+[C-578](../../research/claims.md#c-578); audit anchors
+[FUNG-E01](../../research/audits/2026-08-05-fungal-networks-resource-allocation.md#fung-e01--flux-coupled-topology-under-recurrent-moving-sinks),
+[FUNG-E05](../../research/audits/2026-08-05-fungal-networks-resource-allocation.md#fung-e05--deficit-capability-and-opportunity-lifetime);
+they motivate a decay/conductance rule only, not a placement claim.
+
+**Kill criterion (stated before any run).** The overlay arms (A3, A4) are
+rejected, and product work does not start, if any of these holds:
+
+- (a) A0 or A1 (for an arm on the A2 path, also A2) ties or beats every
+  overlay arm on the full frontier (p99 placement latency, bind conflicts per
+  1000 placements, scheduler CPU-seconds per placement) at every node count;
+- (b) gain appears only below $n_{\mathrm{sat}}$, the smallest grid node count
+  where A0 leaves more than $\varepsilon_q$ pods pending at the end of the
+  observation window at some arrival rate;
+- (c) gain requires any change to the API server, a second writer for pod
+  binding, or relaxed single-winner semantics;
+- (d) gain disappears when overlay maintenance (weight updates, probes,
+  messages, stored state) is charged to the overlay arm;
+- (e) A0 beats an overlay arm on leader-lease losses or on time without a
+  leader under partition, at equal lease settings; or
+- (f) A3 does not beat its frozen-weights ablation A3f (H1a).
+
+For metric $m$ (frontier: $L_{99}$, $\kappa$, $c$; units under Metrics) and arms
+$X,Y$, the per-seed paired relative reduction is
+$r_m(X,Y)=(m_Y-m_X)/m_Y$, dimensionless. $X$ **beats** $Y$ on $m$ when the
+Holm-corrected lower 95% bootstrap bound of $r_m$ is at least $\delta_{\min}$;
+they **tie** when the whole interval lies inside
+$(-\delta_{\min},\delta_{\min})$. The minimum effect $\delta_{\min}$ is a
+dimensionless fraction. Where $m_Y=0$ in a seed, the contrast uses the
+absolute difference against a margin $\kappa_{\min}$ (conflicts per 1000
+placements). The values of $\delta_{\min}$, $\kappa_{\min}$, and
+$\varepsilon_q$ (pods) are frozen in the harness slice before the first
+confirmatory run; this protocol does not choose them. (a)–(c) and (f) are
+decided on a primary cell set fixed in the same slice.
+
+**Hypotheses.** "Better" means beats by $\delta_{\min}$ on one frontier
+coordinate and is worse by less than $\delta_{\min}$ on the other two, on the
+primary cell set.
+
+- **H-CP1** (Candidate 001 H1). At one or more $n\ge n_{\mathrm{sat}}$, A3 is
+  better than both A0 and A1 with overlay maintenance charged.
+- **H-CP0** (Candidate 001 H0). Every difference between A3 or A4 and the
+  strongest of A0, A1, A2 lies inside $(-\delta_{\min},\delta_{\min})$ on all
+  three coordinates, or vanishes once maintenance is charged.
+- **H-CP1a** (Candidate 001 H1a). With all other logic and charges unchanged,
+  A3 is better than A3f.
+- **H-CP2** (Candidate 013). Late binding with a node-local feasibility gate
+  (deficit up, context down, local gate) is distinct only if A4 is better than
+  both A2 (plain MultiBind) and A0 (plain filtering).
+
+**Baseline.** Stock kube-scheduler, default profile, on a stock API server.
+Every arm uses the same Kubernetes version, pinned in the harness slice.
+
+**Arms.** All bind through the same unmodified API server.
+
+- **A0** stock kube-scheduler.
+- **A1** Sparrow-style decentralized sampling, $d=2$ probes, late binding
+  (Ousterhout et al., SOSP 2013, `ousterhout2013sparrow`,
+  [doi](https://doi.org/10.1145/2517349.2522716)).
+- **A2** Vela-style two-level informed sampling with MultiBind, $m=3$ bind
+  candidates (Pusztai et al., IC2E 2023, `pusztai2023vela`,
+  [doi](https://doi.org/10.1109/IC2E59103.2023.00026)). Extra bind attempts
+  rejected by the API server count as bind conflicts.
+- **A3** decay/conductance weights on the A1 path: sampling weight $w_{s,n}$
+  of scheduler replica $s$ for node $n$ rises with successful placements and
+  decays by a fixed fraction per update window otherwise
+  ([C-027](../../research/claims.md#c-027), `tero2010network`;
+  [C-578](../../research/claims.md#c-578)). Reinforcement function, decay
+  fraction, and window length are frozen in the harness slice.
+- **A3f** A3 with updates disabled after warm-up $T_{\mathrm{warm}}$ (s).
+- **A4** A2 plus the Candidate 013 loop: pending-pod backlog reported upward, a
+  rate-limited scarcity code returned downward, and a node-local feasibility
+  gate evaluated before a bind candidate is accepted.
+- **Overlay descriptors** (A3, A3f; measured, not optimised, never a pass
+  criterion). Graph: scheduler replicas and nodes as vertices, pairs with
+  $w_{s,n}\ge\theta_w$ (frozen) as edges. Alpha-meshedness
+  $\alpha=(E-V+1)/(2V-5)$, dimensionless, for a planar graph with $V\ge3$
+  vertices and $E$ edges; when planarity does not hold, report the cyclomatic
+  number per vertex $(E-V+C)/V$ ($C$ = connected components). Shortest-path
+  betweenness centrality (SPBC)
+  $g(v)=\sum_{s\ne v\ne t}\sigma_{st}(v)/\sigma_{st}$, with $\sigma_{st}$ the
+  number of shortest paths from $s$ to $t$ and $\sigma_{st}(v)$ those through
+  $v$, normalised by $(V-1)(V-2)/2$, reported as the distribution over
+  vertices (p50, p90, maximum).
+
+Parameters set by this protocol, to be checked against the full text before
+freeze: $d=2$ and $m=3$ (the cited abstracts state neither). Only abstract-level
+facts about either paper are assumed here.
+
+**Substrate and scale.** Simulated nodes through KWOK (`kubernetes-sigs/kwok`)
+or the upstream `scheduler_perf` tests; no hand-written node simulator. Node
+counts $n\in\{100,1000,5000,20000\}$ (the Vela abstract reports up to 20,000
+simulated nodes). Single-winner binding is kept: exactly one accepted Binding
+per pod, enforced by the unmodified API server. A cell the host cannot run
+within the execution bounds is recorded as not run with its reason and leaves
+(a) and (b) undecided at that $n$.
+
+**Workload and factors.** Per arm: 4 node counts; 3 arrival rates
+$\lambda_1<\lambda_2<\lambda_3$ (pods/s, from an A0-only calibration, identical
+at every $n$); 2 heterogeneity levels (identical pods and nodes; a declared
+bounded mix of request and capacity classes); 5 scenarios, namely
+$R\in\{1,2,4\}$ concurrent schedulers, plus $R\in\{2,4\}$ with one replica
+isolated from the API server for a fixed interval $T_{\mathrm{part}}$ (s).
+Amendment, recorded before any frozen block: a partition drops all outgoing
+control TCP traffic the isolated replica sends. For A0 that is traffic to the
+API server only. For the overlay arms it is traffic to the API server plus the
+arm control ports (agents, aggregator), so each arm loses the same
+reachability.
+Bound: $4\times3\times2\times5=120$ cells per arm, 6 arms. Traces, node sets,
+and failure times are paired across arms per seed. Seeds $S$ and repetitions
+per seed $I$ are symbols frozen in the harness slice.
+
+**Metrics.**
+
+- Placement latency $L_{50}$, $L_{99}$ (ms): from the API server accepting the
+  pod create request to the API server accepting its Binding, one host clock.
+- Bind conflicts $\kappa$ (count per 1000 placements): Binding requests
+  rejected by the API server, over accepted Bindings, times 1000.
+- Lease loss under partition: leader-lease losses (count); time without a
+  leader (s).
+- Scheduler CPU $c$ (CPU-seconds per successful placement), summed over all
+  scheduler and overlay processes.
+- Energy per placement (J per successful placement): host RAPL package counter
+  when available; otherwise $c$ serves as a labelled proxy and is not
+  converted to joules without a measured factor.
+
+Primary: $L_{99}$, $\kappa$, $c$, time without a leader; secondary: $L_{50}$,
+energy. Uncertainty: paired difference with a percentile bootstrap interval
+over seeds; Holm correction across the primary metrics (family frozen in the
+harness slice).
+
+**Equal-budget boundary.** Same host, CPU and memory limits, API server, pod
+trace, and lease settings per arm; overlay weights, probes, messages, and
+stored state are charged to the overlay arm in $c$ and $L$.
+
+**Execution boundary.** Local, CPU only, inside a memory-limited virtual
+machine; no apply to any real cluster. Wall-clock, memory, output-size, and
+retry bounds are set in the harness slice, recorded per run with seed and run
+identity.
+
+**Host contention (amendment 2026-11-19, before any frozen calibration or
+confirmatory block).** Runs share one host with other work, so contention is
+recorded rather than removed. Per-cell `host_context` is a recorded covariate:
+host 1-minute load average, CPU and I/O pressure stall information avg10 in
+percent at cell start and end, MemAvailable in GiB at cell start and end, guest
+etcd slow-apply log lines, etcd database bytes, and etcd storage type. It is
+present in every cell row, including not-run cells. Cell order is randomised per
+block from the seed, and arm order is balanced across blocks; the balancing rule
+is frozen in the harness slice that adds the overlay arms. A block starts only
+when host CPU pressure some avg10 is at most 30 % and MemAvailable is at least
+12 GiB, read just before the block starts; an unreadable value refuses the
+block. A refused block's cells are recorded as not run with reason
+`host_contention`, as the scale paragraph requires for cells the host cannot
+run. Guest etcd data lives on a size-bounded tmpfs, so measured latency excludes
+durable-storage commit cost and results bind to that boundary; a production API
+server persists etcd to disk. The virtual machine gets a CPU count and no CPU
+pinning. Whether and how the covariate enters the confirmatory analysis is
+frozen in the harness slice before the first confirmatory run; until then it is
+reported and not adjusted for.
+
+**Profile sharding (amendment 2026-11-20, before any frozen calibration or
+confirmatory block).** The wall-time bound applies to each invocation. A
+profile is divided in its frozen block order into shards containing whole
+six-block Williams cycles. The shard size is frozen in the harness slice only
+after one timed development block at each configured node count satisfies the
+timing bound. For each node count, the bound in seconds is six times the
+configured cycles per shard times the sum of the setup bound in seconds and
+the number of run units per block times the longest measured run-unit duration
+in seconds. It must not exceed the invocation wall-time bound in seconds.
+Timing invocations remain diagnostics and are never merged into a profile.
+
+A profile merge requires matching configuration, source-manifest, VM-image,
+etcd-storage and whole-plan identities, shard size and shard count. It checks
+each record against its invocation receipt and configuration, refuses records
+outside the planned shard and duplicate units, and requires an invocation for
+every configured shard index. An invocation becomes final as soon as any
+record has a status other than `not_run`; failed and harness-fault records also
+make it final. A final invocation is never repeated, and its incomplete or
+unsuccessful units retain their recorded status. Only a wholly not-run
+invocation, including one with no records, may be rerun as a whole shard in a
+new directory with the same identity. This rule prevents selecting outcomes
+by repeating a shard after observing its results. Superseded invocations stay
+on disk and are listed in the merge index. A planned unit missing from a final
+invocation is reported as `not_run` with reason `shard_incomplete`; a shard with
+only wholly not-run invocations has no final directory and all its units are
+reported as not run.
+
+**Rejection gate.** Reject if any of (a)–(f) holds. Refine, with a new
+pre-registration, if none holds but a named mechanism or cost boundary failed.
+Proceed to a product-work proposal only if none holds, H-CP1 and H-CP1a stand,
+and the result holds at two or more node counts, as the Stage-1 promotion rule
+above requires for module scales. A simulated control-plane result is an
+engineering result about placement, not a scientific result about fungi, and
+does not change C-027, C-034, or C-578.

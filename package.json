@@ -79,6 +79,7 @@
     "workstation:fixture-026": "node experiments/workstation/fixture-026/runner.mjs",
     "workstation:fixture-027": "node experiments/workstation/fixture-027/runner.mjs",
     "workstation:fixture-029": "node experiments/workstation/fixture-029/suite-runner.mjs",
+    "test:workstation:candidate-001": "node --test --experimental-test-isolation=none --test-concurrency=1 experiments/workstation/candidate-001/*.test.mjs",
     "test:workstation:candidate-010": "node --test --experimental-test-isolation=none --test-concurrency=1 experiments/workstation/candidate-010/*.test.mjs",
     "test:workstation:fixture-007": "node --test --experimental-test-isolation=none experiments/workstation/fixture-007/*.test.mjs",
     "test:workstation:fixture-009": "node --test --experimental-test-isolation=none experiments/workstation/fixture-009/*.test.mjs",

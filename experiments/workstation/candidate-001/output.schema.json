@@ -1,0 +1,1040 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:20w:candidate-001:cell:v1",
+  "title": "Candidate 001 arm development cell, NO_RESULT",
+  "x-runtime-validator": {
+    "module": "contract.mjs",
+    "export": "assertCandidate001Cell",
+    "version_export": "CANDIDATE_001_CELL_CONTRACT_VERSION",
+    "contract_version": "candidate-001.a0-cell.v1",
+    "test": "contract.test.mjs"
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "artifact",
+    "authority",
+    "run_id",
+    "cell_id",
+    "arm",
+    "phase",
+    "seed",
+    "cell",
+    "status",
+    "reason",
+    "config_sha256",
+    "receipt_sha256",
+    "trace_sha256",
+    "raw_segment_sha256",
+    "raw_segment_bytes",
+    "audit_offset_bytes",
+    "metrics",
+    "replay",
+    "host_context"
+  ],
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "artifact": {
+      "const": "candidate-001"
+    },
+    "authority": {
+      "const": "NO_RESULT"
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{16}$"
+    },
+    "cell_id": {
+      "type": "string",
+      "pattern": "^(?:A(?:0|1|2|3|3f|4|4-noctx|4-nogate)-)?[a-z0-9-]{1,48}$"
+    },
+    "arm": {
+      "enum": [
+        "A0",
+        "A1",
+        "A2",
+        "A3",
+        "A3f",
+        "A4",
+        "A4-noctx",
+        "A4-nogate"
+      ]
+    },
+    "phase": {
+      "const": "development"
+    },
+    "seed": {
+      "enum": [
+        101,
+        202,
+        303
+      ]
+    },
+    "cell": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "n",
+        "heterogeneity",
+        "lambda_pods_s",
+        "replicas",
+        "partition"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]{1,48}$"
+        },
+        "n": {
+          "enum": [
+            100,
+            1000,
+            5000,
+            20000
+          ]
+        },
+        "heterogeneity": {
+          "enum": [
+            "homogeneous",
+            "heterogeneous"
+          ]
+        },
+        "lambda_pods_s": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 550
+        },
+        "replicas": {
+          "enum": [
+            1,
+            2,
+            4
+          ]
+        },
+        "partition": {
+          "type": "boolean"
+        }
+      }
+    },
+    "status": {
+      "enum": [
+        "completed",
+        "harness_fault",
+        "failed",
+        "not_run"
+      ]
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "config_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "receipt_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "trace_sha256": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "raw_segment_sha256": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "raw_segment_bytes": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967296
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "audit_offset_bytes": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "metrics": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/metrics"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "replay": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/replay"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "host_context": {
+      "$ref": "#/definitions/host_context"
+    },
+    "partition_target": {
+      "enum": [
+        null,
+        "current-lease-holder",
+        "replica-1"
+      ]
+    },
+    "lease_excerpt_sha256": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "lease_excerpt_lines": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4096
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "rehash_passes": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "message_counts": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ReplicaAgent",
+            "AgentReplica",
+            "ReplicaAggregator",
+            "AgentAggregator",
+            "AggregatorAgent"
+          ],
+          "properties": {
+            "ReplicaAgent": {
+              "$ref": "#/definitions/message_count_channel"
+            },
+            "AgentReplica": {
+              "$ref": "#/definitions/message_count_channel"
+            },
+            "ReplicaAggregator": {
+              "$ref": "#/definitions/message_count_channel"
+            },
+            "AgentAggregator": {
+              "$ref": "#/definitions/message_count_channel"
+            },
+            "AggregatorAgent": {
+              "$ref": "#/definitions/message_count_channel"
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "message_bytes": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ReplicaAgent",
+            "AgentReplica",
+            "ReplicaAggregator",
+            "AgentAggregator",
+            "AggregatorAgent"
+          ],
+          "properties": {
+            "ReplicaAgent": {
+              "$ref": "#/definitions/message_byte_channel"
+            },
+            "AgentReplica": {
+              "$ref": "#/definitions/message_byte_channel"
+            },
+            "ReplicaAggregator": {
+              "$ref": "#/definitions/message_byte_channel"
+            },
+            "AgentAggregator": {
+              "$ref": "#/definitions/message_byte_channel"
+            },
+            "AggregatorAgent": {
+              "$ref": "#/definitions/message_byte_channel"
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "cpu_cgroup_s": {
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "cpu_tick_s": {
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "memory_peak_bytes": {
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "pids_events_max": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "cpu_method": {
+      "enum": [
+        "tick",
+        "cgroup",
+        null
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "enum": [
+              "completed",
+              "harness_fault"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "metrics": {
+            "$ref": "#/definitions/metrics"
+          },
+          "replay": {
+            "$ref": "#/definitions/replay"
+          },
+          "trace_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "raw_segment_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "raw_segment_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "audit_offset_bytes": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "enum": [
+              "failed",
+              "not_run"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "metrics": {
+            "type": "null"
+          },
+          "replay": {
+            "type": "null"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "completed"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "reason": {
+            "type": "null"
+          },
+          "metrics": {
+            "properties": {
+              "status": {
+                "const": "completed"
+              },
+              "faults": {
+                "maxItems": 0
+              },
+              "admission_rejects": {
+                "const": 0
+              },
+              "g_adm": {
+                "enum": [
+                  0,
+                  null
+                ]
+              }
+            }
+          },
+          "cpu_cgroup_s": {
+            "type": "number",
+            "minimum": 0
+          },
+          "cpu_tick_s": {
+            "type": "number",
+            "minimum": 0
+          },
+          "memory_peak_bytes": {
+            "type": "number",
+            "minimum": 0
+          },
+          "pids_events_max": {
+            "const": 0
+          },
+          "cpu_method": {
+            "const": "tick"
+          }
+        },
+        "required": [
+          "cpu_cgroup_s",
+          "cpu_tick_s",
+          "memory_peak_bytes",
+          "pids_events_max",
+          "cpu_method"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "harness_fault"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          },
+          "metrics": {
+            "properties": {
+              "status": {
+                "const": "harness_fault"
+              },
+              "faults": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "arm": {
+            "const": "A0"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "metrics": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "lease_role": {
+                    "enum": [
+                      "leader",
+                      "no-leader"
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "metrics": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "lease_role": {
+                    "const": "per-replica"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "cell": {
+            "properties": {
+              "partition": {
+                "const": false
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "partition_target": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "if": {
+          "properties": {
+            "arm": {
+              "const": "A0"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "partition_target": {
+              "const": "current-lease-holder"
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "partition_target": {
+              "const": "replica-1"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "enum": [
+              "not_run",
+              "failed",
+              "harness_fault"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "cpu_cgroup_s": {
+            "type": "null"
+          },
+          "cpu_tick_s": {
+            "type": "null"
+          },
+          "memory_peak_bytes": {
+            "type": "null"
+          },
+          "pids_events_max": {
+            "type": "null"
+          },
+          "cpu_method": {
+            "type": "null"
+          }
+        }
+      }
+    }
+  ],
+  "definitions": {
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "L50_ms",
+        "L99_ms",
+        "kappa",
+        "g_adm",
+        "leaderless_s",
+        "c",
+        "accepted_bindings",
+        "rejected_bindings",
+        "admission_rejects",
+        "successful_placements",
+        "pending",
+        "lease_losses",
+        "scheduler_cpu_s",
+        "lease_role",
+        "status",
+        "faults"
+      ],
+      "properties": {
+        "L50_ms": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "description": "Nearest-rank median placement latency, ms."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "L99_ms": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "description": "Nearest-rank p99 placement latency, ms."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kappa": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "description": "API-rejected Bindings per 1000 accepted Bindings."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "g_adm": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "description": "Emulated admission rejections per 1000 accepted Bindings."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "leaderless_s": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "description": "Uncovered seconds after first acquire."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "c": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "description": "Scheduler CPU-seconds per successful placement."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "accepted_bindings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rejected_bindings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "admission_rejects": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "successful_placements": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pending": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lease_losses": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "scheduler_cpu_s": {
+          "type": "number",
+          "minimum": 0
+        },
+        "lease_role": {
+          "enum": [
+            "leader",
+            "no-leader",
+            "per-replica"
+          ]
+        },
+        "status": {
+          "enum": [
+            "completed",
+            "harness_fault"
+          ]
+        },
+        "faults": {
+          "type": "array",
+          "maxItems": 200000,
+          "items": {
+            "type": "string",
+            "maxLength": 256
+          }
+        }
+      }
+    },
+    "replay": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "send_lag_p99_ms",
+        "replay_lag"
+      ],
+      "properties": {
+        "send_lag_p99_ms": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "replay_lag": {
+          "type": "boolean"
+        }
+      }
+    },
+    "host_context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "load1_start",
+        "load1_end",
+        "psi_cpu_some_avg10_start",
+        "psi_cpu_some_avg10_end",
+        "psi_io_some_avg10_start",
+        "psi_io_some_avg10_end",
+        "psi_io_full_avg10_start",
+        "psi_io_full_avg10_end",
+        "mem_available_GiB_start",
+        "mem_available_GiB_end",
+        "etcd_slow_apply_count",
+        "etcd_db_bytes",
+        "etcd_storage"
+      ],
+      "properties": {
+        "load1_start": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "load1_end": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "psi_cpu_some_avg10_start": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "psi_cpu_some_avg10_end": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "psi_io_some_avg10_start": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "psi_io_some_avg10_end": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "psi_io_full_avg10_start": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "psi_io_full_avg10_end": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "etcd_slow_apply_count": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "etcd_db_bytes": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "etcd_storage": {
+          "enum": [
+            "disk",
+            "tmpfs",
+            null
+          ]
+        },
+        "mem_available_GiB_start": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mem_available_GiB_end": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "description": "Recorded per-cell host covariate, including not-run cells; unused by cell eligibility and metrics."
+    },
+    "message_count_channel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sent",
+        "received",
+        "refused"
+      ],
+      "properties": {
+        "sent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "received": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "refused": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "message_byte_channel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sent",
+        "received"
+      ],
+      "properties": {
+        "sent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "received": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      }
+    }
+  }
+}

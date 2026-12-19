@@ -285,10 +285,9 @@ func loadManifestFullTests(root string, jobs []job) ([]manifestFullTest, error) 
 			len(entries), maximumWorkstationManifestFiles,
 		)
 	}
-	expected := make(map[string]struct{})
+	expected := make(map[string]struct{}, len(jobs))
 	for _, current := range jobs {
-		artifact := workstationManifestArtifact(current.artifact)
-		if artifact != "core" {
+		if artifact := workstationManifestArtifact(current.artifact); artifact != "core" {
 			expected[artifact] = struct{}{}
 		}
 	}

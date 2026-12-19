@@ -22,6 +22,7 @@
     { "lane": "workstation-fixture-007", "artifact": "fixture-007", "script": "test:workstation:fixture-007", "creation_rank": 18, "pack": "short" },
     { "lane": "workstation-fixture-025", "artifact": "fixture-025", "script": "test:workstation:fixture-025", "creation_rank": 19, "pack": "short" },
     { "lane": "workstation-fixture-020", "artifact": "fixture-020", "script": "test:workstation:fixture-020", "creation_rank": 20, "pack": "short" },
-    { "lane": "workstation-fixture-009", "artifact": "fixture-009", "script": "test:workstation:fixture-009", "creation_rank": 21, "pack": "short" }
+    { "lane": "workstation-fixture-009", "artifact": "fixture-009", "script": "test:workstation:fixture-009", "creation_rank": 21, "pack": "short" },
+    { "lane": "workstation-candidate-001", "artifact": "candidate-001", "script": "test:workstation:candidate-001", "creation_rank": 22 }
   ]
 }
