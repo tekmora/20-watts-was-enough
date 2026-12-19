@@ -7,7 +7,7 @@
     "pdf": "public/downloads/20-watts-was-enough-full-concept-book.pdf",
     "manifest": "public/downloads/book-manifest.json",
     "pdf_sha256": "1c8ed7d5836e3fee8885ea54040332a092897b86bd2c8762f03cb8cca75fc6f2",
-    "manifest_sha256": "2bee51c5640e0c2b8c024e91cc8cce88ae437be9b19664b51968e63a71c01044",
+    "manifest_sha256": "551dad15180c8742646c01219cb3a49f6ec8800411cde0889ee42d2c3b178d09",
     "size_bytes": 13410836,
     "pages": 412,
     "page_size_name": "A4",
@@ -18,7 +18,7 @@
     "pdf_version": "1.4",
     "tagged": true,
     "source_ref": "main",
-    "source_digest": "ef28d1306f9a60ef9c80e38df99aead5fad83eca72398f55f094431a5b14bda2",
+    "source_digest": "b53d3c1979ff3e4c97deffd17ad03238a91e06cde4f69c991f851dd0f5875164",
     "version": "0.5.0"
   },
   "tools": {
