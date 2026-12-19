@@ -27,7 +27,7 @@ KWOK configuration. The harness starts each scheduler under its own UID,
 `c001-s1` through `c001-s4`, with a separate UTS hostname identifying the lease
 holder. Partition cells isolate the current A0 holder with an nftables output
 rule matching its socket UID and the API server's TCP port; the rule is removed
-after 20 s. For the overlay arms the rule also covers the arm control ports
+after 20 s. For the overlay arms the rule also drops outgoing traffic to the arm control ports
 (agents, aggregator), so each arm loses the same reachability. An admitted block's VM is deleted after execution, including on setup or cell failure.
 A teardown failure names the retained VM and terminates the run.
 

@@ -769,7 +769,7 @@ test('VM etcd diagnostics: bounded db stat, absent files and malformed replay fi
   assert.deepEqual([hostContext(null, null, 0).etcd_db_bytes, hostContext(null, null, 0).etcd_storage], [null, null]);
 });
 
-test('VM tmpfs ENOSPC: cell remains not_run with and without guest cause wrapper', async () => {
+test('VM tmpfs ENOSPC before cell start: cell remains not_run with and without guest cause wrapper', async () => {
   const original = console.error; console.error = () => {};
   try {
     for (const wrapped of [false, true]) {
