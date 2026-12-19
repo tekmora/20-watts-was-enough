@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "artifact": "fixture-019",
+  "protocol": "FM-T01-tail",
+  "profile": "smoke",
+  "seed_count": 8,
+  "opportunities_per_seed": 1,
+  "regimes": ["base"],
+  "fitting_rows": 30000,
+  "evaluation_rows": 100000,
+  "tail_bootstrap_resamples": 1999,
+  "gaussian_mc_draws": 100000,
+  "analysis_resamples": 2000,
+  "safety_limit": 5.0,
+  "claim_eligible": false
+}

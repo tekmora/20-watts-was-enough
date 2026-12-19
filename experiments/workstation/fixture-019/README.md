@@ -1,4 +1,4 @@
-# Fixture F-019 workstation harness — FM-T02 forecast slice
+# Fixture F-019 workstation harness — FM-T01 and FM-T02 smoke slices
 
 This is the first executable slice of
 [Fixture F-019](../../fixtures/019-finance-risk-attention-governance.md): the
@@ -92,3 +92,64 @@ time, wall time, and process peak RSS are recorded while joules and watts remain
 `not measured`. The manifest's memory and disk figures are planning envelopes;
 this development runner does not enforce process-tree memory or output-byte
 budgets and must not be described as doing so.
+
+## FM-T01 public-development smoke track
+
+The runner also exposes a bounded public-development smoke and diagnostic track
+for FM-T01 (`--protocol fm-t01`, linked to C-1480) alongside the default
+`--protocol fm-t02` forecast track. Omitting `--protocol` selects `fm-t02` so
+existing commands and FM-T02 work-unit records stay byte-identical; the run
+identity changes because it hashes the new source files.
+
+Run the 8-seed FM-T01 smoke profile and its 64-seed development profile from the
+repository root:
+
+```bash
+npm run workstation:fixture-019 -- prepare --protocol fm-t01 --profile smoke
+npm run workstation:fixture-019 -- smoke --protocol fm-t01 --profile smoke --output experiments/workstation/runs/fixture-019-fm-t01-smoke --resume false
+npm run workstation:fixture-019 -- analyze --protocol fm-t01 --output experiments/workstation/runs/fixture-019-fm-t01-smoke
+npm run workstation:fixture-019 -- validate --protocol fm-t01 --output experiments/workstation/runs/fixture-019-fm-t01-smoke
+npm run workstation:fixture-019 -- run --protocol fm-t01 --profile development --output experiments/workstation/runs/fixture-019-fm-t01-development --resume false
+```
+
+Only the development base regime (`rho = 0.15`, jump probability `0.005`, Pareto
+shape `3`, scale `4`) is executable; confirmation and transfer splits are
+refused fail-closed, and every FM-T01 output carries `NO_RESULT` authority with
+`claim_eligible=false`, `scientific_result=false`, and
+`energy_conclusion_allowed=false`.
+
+The manifest's execution-claim scope stays C-1481: its reviewed non-energy
+boundary (`fixture-019.c-1481.non-energy.v1`) names C-1481 alone, so C-1480
+enters that scope only after a reviewed binding names it.
+
+### FM-T01 implementation readings (pending review, not protocol text)
+
+The following operational choices in `t01_generator.py` and `t01_estimators.py`
+are implementation readings — **pending review, not protocol text**:
+
+- **Fitting-then-evaluation draw order** (pending review, not protocol text):
+  from a single `PCG64DXSM` stream seeded by low64 big-endian of
+  `SHA256("FM-v1|FM-T01|dev|base|<replicate>")`, the 30,000-row fitting matrix
+  is drawn first and the independent 100,000-row evaluation matrix is drawn
+  second. Within each stream of `n` rows, draws proceed in fixed order:
+  common normal `Z_0` of shape `(n,)`, idiosyncratic normals `Z_1..Z_32` of
+  shape `(n, 32)`, jump-event uniform `U_event` of shape `(n,)`, and Pareto
+  uniform `U = 1 - rng.random(n)` of shape `(n,)`. Channel loadings use
+  1-based indices `i = 1..32` (`b_i = 1 + 0.5 * (i mod 4)`).
+- **Decision width definition** (pending review, not protocol text): for the
+  25% relative-width abstention rule across the 1,999 paired bootstrap resamples
+  seeded by `SHA256("FM-v1|FM-T01|dev|base|<replicate>|tail-bootstrap")`,
+  decision width is defined as the 1,980th minus the 20th sorted bootstrap
+  estimate (one-based; zero-based indices `1979` and `19`) and compared against
+  `0.25 * max(|estimate|, 1e-12)` using each deployable arm's own point
+  estimate.
+- **Scenario stress arm** (pending review, not protocol text): the fixed
+  common-jump scenario-stress loss is evaluated as
+  `mean(L_portfolio) + sum_i w_i * b_i * 4 * (0.01)^(-1 / alpha_regime)` on the
+  fitting sample and on each bootstrap resample.
+- **Gaussian MC stream** (pending review, not protocol text): covariance-based
+  Gaussian Monte Carlo ES 0.99 draws one shared stream of 100,000 standard
+  normals from `PCG64DXSM` seeded by low64 big-endian of
+  `SHA256("FM-v1|FM-T01|dev|base|<replicate>|gaussian-mc")`, scales it by each
+  sample's portfolio mean and sample standard deviation (`ddof=1`), and takes
+  the 0.99 Acerbi-Tasche empirical ES of the scaled stream.

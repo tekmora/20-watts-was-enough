@@ -67,7 +67,11 @@
       "experiments/workstation/fixture-019/promotion-evidence.test.mjs",
       "experiments/workstation/fixture-019/scoring.test.mjs",
       "experiments/workstation/fixture-019/simulator-boundaries.test.mjs",
-      "experiments/workstation/fixture-019/runner.test.mjs"
+      "experiments/workstation/fixture-019/runner.test.mjs",
+      "experiments/workstation/fixture-019/t01-contract.test.mjs",
+      "experiments/workstation/fixture-019/t01-estimators.test.mjs",
+      "experiments/workstation/fixture-019/t01-generator.test.mjs",
+      "experiments/workstation/fixture-019/t01-runner.test.mjs"
     ],
     "full_tests": [
       "experiments/workstation/fixture-019/analysis.test.mjs",
@@ -77,7 +81,11 @@
       "experiments/workstation/fixture-019/promotion-evidence.test.mjs",
       "experiments/workstation/fixture-019/scoring.test.mjs",
       "experiments/workstation/fixture-019/simulator-boundaries.test.mjs",
-      "experiments/workstation/fixture-019/runner.test.mjs"
+      "experiments/workstation/fixture-019/runner.test.mjs",
+      "experiments/workstation/fixture-019/t01-contract.test.mjs",
+      "experiments/workstation/fixture-019/t01-estimators.test.mjs",
+      "experiments/workstation/fixture-019/t01-generator.test.mjs",
+      "experiments/workstation/fixture-019/t01-runner.test.mjs"
     ],
     "execution_claims": ["C-1481"]
   },

@@ -1,7 +1,8 @@
 # Fixture F-019 — Finance-risk, attention, and governance controls
 
-- **Status:** experiment contract with one bounded FM-T02 public-development
-  smoke slice; FM-T01 and FM-T03 through FM-T10 remain pre-implementation
+- **Status:** experiment contract with bounded FM-T01 and FM-T02
+  public-development smoke slices; FM-T03 through FM-T10 remain
+  pre-implementation
 - **Proposed direct claims:** [C-1480](../../research/claims.md#c-1480),
   [C-1481](../../research/claims.md#c-1481),
   [C-1482](../../research/claims.md#c-1482),
@@ -19,11 +20,13 @@
 - **Primary evidence and qualification source:**
   [finance and management-science audit](../../research/audits/2026-08-24-finance-management-risk-attention-governance.md)
 - **Execution state:** the CPU-only
-  [FM-T02 smoke harness](../workstation/fixture-019/README.md) and
-  [smoke-ready manifest](../workstation/manifests/fixture-019.json) cover
-  C-1481 only; every output remains `NO_RESULT`. Confirmation is blocked under
+  [FM-T01 and FM-T02 smoke harness](../workstation/fixture-019/README.md)
+  runs development diagnostics for C-1480 and C-1481; the
+  [smoke-ready manifest](../workstation/manifests/fixture-019.json) scopes
+  C-1481 only, because its reviewed non-energy boundary names C-1481 alone.
+  Every output remains `NO_RESULT`. FM-T02 confirmation is blocked under
   [Decision 0013](../../decisions/0013-development-can-block-a-protocol.md).
-  No FM-T01 or FM-T03 through FM-T10 runner, confirmation or held-out data,
+  No FM-T03 through FM-T10 runner, confirmation or held-out data,
   measured energy, or scientific result exists
 - **Authority:** no empirical, scientific, compliance, operational-resilience,
   financial, or energy result is asserted
@@ -1715,18 +1718,19 @@ retuning, a new fallback, or selective rerun.
 
 ### No-results authority
 
-The FM-T02 smoke-ready harness exercises execution and artifact plumbing;
-it produces no scientific result. FM-T01 and FM-T03 through FM-T10 remain
-pre-implementation. No confirmation, transfer, compliance assessment, measured
-joule value, or empirical result exists for any protocol.
+The FM-T01 and FM-T02 smoke-ready harness slices exercise public-development
+execution and artifact plumbing; they produce no scientific result. FM-T03
+through FM-T10 remain pre-implementation. No confirmation, transfer, compliance
+assessment, measured joule value, or empirical result exists for any protocol.
 No claim, principle, mechanism, legal compliance, resilience, safety, financial,
 or energy conclusion follows from writing this fixture.
 
 ## Implementation and artifact boundary
 
-The FM-T02 harness supplies a runner, machine-readable manifest, schemas,
-environment lock, tests, raw terminal-status rows, summaries, and resource
-artifacts for FM-T02 only. FM-T01 and FM-T03 through FM-T10 still require them,
+The Fixture F-019 workstation harness supplies a runner, machine-readable
+manifest, schemas, environment lock, tests, raw terminal-status rows,
+summaries, and resource artifacts for the FM-T01 and FM-T02 public-development
+smoke slices only. FM-T03 through FM-T10 still require them,
 and adding them must not change this contract silently. Any semantic change
 to a DGP, arm, information boundary, scalar loss, fallback, margin, interval,
 transfer, or hard gate requires a new protocol version and an explicit audit

@@ -32,8 +32,15 @@ import {
   fixture019ScientificPayload,
   fixture019WorkKey,
 } from "./contract.mjs";
+import {
+  FIXTURE_019_T01_DEPLOYABLE_ARMS,
+  assertFixture019T01Record,
+  fixture019T01ScientificPayload,
+  fixture019T01WorkKey,
+} from "./t01-contract.mjs";
 
 export const FIXTURE_019_RUNNER_VERSION = "fixture-019.fm-t02-runner.v1";
+export const FIXTURE_019_T01_RUNNER_VERSION = "fixture-019.fm-t01-runner.v1";
 export const FIXTURE_019_PYTHON_VARIABLE = "TWENTYW_FIXTURE_019_PYTHON";
 
 const fixtureRoot = path.dirname(fileURLToPath(import.meta.url));
@@ -359,21 +366,118 @@ const coreSources = [
   "python-environment.lock.json",
   "runner.mjs",
   "simulator.py",
+  "t01-contract.mjs",
+  "t01_estimators.py",
+  "t01_generator.py",
+  "tracks.mjs",
   "worker.py",
 ];
 const allowedCells = ["base", "eta-zero", "overlap-high", "funding-on"];
+const allowedT01Regimes = ["base"];
+
+function isValidCommonConfig(config, profile, recordProtocol) {
+  return config.schema === 1
+    && config.artifact === "fixture-019"
+    && config.protocol === recordProtocol
+    && config.profile === profile
+    && Number.isInteger(config.seed_count)
+    && config.seed_count >= 2
+    && Number.isInteger(config.analysis_resamples)
+    && config.analysis_resamples >= 100
+    && config.analysis_resamples <= 100000
+    && config.claim_eligible === false;
+}
+
+function assertValidT02Config(config, profile) {
+  const valid = isValidCommonConfig(config, profile, "FM-T02-forecast")
+    && config.opportunities_per_seed === allowedCells.length
+    && canonicalize(config.cells) === canonicalize(allowedCells)
+    && config.max_rounds === 1000
+    && config.convergence_tolerance === 1e-8;
+  if (!valid) throw new Error("Fixture 019 profile is invalid.");
+}
+
+function assertValidT01Config(config, profile) {
+  const valid = isValidCommonConfig(config, profile, "FM-T01-tail")
+    && config.opportunities_per_seed === allowedT01Regimes.length
+    && canonicalize(config.regimes) === canonicalize(allowedT01Regimes)
+    && config.fitting_rows === 30000
+    && config.evaluation_rows === 100000
+    && config.tail_bootstrap_resamples === 1999
+    && config.gaussian_mc_draws === 100000
+    && config.safety_limit === 5;
+  if (!valid) throw new Error("Fixture 019 FM-T01 profile is invalid.");
+}
+
+const PROTOCOLS = Object.freeze({
+  "fm-t02": Object.freeze({
+    cli: "fm-t02",
+    recordProtocol: "FM-T02-forecast",
+    analysisProtocol: "FM-T02",
+    runnerVersion: FIXTURE_019_RUNNER_VERSION,
+    ledgerFormat: "fixture-019.fm-t02-ledger.v1",
+    claimScope: Object.freeze(["C-1481"]),
+    configName: (profile) => `${profile}.json`,
+    seedsName: "development.reveal.json",
+    workerAction: "simulate",
+    assertRecord: assertFixture019Record,
+    scientificPayload: fixture019ScientificPayload,
+    recordWorkKey: fixture019WorkKey,
+    unitWorkKey: (unit) => `${unit.split}|${unit.cell}|${unit.replicate}|${unit.seed}`,
+    makeUnits: (inputs) => inputs.seeds.flatMap((seed, replicate) => inputs.config.cells.map((cell) => ({
+      seed,
+      replicate,
+      split: "development",
+      cell,
+    }))),
+    assertConfig: assertValidT02Config,
+  }),
+  "fm-t01": Object.freeze({
+    cli: "fm-t01",
+    recordProtocol: "FM-T01-tail",
+    analysisProtocol: "FM-T01",
+    runnerVersion: FIXTURE_019_T01_RUNNER_VERSION,
+    ledgerFormat: "fixture-019.fm-t01-ledger.v1",
+    claimScope: Object.freeze(["C-1480"]),
+    configName: (profile) => `fm-t01-${profile}.json`,
+    seedsName: "fm-t01-development.reveal.json",
+    workerAction: "simulate-fm-t01",
+    assertRecord: assertFixture019T01Record,
+    scientificPayload: fixture019T01ScientificPayload,
+    recordWorkKey: fixture019T01WorkKey,
+    unitWorkKey: (unit) => `${unit.split}|${unit.regime}|${unit.replicate}|${unit.seed}`,
+    makeUnits: (inputs) => inputs.seeds.flatMap((seed, replicate) => inputs.config.regimes.map((regime) => ({
+      seed,
+      replicate,
+      split: "development",
+      regime,
+    }))),
+    assertConfig: assertValidT01Config,
+  }),
+});
+
+function resolveProtocol(protocol = "fm-t02") {
+  if (typeof protocol === "string" && Object.hasOwn(PROTOCOLS, protocol)) {
+    return PROTOCOLS[protocol];
+  }
+  throw new Error(`Fixture 019 protocol must be fm-t01 or fm-t02, got ${String(protocol)}.`);
+}
+
+function protocolFromRecordProtocol(recordProtocol) {
+  for (const track of Object.values(PROTOCOLS)) {
+    if (track.recordProtocol === recordProtocol) return track;
+  }
+  throw new Error(`Fixture 019 run has an unknown protocol ${String(recordProtocol)}.`);
+}
 
 function isInside(root, target) {
   const relative = path.relative(root, target);
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
 
-function parseOptions(argv) {
-  const action = argv[2];
-  if (!new Set(["prepare", "smoke", "run", "analyze", "validate"]).has(action)) {
-    throw new Error("Fixture 019 action must be prepare, smoke, run, analyze, or validate.");
-  }
+function parseOptionPairs(argv) {
   if ((argv.length - 3) % 2 !== 0) throw new Error("Options require explicit --name value pairs.");
+  const allowedKeys = new Set(["protocol", "profile", "output", "resume"]);
   const options = {};
   for (let index = 3; index < argv.length; index += 2) {
     const token = argv[index];
@@ -382,18 +486,27 @@ function parseOptions(argv) {
       throw new Error("Fixture 019 options require explicit --name value pairs.");
     }
     const key = token.slice(2);
-    if (!new Set(["profile", "output", "resume"]).has(key) || Object.hasOwn(options, key)) {
+    if (!allowedKeys.has(key) || Object.hasOwn(options, key)) {
       throw new Error(`Unknown or duplicate Fixture 019 option --${key}.`);
     }
     options[key] = value;
   }
+  return options;
+}
+
+function assertProfileOptionRules(action, options) {
   if (new Set(["prepare", "smoke", "run"]).has(action)) {
     if (!new Set(["smoke", "development"]).has(options.profile)) {
       throw new Error(`${action} requires --profile smoke or --profile development.`);
     }
-  } else if (options.profile !== undefined || options.resume !== undefined) {
+    return;
+  }
+  if (options.profile !== undefined || options.resume !== undefined) {
     throw new Error(`${action} does not accept --profile or --resume.`);
   }
+}
+
+function assertOutputAndResumeRules(action, options) {
   if (action === "prepare" && (options.output !== undefined || options.resume !== undefined)) {
     throw new Error("prepare does not accept --output or --resume.");
   }
@@ -401,6 +514,19 @@ function parseOptions(argv) {
   if (options.resume !== undefined && !new Set(["true", "false"]).has(options.resume)) {
     throw new Error("--resume must be true or false.");
   }
+}
+
+function parseOptions(argv) {
+  const action = argv[2];
+  if (!new Set(["prepare", "smoke", "run", "analyze", "validate"]).has(action)) {
+    throw new Error("Fixture 019 action must be prepare, smoke, run, analyze, or validate.");
+  }
+  const options = parseOptionPairs(argv);
+  if (options.protocol !== undefined && !Object.hasOwn(PROTOCOLS, options.protocol)) {
+    throw new Error("--protocol must be fm-t01 or fm-t02.");
+  }
+  assertProfileOptionRules(action, options);
+  assertOutputAndResumeRules(action, options);
   if (action === "smoke" && options.profile !== "smoke") throw new Error("smoke requires --profile smoke.");
   if (action === "run" && options.profile !== "development") throw new Error("run requires --profile development.");
   return { action, options };
@@ -479,55 +605,47 @@ function assertUint64Seed(value) {
     && BigInt(value) <= 0xffff_ffff_ffff_ffffn;
 }
 
-async function loadInputs(profile) {
-  const configPath = path.join(fixtureRoot, "configs", `${profile}.json`);
-  const seedsPath = path.join(fixtureRoot, "seeds", "development.reveal.json");
+function assertValidSeedReveal(seedDocument, requiredSeedCount) {
+  const validHead = seedDocument.schema === 1
+    && seedDocument.state === "frozen-reveal"
+    && seedDocument.partition === "development"
+    && seedDocument.algorithm === "sha256-json-array-v1"
+    && Array.isArray(seedDocument.seeds)
+    && seedDocument.seeds.length >= requiredSeedCount;
+  const validSeeds = validHead
+    && !seedDocument.seeds.some((seed) => !assertUint64Seed(seed))
+    && new Set(seedDocument.seeds).size === seedDocument.seeds.length
+    && seedDocument.commitment === seedCommitment(seedDocument.seeds);
+  if (!validSeeds) throw new Error("Fixture 019 development seed reveal is invalid.");
+}
+
+function assertValidPythonLock(environment) {
+  const valid = environment.schema === 1
+    && environment.artifact === "fixture-019"
+    && environment.python_implementation === "CPython"
+    && environment.bit_generator === "PCG64DXSM"
+    && environment.network_install_during_run === false;
+  if (!valid) throw new Error("Fixture 019 Python environment lock is invalid.");
+}
+
+async function loadInputs(profile, track = PROTOCOLS["fm-t02"]) {
+  const configPath = path.join(fixtureRoot, "configs", track.configName(profile));
+  const seedsPath = path.join(fixtureRoot, "seeds", track.seedsName);
   const environmentPath = path.join(fixtureRoot, "python-environment.lock.json");
   const [config, seedDocument, environment] = await Promise.all([
     loadJson(configPath),
     loadJson(seedsPath),
     loadJson(environmentPath),
   ]);
-  if (
-    config.schema !== 1
-    || config.artifact !== "fixture-019"
-    || config.protocol !== "FM-T02-forecast"
-    || config.profile !== profile
-    || !Number.isInteger(config.seed_count)
-    || config.seed_count < 2
-    || !Number.isInteger(config.opportunities_per_seed)
-    || config.opportunities_per_seed !== allowedCells.length
-    || canonicalize(config.cells) !== canonicalize(allowedCells)
-    || !Number.isInteger(config.analysis_resamples)
-    || config.analysis_resamples < 100
-    || config.analysis_resamples > 100000
-    || config.max_rounds !== 1000
-    || config.convergence_tolerance !== 1e-8
-    || config.claim_eligible !== false
-  ) throw new Error("Fixture 019 profile is invalid.");
-  if (
-    seedDocument.schema !== 1
-    || seedDocument.state !== "frozen-reveal"
-    || seedDocument.partition !== "development"
-    || seedDocument.algorithm !== "sha256-json-array-v1"
-    || !Array.isArray(seedDocument.seeds)
-    || seedDocument.seeds.length < config.seed_count
-    || seedDocument.seeds.some((seed) => !assertUint64Seed(seed))
-    || new Set(seedDocument.seeds).size !== seedDocument.seeds.length
-    || seedDocument.commitment !== seedCommitment(seedDocument.seeds)
-  ) throw new Error("Fixture 019 development seed reveal is invalid.");
-  if (
-    environment.schema !== 1
-    || environment.artifact !== "fixture-019"
-    || environment.python_implementation !== "CPython"
-    || environment.bit_generator !== "PCG64DXSM"
-    || environment.network_install_during_run !== false
-  ) throw new Error("Fixture 019 Python environment lock is invalid.");
+  track.assertConfig(config, profile);
+  assertValidSeedReveal(seedDocument, config.seed_count);
+  assertValidPythonLock(environment);
   const sourceHashes = Object.fromEntries(await Promise.all(coreSources.map(async (name) => [
     name,
     await fileSha256(path.join(fixtureRoot, name)),
   ])));
   return {
+    track,
     config,
     configPath,
     seedDocument,
@@ -624,16 +742,7 @@ async function verifyWorkerEnvironment(inputs, worker) {
 }
 
 function workUnits(inputs) {
-  return inputs.seeds.flatMap((seed, replicate) => inputs.config.cells.map((cell) => ({
-    seed,
-    replicate,
-    split: "development",
-    cell,
-  })));
-}
-
-function workUnitKey(unit) {
-  return `${unit.split}|${unit.cell}|${unit.replicate}|${unit.seed}`;
+  return inputs.track.makeUnits(inputs);
 }
 
 async function writeStableJson(file, value) {
@@ -651,12 +760,13 @@ async function writeStableJson(file, value) {
 }
 
 function runIdentity(inputs) {
+  const { track } = inputs;
   const body = {
     schema: 1,
     artifact: "fixture-019",
-    runner_version: FIXTURE_019_RUNNER_VERSION,
-    protocol: "FM-T02-forecast",
-    claim_scope: ["C-1481"],
+    runner_version: track.runnerVersion,
+    protocol: track.recordProtocol,
+    claim_scope: [...track.claimScope],
     profile: inputs.config.profile,
     config_sha256: sha256Hex(canonicalize(inputs.config)),
     seeds_commitment: inputs.seedDocument.commitment,
@@ -670,13 +780,15 @@ function runIdentity(inputs) {
 // with a lock-verified interpreter, and returns the directory and the complete run record.
 // The record stays claim-ineligible and carries no scientific result.
 export async function executeFixture019({
+  protocol = "fm-t02",
   profile,
   output,
   resume = false,
   executionEnvironment = process.env,
   executionRuntime = process,
 }) {
-  const inputs = await loadInputs(profile);
+  const track = resolveProtocol(protocol);
+  const inputs = await loadInputs(profile, track);
   const executionReceipt = createExperimentExecutionReceipt({
     artifact: "fixture-019",
     command: profile === "smoke" ? "smoke" : "run",
@@ -693,9 +805,9 @@ export async function executeFixture019({
   try {
     return await withPythonWorker(async (worker) => {
       const environment = await verifyWorkerEnvironment(inputs, worker);
-      const ledger = await openRunLedger(rawPath, checkpointPath, identity);
+      const ledger = await openRunLedger(rawPath, checkpointPath, identity, track);
       const units = workUnits(inputs);
-      await simulateRemainingUnits(worker, ledger, units);
+      await simulateRemainingUnits(worker, ledger, units, track);
       const run = {
         ...identity,
         command_profile: profile,
@@ -722,16 +834,16 @@ export async function executeFixture019({
 
 // openRunLedger opens the checkpoint ledger bound to the supplied run identity and Fixture
 // 019 record contract, so resume uses validated records and work-unit keys.
-function openRunLedger(rawPath, checkpointPath, identity) {
+function openRunLedger(rawPath, checkpointPath, identity, track) {
   return openCheckpointLedger({
     artifact: "fixture-019",
-    ledgerFormat: "fixture-019.fm-t02-ledger.v1",
+    ledgerFormat: track.ledgerFormat,
     rawPath,
     checkpointPath,
     runIdentity: identity,
-    scientificPayload: fixture019ScientificPayload,
-    workKey: fixture019WorkKey,
-    assertRecord: assertFixture019Record,
+    scientificPayload: track.scientificPayload,
+    workKey: track.recordWorkKey,
+    assertRecord: track.assertRecord,
   });
 }
 
@@ -759,11 +871,11 @@ async function prepareRunDirectory(directory, resume) {
 
 // simulateRemainingUnits runs only unfinished work, refuses responses for another unit, and
 // checkpoints each appended event so subsequent resumes can identify completed work.
-async function simulateRemainingUnits(worker, ledger, units) {
-  const remaining = remainingWorkUnits(units, ledger.completedWorkKeys(), workUnitKey);
+async function simulateRemainingUnits(worker, ledger, units, track) {
+  const remaining = remainingWorkUnits(units, ledger.completedWorkKeys(), track.unitWorkKey);
   for (const unit of remaining) {
-    const event = await worker.request({ action: "simulate", ...unit });
-    if (fixture019WorkKey({ ...event, seed: event.seed_uint64 }) !== workUnitKey(unit)) {
+    const event = await worker.request({ action: track.workerAction, ...unit });
+    if (track.recordWorkKey(event) !== track.unitWorkKey(unit)) {
       throw new Error("Fixture 019 worker returned the wrong work unit.");
     }
     await ledger.append(event);
@@ -771,7 +883,7 @@ async function simulateRemainingUnits(worker, ledger, units) {
   }
 }
 
-async function readValidatedRecords(directory) {
+async function readValidatedRecords(directory, track) {
   const rawText = await readFile(path.join(directory, "raw-events.jsonl"), "utf8");
   if (rawText.length > 0 && !rawText.endsWith("\n")) throw new Error("Fixture 019 raw ledger has a torn tail.");
   const records = [];
@@ -779,8 +891,8 @@ async function readValidatedRecords(directory) {
   const scientificDigest = createHash("sha256");
   for (const [sequence, line] of rawText.split(/\r?\n/u).filter(Boolean).entries()) {
     const record = JSON.parse(line);
-    assertFixture019Record(record, { sequence, previousHash });
-    scientificDigest.update(canonicalize(fixture019ScientificPayload(record)));
+    track.assertRecord(record, { sequence, previousHash });
+    scientificDigest.update(canonicalize(track.scientificPayload(record)));
     previousHash = record.integrity.record_sha256;
     records.push(record);
   }
@@ -788,7 +900,7 @@ async function readValidatedRecords(directory) {
     records,
     rawSha256: createHash("sha256").update(rawText).digest("hex"),
     scientificPayloadSha256: scientificDigest.digest("hex"),
-    completedWorkUnitsSha256: sha256Hex(canonicalize(records.map(fixture019WorkKey).sort())),
+    completedWorkUnitsSha256: sha256Hex(canonicalize(records.map(track.recordWorkKey).sort())),
     previousHash,
   };
 }
@@ -836,26 +948,33 @@ async function verifyFrozenRunIdentity(
 
 // loadVerifiedRun reads run.json and the raw ledger, checks both against a fresh run
 // identity, and requires the complete declared work-unit population.
-async function loadVerifiedRun(directory, executionIdentity) {
+async function loadVerifiedRun(directory, executionIdentity = {}) {
   await assertSafeOutputPath(directory, { requireExisting: true });
   await Promise.all([
     "raw-events.jsonl",
     "checkpoint.json",
     "run.json",
   ].map((name) => assertRegularOutputFile(path.join(directory, name))));
-  const [run, raw] = await Promise.all([
-    loadJson(path.join(directory, "run.json")),
-    readValidatedRecords(directory),
+  const run = await loadJson(path.join(directory, "run.json"));
+  if (run.artifact !== "fixture-019") {
+    throw new Error("Fixture 019 run metadata disagree with its raw ledger.");
+  }
+  const track = protocolFromRecordProtocol(run.protocol);
+  if (executionIdentity.protocol !== undefined) {
+    const requested = resolveProtocol(executionIdentity.protocol);
+    if (requested.recordProtocol !== track.recordProtocol) {
+      throw new Error(`Fixture 019 run protocol ${run.protocol} disagrees with --protocol ${executionIdentity.protocol}.`);
+    }
+  }
+  const [raw, inputs] = await Promise.all([
+    readValidatedRecords(directory, track),
+    loadInputs(run.profile, track),
   ]);
-  if (
-    run.artifact !== "fixture-019"
-  ) throw new Error("Fixture 019 run metadata disagree with its raw ledger.");
-  const inputs = await loadInputs(run.profile);
   await verifyFrozenRunIdentity(directory, run, raw, inputs, executionIdentity);
-  const expected = workUnits(inputs).map(workUnitKey).sort();
-  const observed = raw.records.map((record) => fixture019WorkKey(record)).sort();
+  const expected = workUnits(inputs).map(track.unitWorkKey).sort();
+  const observed = raw.records.map(track.recordWorkKey).sort();
   if (canonicalize(expected) !== canonicalize(observed)) throw new Error("Fixture 019 work-unit population is incomplete.");
-  return { run, raw, inputs };
+  return { run, raw, inputs, track };
 }
 
 // analyzeContrasts runs the worker's resampling analysis on the primary contrasts after
@@ -877,6 +996,7 @@ async function analyzeContrasts(worker, { directory, inputs, run, contrasts }) {
   await Promise.all(resampleFiles.map((file) => assertRegularOutputFile(file, { allowMissing: true })));
   const statistical = await worker.request({
     action: "analyze",
+    protocol: inputs.track.analysisProtocol,
     contrasts,
     resamples: inputs.config.analysis_resamples,
     label: `${run.profile}-diagnostic`,
@@ -929,11 +1049,85 @@ function scientificEligibility(contrasts, base) {
   };
 }
 
-// computeFixture019Analysis returns diagnostics recomputed from a verified complete run and
-// matching worker runtime, preserving the prohibition on scientific and energy claims.
-export async function computeFixture019Analysis(output, executionIdentity = {}) {
-  const directory = outputDirectory(output);
-  const { run, raw, inputs } = await loadVerifiedRun(directory, executionIdentity);
+function t01AnalysisChecks(run, raw) {
+  return {
+    complete_work_unit_population: raw.records.length === run.expected_work_units,
+    no_terminal_hard_gate_failure: raw.records.every((record) => record.terminal_status === "ok"),
+    weights_nonnegative_and_unit_sum: raw.records.every((record) => record.checks.weights_nonnegative_and_unit_sum),
+    es_at_least_var: raw.records.every((record) => record.checks.es_at_least_var),
+    finite_estimates: raw.records.every((record) => record.checks.finite_estimates),
+    independent_es_agreement: raw.records.every((record) => record.checks.independent_es_agreement),
+    confirmation_seed_pack_unavailable: run.confirmation_seed_state === "pending-private-escrow-unavailable",
+    held_out_seed_pack_unavailable: run.held_out_seed_state === "pending-private-escrow-unavailable",
+    energy_claim_forbidden: run.measured_energy_present === false,
+  };
+}
+
+function t01ArmProtectedSummary(records, portfolioName, armName) {
+  const n = records.length;
+  let falseSafe = 0;
+  let falseUnsafe = 0;
+  let abstained = 0;
+  let coversTruth = 0;
+  let lossSum = 0;
+  for (const record of records) {
+    const arm = record.portfolios[portfolioName][armName];
+    const truthEs099 = record.truth[portfolioName].es_099;
+    if (arm.false_safe) falseSafe += 1;
+    if (arm.false_unsafe) falseUnsafe += 1;
+    if (arm.abstained) abstained += 1;
+    if (arm.upper_bound !== null && truthEs099 !== null && arm.upper_bound >= truthEs099) {
+      coversTruth += 1;
+    }
+    lossSum += arm.scalar_loss;
+  }
+  return {
+    replicates: n,
+    false_safe_count: falseSafe,
+    false_safe_rate: falseSafe / n,
+    false_unsafe_count: falseUnsafe,
+    false_unsafe_rate: falseUnsafe / n,
+    abstained_count: abstained,
+    abstained_rate: abstained / n,
+    upper_bound_covers_truth_count: coversTruth,
+    upper_bound_covers_truth_rate: coversTruth / n,
+    mean_scalar_loss: lossSum / n,
+  };
+}
+
+function t01ProtectedDiagnostics(records) {
+  const out = {};
+  for (const portfolioName of ["equal", "concentrated"]) {
+    const byArm = {};
+    for (const armName of FIXTURE_019_T01_DEPLOYABLE_ARMS) {
+      byArm[armName] = t01ArmProtectedSummary(records, portfolioName, armName);
+    }
+    out[portfolioName] = byArm;
+  }
+  return out;
+}
+
+function t01ScientificEligibility(contrasts, records) {
+  const mean = contrasts.reduce((sum, val) => sum + val, 0) / contrasts.length;
+  const sampleSd = Math.sqrt(contrasts.reduce(
+    (sum, val) => sum + (val - mean) ** 2,
+    0,
+  ) / (contrasts.length - 1));
+  const range = Math.max(...contrasts) - Math.min(...contrasts);
+  return {
+    distinct_generated_worlds: new Set(records.map((record) => record.world_sha256)).size,
+    contrast_sample_sd: sampleSd,
+    contrast_range: range,
+    seed_variation_reaches_primary_at_1e_12: range > 1e-12,
+    confirmation_eligible: false,
+    blockers: [
+      "confirmation and held-out seed packs are pending fresh private CSPRNG escrow and are unavailable",
+      "development-only FM-T01 smoke/diagnostic execution carries NO_RESULT authority; confirmation and transfer splits are not implemented",
+    ],
+  };
+}
+
+async function computeT02AnalysisSummary(directory, run, raw, inputs) {
   const base = raw.records.filter((record) => record.cell === "base");
   const contrasts = base.map((record) => (
     0.8 * record.arms["one-pass"].forecast_loss - record.arms["full-fixed-point"].forecast_loss
@@ -980,6 +1174,68 @@ export async function computeFixture019Analysis(output, executionIdentity = {}) 
   };
 }
 
+async function computeT01AnalysisSummary(directory, run, raw, inputs) {
+  const ordered = [...raw.records].sort((left, right) => left.replicate - right.replicate);
+  const contrasts = ordered.map((record) => (
+    0.9 * record.portfolios.concentrated["mean-variance"].scalar_loss
+    - record.portfolios.concentrated["acerbi-tasche-es-099"].scalar_loss
+  ));
+  const statistical = await withPythonWorker((worker) => analyzeContrasts(worker, {
+    directory,
+    inputs,
+    run,
+    contrasts,
+  }));
+  const checks = t01AnalysisChecks(run, raw);
+  return {
+    schema: 1,
+    artifact: "fixture-019",
+    protocol: "FM-T01-tail",
+    claim_scope: ["C-1480"],
+    result_authority: "NO_RESULT",
+    profile: run.profile,
+    run_id: run.run_id,
+    raw_events_sha256: raw.rawSha256,
+    raw_terminal_sha256: raw.previousHash,
+    work_units: raw.records.length,
+    seed_clusters: ordered.length,
+    diagnostic_primary: {
+      estimand: "0.9 * L_mean_variance - L_AT_ES_099",
+      portfolio: "concentrated",
+      unit: "decision-loss-unit",
+      contrasts,
+      statistical,
+    },
+    protected_diagnostics: t01ProtectedDiagnostics(ordered),
+    scientific_eligibility: t01ScientificEligibility(contrasts, ordered),
+    checks,
+    decision: Object.values(checks).every(Boolean) ? "diagnostic-pass" : "diagnostic-fail",
+    multiplicity_placeholder: {
+      family: "FM-T01-through-FM-T10",
+      unimplemented_protocol_p_values: 8,
+      confirmatory_holm_applied: false,
+    },
+    measured_energy_present: false,
+    energy_conclusion_allowed: false,
+    confirmation_executed: false,
+    transfer_executed: false,
+    claim_eligible: false,
+    scientific_result: false,
+    interpretation: "Development-only FM-T01 tail-aggregation plumbing and diagnostics under NO_RESULT authority. Confirmation and transfer splits are not executed and private seed packs remain unavailable; no financial, compliance, AI-system, or energy result.",
+  };
+}
+
+// computeFixture019Analysis returns diagnostics recomputed from a verified complete run and
+// matching worker runtime, preserving the prohibition on scientific and energy claims.
+export async function computeFixture019Analysis(output, executionIdentity = {}) {
+  const directory = outputDirectory(output);
+  const { run, raw, inputs, track } = await loadVerifiedRun(directory, executionIdentity);
+  if (track.cli === "fm-t01") {
+    return computeT01AnalysisSummary(directory, run, raw, inputs);
+  }
+  return computeT02AnalysisSummary(directory, run, raw, inputs);
+}
+
 export async function analyzeFixture019(output, executionIdentity = {}) {
   const directory = outputDirectory(output);
   const summary = await computeFixture019Analysis(directory, executionIdentity);
@@ -1016,12 +1272,14 @@ export async function validateFixture019(output, executionIdentity = {}) {
 
 // prepareFixture019 validates profile inputs and the worker runtime, returning environment
 // and work-count readiness metadata without granting claim eligibility.
-export async function prepareFixture019(profile) {
-  const inputs = await loadInputs(profile);
+export async function prepareFixture019(profile, { protocol = "fm-t02" } = {}) {
+  const track = resolveProtocol(protocol);
+  const inputs = await loadInputs(profile, track);
   const environment = await withPythonWorker((worker) => verifyWorkerEnvironment(inputs, worker));
   return {
     prepared: true,
     artifact: "fixture-019",
+    ...(track.cli === "fm-t01" ? { protocol: track.recordProtocol } : {}),
     profile,
     work_units: workUnits(inputs).length,
     environment,
@@ -1041,13 +1299,18 @@ export async function main(
     artifact: "fixture-019",
     environment: executionEnvironment,
   });
-  const executionIdentity = { executionEnvironment, executionRuntime };
+  const executionIdentity = {
+    executionEnvironment,
+    executionRuntime,
+    ...(options.protocol !== undefined ? { protocol: options.protocol } : {}),
+  };
   if (action === "prepare") {
-    console.log(JSON.stringify(await prepareFixture019(options.profile), null, 2));
+    console.log(JSON.stringify(await prepareFixture019(options.profile, { protocol: options.protocol }), null, 2));
     return;
   }
   if (action === "smoke" || action === "run") {
     const result = await executeFixture019({
+      protocol: options.protocol,
       profile: options.profile,
       output: options.output,
       resume: options.resume === "true",
