@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+import { readinessCountErrors, readinessCountFields } from "../app/lib/readiness-counts-shape.mjs";
+
 const summary = JSON.parse(await readFile("experiments/test-readiness-summary.json", "utf8"));
 const report = JSON.parse(await readFile("experiments/test-coverage.json", "utf8"));
+const counts = JSON.parse(await readFile("experiments/test-readiness-counts.json", "utf8"));
 
 const tiers = [
   "ledger-only",
@@ -99,6 +102,34 @@ test("every manifest-backed artifact exposes unique machine-checkable promotion 
       `${artifact.id} has an incomplete promotion gate`,
     );
   }
+});
+
+test("readiness counts match the summary and pass the portal check", () => {
+  assert.deepEqual(readinessCountErrors(counts), []);
+  for (const [group, field] of readinessCountFields) {
+    assert.equal(counts[group][field], summary[group][field], `${group}.${field}`);
+  }
+});
+
+test("readiness counts check refuses a negative, missing or non-integer count", () => {
+  const valid = structuredClone(counts);
+  const negative = structuredClone(valid);
+  negative.artifacts.workstationReady = -1;
+  assert.deepEqual(readinessCountErrors(negative), ["artifacts.workstationReady must be a non-negative integer"]);
+  const missing = structuredClone(valid);
+  delete missing.claims.protocolCovered;
+  assert.deepEqual(readinessCountErrors(missing), ["claims.protocolCovered is missing"]);
+  const fraction = structuredClone(valid);
+  fraction.claims.total = 0.5;
+  assert.deepEqual(readinessCountErrors(fraction), ["claims.total must be a non-negative integer"]);
+  assert.deepEqual(readinessCountErrors({ ...valid, generatedFrom: "elsewhere" }), ["unexpected source report"]);
+  assert.deepEqual(readinessCountErrors([]), ["root must be an object"]);
+});
+
+test("readiness counts check accepts zero counts", () => {
+  const zero = structuredClone(counts);
+  for (const [group, field] of readinessCountFields) zero[group][field] = 0;
+  assert.deepEqual(readinessCountErrors(zero), []);
 });
 
 test("execution readiness is limited to each manifest's explicit claim scope", () => {

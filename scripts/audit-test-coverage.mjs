@@ -565,6 +565,20 @@ const readinessSummary = {
   },
 };
 
+const readinessCounts = {
+  schema: 1,
+  generatedFrom: "experiments/test-readiness-summary.json",
+  claims: {
+    total: readinessSummary.claims.total,
+    protocolCovered: readinessSummary.claims.protocolCovered,
+  },
+  artifacts: {
+    protocolComplete: readinessSummary.artifacts.protocolComplete,
+    smokeReady: readinessSummary.artifacts.smokeReady,
+    workstationReady: readinessSummary.artifacts.workstationReady,
+  },
+};
+
 const readinessTierTotal = Object.values(readinessSummary.claims.tierCounts)
   .reduce((sum, value) => sum + value, 0);
 if (readinessTierTotal !== readinessSummary.claims.total) {
@@ -641,6 +655,7 @@ const renderedMarkdownReport = markdownReport
 const outputs = [
   [path.join(root, "experiments", "test-coverage.json"), `${JSON.stringify(jsonReport, null, 2)}\n`],
   [path.join(root, "experiments", "test-readiness-summary.json"), `${JSON.stringify(readinessSummary, null, 2)}\n`],
+  [path.join(root, "experiments", "test-readiness-counts.json"), `${JSON.stringify(readinessCounts, null, 2)}\n`],
   [path.join(root, "experiments", "test-coverage.md"), renderedMarkdownReport],
 ];
 
