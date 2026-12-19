@@ -266,7 +266,7 @@ test('VM cell: guest bound failure survives the Incus exit wrapper', async () =>
       return original(file, argv, options);
     };
     await runBlock({ ...block, cells: block.cells.slice(0, 1), run_units: block.run_units.slice(0, 1) }, c, { prepare: async () => {} });
-    assert.equal(c.outputs[0].status, 'not_run');
+    assert.equal(c.outputs[0].status, 'failed'); // started cell: bound code no longer maps to not_run
     assert.equal(c.outputs[0].reason, 'subprocess_output_cap');
     assert.equal(JSON.parse(logs[0]).stderr_tail, 'guest diagnostic tail');
     assert.equal(JSON.parse(logs[0]).guest_cause_code, 'ENOENT');
@@ -781,6 +781,23 @@ test('VM tmpfs ENOSPC: cell remains not_run with and without guest cause wrapper
       assert.deepEqual(saved[0], ['not_run', wrapped ? 'replay_api' : 'ENOSPC']);
     }
   } finally { console.error = original; }
+});
+
+test('VM cell: bound code is not_run before the cell starts and failed once it started', async () => {
+  const original = console.error; console.error = () => {};
+  const directory = await temporary();
+  try {
+    for (const started of [false, true]) {
+      const saved = [];
+      await runBlock(block, context(), { prepare: async () => {},
+        cell: async (ctx) => {
+          ctx.diagnostic.started = started; ctx.diagnostic.directory = directory;
+          throw new HarnessError('audit_cap', 'audit cap');
+        },
+        save: async (...args) => saved.push(args.slice(4)) });
+      assert.deepEqual(saved[0], [started ? 'failed' : 'not_run', 'audit_cap']);
+    }
+  } finally { console.error = original; await io(() => rm(directory, { recursive: true })); }
 });
 
 test('VM storage: default and disk preserve base workload bytes, cell order and cluster arguments', async () => {

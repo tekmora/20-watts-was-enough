@@ -22,13 +22,13 @@
   },
   "hardware": {
     "smoke": {
-      "cpu": "8 vCPUs in an Incus VM; CPU-only A0 development scope",
+      "cpu": "8 vCPUs in an Incus VM; CPU-only development scope, all arms",
       "memory_bytes": 8589934592,
       "disk_bytes": 21474836480,
       "energy": "not measured; shared VM host; no conversion of the CPU proxy to joules"
     },
     "workstation": {
-      "cpu": "8 vCPUs in an Incus VM; CPU-only A0 development scope",
+      "cpu": "8 vCPUs in an Incus VM; CPU-only development scope, all arms",
       "memory_bytes": 8589934592,
       "disk_bytes": 21474836480,
       "energy": "not measured; shared VM host; no conversion of the CPU proxy to joules"
@@ -53,30 +53,48 @@
   "implementation": {
     "entrypoint": "experiments/workstation/candidate-001/vm-run.mjs",
     "tests": [
+      "experiments/workstation/candidate-001/arm-build.test.mjs",
       "experiments/workstation/candidate-001/audit-metrics.test.mjs",
       "experiments/workstation/candidate-001/calibrate.test.mjs",
+      "experiments/workstation/candidate-001/cgroup.test.mjs",
       "experiments/workstation/candidate-001/config.test.mjs",
       "experiments/workstation/candidate-001/contract.test.mjs",
       "experiments/workstation/candidate-001/cpu.test.mjs",
       "experiments/workstation/candidate-001/files.test.mjs",
+      "experiments/workstation/candidate-001/guest.test.mjs",
+      "experiments/workstation/candidate-001/guest-commands.test.mjs",
+      "experiments/workstation/candidate-001/lease-replay.test.mjs",
       "experiments/workstation/candidate-001/output-schema.test.mjs",
       "experiments/workstation/candidate-001/plan.test.mjs",
       "experiments/workstation/candidate-001/replay.test.mjs",
+      "experiments/workstation/candidate-001/shard-merge.test.mjs",
+      "experiments/workstation/candidate-001/stream-vectors.test.mjs",
       "experiments/workstation/candidate-001/trace.test.mjs",
-      "experiments/workstation/candidate-001/vm-run.test.mjs"
+      "experiments/workstation/candidate-001/vm-config.test.mjs",
+      "experiments/workstation/candidate-001/vm-run.test.mjs",
+      "experiments/workstation/candidate-001/vm-stage.test.mjs"
     ],
     "full_tests": [
+      "experiments/workstation/candidate-001/arm-build.test.mjs",
       "experiments/workstation/candidate-001/audit-metrics.test.mjs",
       "experiments/workstation/candidate-001/calibrate.test.mjs",
+      "experiments/workstation/candidate-001/cgroup.test.mjs",
       "experiments/workstation/candidate-001/config.test.mjs",
       "experiments/workstation/candidate-001/contract.test.mjs",
       "experiments/workstation/candidate-001/cpu.test.mjs",
       "experiments/workstation/candidate-001/files.test.mjs",
+      "experiments/workstation/candidate-001/guest.test.mjs",
+      "experiments/workstation/candidate-001/guest-commands.test.mjs",
+      "experiments/workstation/candidate-001/lease-replay.test.mjs",
       "experiments/workstation/candidate-001/output-schema.test.mjs",
       "experiments/workstation/candidate-001/plan.test.mjs",
       "experiments/workstation/candidate-001/replay.test.mjs",
+      "experiments/workstation/candidate-001/shard-merge.test.mjs",
+      "experiments/workstation/candidate-001/stream-vectors.test.mjs",
       "experiments/workstation/candidate-001/trace.test.mjs",
-      "experiments/workstation/candidate-001/vm-run.test.mjs"
+      "experiments/workstation/candidate-001/vm-config.test.mjs",
+      "experiments/workstation/candidate-001/vm-run.test.mjs",
+      "experiments/workstation/candidate-001/vm-stage.test.mjs"
     ],
     "execution_claims": [
       "C-027",

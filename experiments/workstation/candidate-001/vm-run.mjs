@@ -118,10 +118,10 @@ function boundedRunner(runner, clock, end, signal) {
   };
 }
 
-function cellFailureStatus(error) {
+function cellFailureStatus(error, started) {
   const bounds = new Set(['timeout', 'subprocess_timeout', 'subprocess_output_cap', 'wall_budget',
     'audit_cap', 'input_cap', 'file_cap', 'replay_steps', 'trace_cap', 'watch_cap', 'response_cap', 'ENOMEM', 'ENOSPC']);
-  return bounds.has(error.code) || bounds.has(error.guest_cause_code) ? 'not_run' : 'failed';
+  return !started && (bounds.has(error.code) || bounds.has(error.guest_cause_code)) ? 'not_run' : 'failed';
 }
 
 async function saveCellFailure(error, context, block, planned, diagnostic, save) {
@@ -133,7 +133,7 @@ async function saveCellFailure(error, context, block, planned, diagnostic, save)
   reportFailure(planned.id, error);
   const payload = { host_context: hostContext(diagnostic.start ?? context.blockStart,
     diagnostic.end, diagnostic.etcdCount, diagnostic.replay) };
-  await save(context, block, planned, payload, cellFailureStatus(error), errorReason(error));
+  await save(context, block, planned, payload, cellFailureStatus(error, diagnostic.started), errorReason(error));
 }
 
 async function runCells(block, context, cell, save) {
@@ -166,7 +166,7 @@ async function runPlanned(block, context, planned, cell, save, healthy) {
     return { healthy, status: unitStatus(outcome, context.outputs) };
   } catch (error) {
     await saveCellFailure(error, context, block, planned, diagnostic, save);
-    return { healthy: false, status: cellFailureStatus(error) };
+    return { healthy: false, status: cellFailureStatus(error, diagnostic.started) };
   }
 }
 

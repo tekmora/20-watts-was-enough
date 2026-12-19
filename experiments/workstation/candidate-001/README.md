@@ -27,7 +27,8 @@ KWOK configuration. The harness starts each scheduler under its own UID,
 `c001-s1` through `c001-s4`, with a separate UTS hostname identifying the lease
 holder. Partition cells isolate the current A0 holder with an nftables output
 rule matching its socket UID and the API server's TCP port; the rule is removed
-after 20 s. An admitted block's VM is deleted after execution, including on setup or cell failure.
+after 20 s. For the overlay arms the rule also covers the arm control ports
+(agents, aggregator), so each arm loses the same reachability. An admitted block's VM is deleted after execution, including on setup or cell failure.
 A teardown failure names the retained VM and terminates the run.
 
 `replay.mjs` runs under the pinned Node 26.13.0 inside that VM. It creates nodes
@@ -75,7 +76,7 @@ block order and complete six-block Williams cycles:
 node experiments/workstation/candidate-001/vm-run.mjs --profile development --shard 0 --out .workingdir/c001-development-shard0
 ```
 
-Merge every shard into a new index that checks invocation identities, retains superseded wholly not-run invocations, and reports missing unit records as `not_run/shard_incomplete`:
+Merge every shard into a new index that checks invocation identities, retains superseded wholly not-run invocations (an invocation is final when any record file or any `blocks/<ordinal>.json` unit status is not `not_run`, and a block unit and its record must agree), and reports missing unit records as `not_run/shard_incomplete`:
 
 ```bash
 node experiments/workstation/candidate-001/shard-merge.mjs merge --profile development --out .workingdir/c001-development-merged.json .workingdir/c001-development-shard0 .workingdir/c001-development-shard1 .workingdir/c001-development-shard2 .workingdir/c001-development-shard3
@@ -201,7 +202,8 @@ waits for zero within 60 s, followed by lease deletion and an audit byte offset.
 Scheduler processes from the prior cell have already stopped.
 
 A setup or host-bound failure records each affected cell as `not_run` with its
-reason. A started cell that exceeds a resource or time bound also records `not_run`.
+reason. A cell that exceeds a resource or time bound before it starts records `not_run`;
+once started, any failure records `failed`, so a shard that started a cell is never rerunnable.
 Other started-cell failures record `failed`; remaining cells in that VM
 block become `not_run`, and teardown still runs. No failed cell is silently
 retried. A p99 send lag above 100 ms sets `replay_lag` and excludes a calibration

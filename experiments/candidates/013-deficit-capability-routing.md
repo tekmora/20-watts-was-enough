@@ -460,7 +460,8 @@ null ties the tail-service frontier.
 
 ## Cluster-placement track
 
-**Domain status.** Protocol only; status `NO_RESULT`; no harness or run
+**Domain status.** Status `NO_RESULT`. A development harness and arms exist in
+`experiments/workstation/candidate-001/`; no confirmatory run or measurement
 exists. The
 [Candidate 001 cluster-placement track](001-adaptive-topology.md#cluster-placement-track)
 is the registering protocol: arms, metrics, bounds, and kill criteria are

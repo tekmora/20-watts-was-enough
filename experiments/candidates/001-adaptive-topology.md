@@ -744,8 +744,9 @@ matches the lifecycle and tail-service frontier.
 
 ## Cluster-placement track
 
-**Domain status.** Protocol only; status `NO_RESULT`; no harness, run, or
-measurement exists. This track refines H1, H0, and H1a above, and
+**Domain status.** Status `NO_RESULT`. A development harness and the arms exist
+in `experiments/workstation/candidate-001/`; no confirmatory run or measurement
+exists. This track refines H1, H0, and H1a above, and
 [Candidate 013](013-deficit-capability-routing.md#cluster-placement-track), on
 one substrate: pod placement on an unmodified Kubernetes API server that
 accepts exactly one binding per pod. Cluster scheduling is covered by mature
@@ -855,6 +856,10 @@ at every $n$); 2 heterogeneity levels (identical pods and nodes; a declared
 bounded mix of request and capacity classes); 5 scenarios, namely
 $R\in\{1,2,4\}$ concurrent schedulers, plus $R\in\{2,4\}$ with one replica
 isolated from the API server for a fixed interval $T_{\mathrm{part}}$ (s).
+Amendment, recorded before any frozen block: a partition isolates the replica
+from all control traffic it uses. For A0 that is the API server only. For the
+overlay arms it is the API server plus the arm control ports (agents,
+aggregator), so each arm loses the same reachability.
 Bound: $4\times3\times2\times5=120$ cells per arm, 6 arms. Traces, node sets,
 and failure times are paired across arms per seed. Seeds $S$ and repetitions
 per seed $I$ are symbols frozen in the harness slice.

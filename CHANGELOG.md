@@ -154,7 +154,7 @@ the exact diff; this file records why the project changed.
   independent oracle. It is NO_RESULT development code; CI tests it on the Go
   lane with the race detector.
 
-- Add Candidate 001 A0 cluster-placement development infrastructure: frozen pins and workload, deterministic traces, audit-based admission emulation and latency/lease metrics, scheduler CPU accounting, VM replay and teardown, receipt-bound calibration and explicit rate freeze, plus isolated unit tests and CI catalogue wiring. Confirmation seeds and overlay arms remain unavailable; outputs retain `NO_RESULT`.
+- Add Candidate 001 A0 cluster-placement development infrastructure: frozen pins and workload, deterministic traces, audit-based admission emulation and latency/lease metrics, scheduler CPU accounting, VM replay and teardown, receipt-bound calibration and explicit rate freeze, plus isolated unit tests and CI catalogue wiring. Confirmation seeds remain unavailable, and the overlay arms are added in their own entry; outputs retain `NO_RESULT`.
 
 - Add the cluster-placement protocol as a track of Candidate 001 and
   Candidate 013: hypotheses H-CP1, H-CP0, H-CP1a and H-CP2, six arms (stock
@@ -162,8 +162,9 @@ the exact diff; this file records why the project changed.
   weights with a frozen-weights ablation, and the Candidate 013 gate), a
   bounded grid of 120 cells per arm, metrics, an equal-budget boundary, and six
   kill criteria stated before any run. Adds the `ousterhout2013sparrow` and
-  `pusztai2023vela` references. Protocol only: no harness exists and the
-  status stays `NO_RESULT`; no claim or principle changes.
+  `pusztai2023vela` references. The protocol was written before the harness
+  and the arms, which have their own entries; the status stays `NO_RESULT`,
+  and no claim or principle changes.
 
 - Declare the copyright and licence of every file in `REUSE.toml`, following
   the split in `LICENSING.md`. The licence texts of four redistributed

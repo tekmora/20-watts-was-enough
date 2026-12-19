@@ -151,7 +151,7 @@ async function shardDirectory(root, index, options = {}) {
   const bytes = pretty ? JSON.stringify(receipt, null, 2) : canonicalJson(receipt);
   await writeExclusive(resolve(directory, 'execution-receipt.json'), bytes);
   for (const record of records) await writeRecord(directory, record);
-  await blockFixtures(directory, shardReceipt(index), status);
+  await blockFixtures(directory, shardReceipt(index), empty ? 'not_run' : status);
   const vms = await vmFixtures(directory, index, options);
   return { directory, receipt, records, vms };
 }
@@ -398,6 +398,26 @@ test('R48 merge permits missing block files after interruption', { timeout: 3000
   const f = await shardSet(t, { empty: true });
   await io(() => rm(resolve(f.directories[0], 'blocks'), { recursive: true }));
   assert.equal((await mergeFixture(f)).shards[0].final, null);
+});
+
+test('R48 merge treats block-file progress without record files as final', { timeout: 30000 }, async (t) => {
+  const f = await shardSet(t);
+  const prior = await shardDirectory(f.root, 0, { name: 'prior', status: 'completed', changeRecords: (records) => { records.length = 0; } });
+  await assert.rejects(mergeFixture(f, [prior.directory, ...f.directories]), refusal('final invocation rerun'));
+});
+
+test('R48 merge refuses a block unit status that disagrees with its record', { timeout: 30000 }, async (t) => {
+  const f = await shardSet(t, { status: 'failed', changeRecords: (records) => {
+    records[0].status = 'completed'; records[0].reason = null;
+  } });
+  await assert.rejects(mergeFixture(f), refusal('block and record status disagree'));
+});
+
+test('R48 merge keeps not_run block files without records rerunnable', { timeout: 30000 }, async (t) => {
+  const f = await shardSet(t);
+  const prior = await shardDirectory(f.root, 0, { name: 'prior', status: 'not_run', empty: true });
+  const index = await mergeFixture(f, [prior.directory, ...f.directories]);
+  assert.deepEqual(index.shards[0].superseded, [prior.directory]);
 });
 
 test('R48 merge CLI rejects single-dash unknown flags', () => {

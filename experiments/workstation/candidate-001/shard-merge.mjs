@@ -229,19 +229,32 @@ async function blockEntries(directory, bound) {
 
 async function invocationBlocks(input, blocks) {
   const entries = await blockEntries(resolve(input.directory, 'blocks'), blocks.length + 2);
-  if (entries === null) return;
-  const planned = new Map(blocks.map((block) => [`${block.ordinal}.json`, block]));
+  if (entries === null) return null;
+  const planned = new Map(blocks.map((block) => [`${block.ordinal}.json`, block])), statuses = new Map();
   for (const name of entries) {
     requireMerge(planned.has(name), 'block outside shard');
-    validateMergeBlock(await readJson(resolve(input.directory, 'blocks', name)), planned.get(name));
+    const block = planned.get(name), record = await readJson(resolve(input.directory, 'blocks', name));
+    validateMergeBlock(record, block);
+    for (const unit of record.units) statuses.set(`${block.seed}-${unit.id}`, unit.status);
+  }
+  return statuses;
+}
+
+function reconcileBlockStatuses(records, blockStatuses) {
+  if (blockStatuses === null) return;
+  for (const [id, status] of blockStatuses) {
+    const record = records.get(id);
+    requireMerge(record === undefined || record.status === status, 'block and record status disagree');
   }
 }
 
-function retainInvocation(shards, input, records, units) {
+function retainInvocation(shards, input, records, units, blockStatuses = null) {
   const index = input.receipt.selection.index, prior = shards.get(index);
   requireMerge(!prior?.final, 'final invocation rerun');
   const superseded = prior?.superseded ?? [];
-  const final = [...records.values()].some((record) => record.status !== 'not_run');
+  reconcileBlockStatuses(records, blockStatuses);
+  const final = [...records.values()].some((record) => record.status !== 'not_run')
+    || [...(blockStatuses?.values() ?? [])].some((status) => status !== 'not_run');
   if (!final) superseded.push(input.directory);
   shards.set(index, { index, final: final ? input.directory : null, superseded, records, units });
 }
@@ -258,8 +271,8 @@ async function mergedIndex(profile, inputs, config) {
   for (const input of inputs) {
     const blocks = invocationPlan(input, profile, plan), units = shardUnits(blocks);
     const records = await invocationRecords(input, new Set(units), plan.size);
-    await invocationBlocks(input, blocks);
-    retainInvocation(shards, input, records, units);
+    const blockStatuses = await invocationBlocks(input, blocks);
+    retainInvocation(shards, input, records, units, blockStatuses);
   }
   const ordered = [];
   for (let index = 0; index < plan.count; index += 1) {
