@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "generatedFrom": "experiments/test-readiness-summary.json",
+  "claims": {
+    "total": 1571,
+    "protocolCovered": 1475
+  },
+  "artifacts": {
+    "protocolComplete": 49,
+    "smokeReady": 13,
+    "workstationReady": 0
+  }
+}

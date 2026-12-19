@@ -14,7 +14,7 @@ import type { ResearchDocument } from "../research-document";
 import type { ResearchObjectEvidenceRecord } from "../research-object";
 import { outlineFromMarkdown } from "../lib/heading-outline";
 import { synchronizePortalSeo } from "../lib/portal-seo";
-import { readinessSummary } from "../lib/readiness";
+import { readinessSummary } from "../lib/readiness-counts";
 import { publication } from "../lib/publication.mjs";
 import { projectVersion } from "../project-metadata";
 import { LanguageAccess } from "./language-access";

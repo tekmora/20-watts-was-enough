@@ -54,7 +54,7 @@
     "validate:workstation": "node scripts/validate-workstation.mjs",
     "test:workstation": "go -C tooling run ./cmd/20w ci run-workstation --root ..",
     "test:workstation:core": "node --test --experimental-test-isolation=none --test-concurrency=1 experiments/workstation/*.test.mjs experiments/workstation/lib/*.test.mjs",
-    "test:readiness": "node --test --experimental-test-isolation=none scripts/readiness-summary.test.mjs",
+    "test:readiness": "node --test --experimental-test-isolation=none scripts/readiness-summary.test.mjs scripts/lib/atomic-file.test.mjs",
     "test:research-gates": "node --test --experimental-test-isolation=none scripts/research-gates.test.mjs",
     "test:site": "npm run test:site-unit && npm run test:site-browser",
     "test:site-browser": "node scripts/run-in-loopback-netns.mjs node --test --experimental-test-isolation=process --test-concurrency=2 scripts/book-fragment-browser.test.mjs scripts/book-print-tail-browser.test.mjs scripts/mermaid-browser.test.mjs scripts/research-object-header-browser.test.mjs",
