@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/releasetag"
 )
 
@@ -30,6 +31,8 @@ const (
 	maximumCommandWaitDelay   = 5 * time.Second
 	maximumBuildDuration      = 15 * time.Minute
 	releaseGoVersion          = "go1.27.5"
+	// The tracked Goldmark licence is 1071 bytes (wc -c, 2026-12-14).
+	maximumLicenseBytes = 1_000_000
 )
 
 const (
@@ -353,16 +356,16 @@ func writeDependencyMetadata(stagingRoot, moduleRoot string, artifacts []Artifac
 	if len(dependencies) != 1 || dependencies[0].Path != goldmarkModule || dependencies[0].Version != goldmarkVersion {
 		return fmt.Errorf("unreviewed Go release dependency graph: %+v", dependencies)
 	}
-	licensePath := filepath.Join(filepath.Dir(moduleRoot), "LICENSES", "goldmark-MIT.txt")
+	licensePath := filepath.Join(filepath.Dir(moduleRoot), "third_party", "licenses", "goldmark-MIT.txt")
 	licenseInformation, err := os.Lstat(licensePath)
 	if err != nil || !licenseInformation.Mode().IsRegular() {
 		return errors.New("tracked Goldmark licence must be a regular file")
 	}
-	licenseBytes, err := os.ReadFile(licensePath) //#nosec G304 -- fixed LICENSES/goldmark-MIT.txt path within repository root
+	licenseBytes, err := boundedfile.Read(licensePath, maximumLicenseBytes)
 	if err != nil {
 		return fmt.Errorf("read tracked Goldmark licence: %w", err)
 	}
-	if len(licenseBytes) == 0 || len(licenseBytes) > 1_000_000 {
+	if len(licenseBytes) == 0 || len(licenseBytes) > maximumLicenseBytes {
 		return errors.New("tracked Goldmark licence is empty or exceeds its byte limit")
 	}
 	licenseDigest := sha256.Sum256(licenseBytes)
@@ -463,7 +466,7 @@ func goSBOMPackages(options Options, dependencies []dependency) []map[string]any
 
 func renderGoNotices(module dependency, licenseBytes []byte, digest string) []byte {
 	return []byte(fmt.Sprintf(
-		"THIRD-PARTY NOTICES — 20w native command\n\nIncluded Go module\n------------------\n- %s@%s — MIT\n- Go module checksum: %s\n- Licence source: LICENSES/goldmark-MIT.txt\n- Licence SHA-256: %s\n\n%s",
+		"THIRD-PARTY NOTICES — 20w native command\n\nIncluded Go module\n------------------\n- %s@%s — MIT\n- Go module checksum: %s\n- Licence source: third_party/licenses/goldmark-MIT.txt\n- Licence SHA-256: %s\n\n%s",
 		module.Path,
 		module.Version,
 		module.Sum,

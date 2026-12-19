@@ -219,6 +219,15 @@ jobs:
         with:
           go-version-file: tooling/go.mod
           cache-dependency-path: tooling/go.sum
+      - name: Use the locked Python runtime
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.15.2'
+      - name: Install the pinned Go read guard
+        run: |
+          python -m venv "$RUNNER_TEMP/semgrep"
+          "$RUNNER_TEMP/semgrep/bin/pip" install --no-deps --require-hashes -r tooling/.semgrep/requirements.txt
+          printf '%s\n' "$RUNNER_TEMP/semgrep/bin" >> "$GITHUB_PATH"
       - name: Fetch the locked CLRS retained inputs
         run: |
           go -C tooling run ./cmd/20w experiment fetch-clrs-retained-inputs --root .. --output "$RUNNER_TEMP/clrs-retained"
@@ -240,6 +249,8 @@ jobs:
         run: go -C tooling test -race -count=1 ./... && go -C tooling vet ./...
       - name: Test and vet candidate-001 arm core
         run: go -C experiments/workstation/candidate-001/arms test -race -count=1 ./... && go -C experiments/workstation/candidate-001/arms vet ./...
+      - name: Require bounded Go file reads
+        run: go -C tooling test -count=1 -tags=readguard_semgrep ./internal/readguard/ && go -C tooling tool -modfile=lint/go.mod golangci-lint run --allow-serial-runners --config .golangci.yml ./...
       - name: Type-check the Windows and macOS builds
         run: |
           GOOS=windows GOARCH=amd64 go -C tooling vet ./...
@@ -771,8 +782,8 @@ jobs:
           node_version="$(docker run --rm --pull never --network none --read-only \
             --cap-drop ALL --security-opt no-new-privileges \
             --entrypoint node 20w-fixture-007:test --version)"
-          if [[ "$node_version" != "v26.13.0" ]]; then
-            echo "::error::Fixture 007 Node.js runtime is $node_version, want v26.13.0"
+          if [[ "$node_version" != "v26.15.0" ]]; then
+            echo "::error::Fixture 007 Node.js runtime is $node_version, want v26.15.0"
             exit 1
           fi
           volume="20w-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-fixture-007"
@@ -812,7 +823,7 @@ jobs:
           docker run --rm --pull never --network none --read-only \
             --cap-drop ALL --security-opt no-new-privileges \
             --entrypoint sh 20w-fixture-019:test -c \
-            'test "$(node --version)" = "v26.13.0" && test "$(python --version)" = "Python 3.15.2" && python -c "import numpy; assert numpy.__version__ == \"2.5.4\""'
+            'test "$(node --version)" = "v26.15.0" && test "$(python --version)" = "Python 3.15.2" && python -c "import numpy; assert numpy.__version__ == \"2.5.4\""'
           docker run --rm --pull never --network none --read-only \
             --cap-drop ALL --security-opt no-new-privileges \
             20w-fixture-019:test prepare --profile smoke

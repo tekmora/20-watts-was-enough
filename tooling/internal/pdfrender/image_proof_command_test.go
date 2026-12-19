@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 const (
@@ -118,7 +120,7 @@ type procStat struct {
 
 func readReadyIdentity(t *testing.T, readyPath string) (processIdentity, error) {
 	t.Helper()
-	body, err := os.ReadFile(readyPath)
+	body, err := boundedfile.Read(readyPath, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("read grandchild ready marker: %v", err)
@@ -160,7 +162,7 @@ func parsePositivePID(digits string) (int, error) {
 }
 
 func readProcStat(path string) (procStat, error) {
-	body, err := os.ReadFile(path)
+	body, err := boundedfile.Read(path, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		return procStat{}, err
 	}

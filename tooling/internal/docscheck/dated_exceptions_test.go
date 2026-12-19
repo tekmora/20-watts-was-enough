@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/strictjson"
 )
 
@@ -33,7 +34,7 @@ func readDatedExceptions(root, relative string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("dated exceptions: %w", err)
 	}
-	body, err := readBoundedMermaidFile(path, maximumDatedExceptionsBytes)
+	body, err := boundedfile.Read(path, maximumDatedExceptionsBytes)
 	if err != nil {
 		return nil, fmt.Errorf("dated exceptions: %w", err)
 	}
@@ -86,7 +87,7 @@ func TestReadDatedExceptionsRefusesOversizedFile(t *testing.T) {
 		want string
 	}{
 		{"at-limit", maximumDatedExceptionsBytes, fmt.Sprintf("read %d bytes", maximumDatedExceptionsBytes)},
-		{"one-byte-over", maximumDatedExceptionsBytes + 1, "refused: dated exceptions: file exceeds 65536 bytes"},
+		{"one-byte-over", maximumDatedExceptionsBytes + 1, fmt.Sprintf("refused: dated exceptions: read %s: file exceeds 65536 bytes", filepath.Join(root, "one-byte-over.json"))},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(root, test.name+".json"), bytes.Repeat([]byte(" "), test.size), 0o600); err != nil {

@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func generationSuccessfulTestBundle(t *testing.T) (GeneratorFixtureRunOptions, generationRunInputs, GeneratorFixtureRun) {
@@ -80,7 +82,7 @@ func TestGenerationCheckRejectsReclosedCommandClaims(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			options, _, report := generationSuccessfulTestBundle(t)
-			body, err := os.ReadFile(filepath.Join(options.OutputDirectory, "commands.json"))
+			body, err := boundedfile.Read(filepath.Join(options.OutputDirectory, "commands.json"), boundedfile.RepositoryFileLimit)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -141,7 +143,7 @@ func TestGenerationCheckRejectsReceiptsInventoriesAndIndependentInputDrift(t *te
 					t.Fatal(err)
 				}
 			case "truncated-tar":
-				body, err := os.ReadFile(filepath.Join(options.OutputDirectory, "output.tar"))
+				body, err := boundedfile.Read(filepath.Join(options.OutputDirectory, "output.tar"), boundedfile.RepositoryFileLimit)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -157,7 +159,7 @@ func TestGenerationCheckRejectsReceiptsInventoriesAndIndependentInputDrift(t *te
 			}
 			rewriteGenerationTestReceipt(t, options, report)
 			if kind == "cleanup-null" || kind == "subject" {
-				body, err := os.ReadFile(filepath.Join(options.OutputDirectory, "receipt.json"))
+				body, err := boundedfile.Read(filepath.Join(options.OutputDirectory, "receipt.json"), boundedfile.RepositoryFileLimit)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -180,7 +182,7 @@ func TestGenerationCheckRequiresPresenceSafeCommandExitAndFinalStableSnapshots(t
 		t.Fatal(err)
 	}
 	path := filepath.Join(options.OutputDirectory, "dataset", inputs.invocation.ExpectedPaths[0])
-	body, err := os.ReadFile(path)
+	body, err := boundedfile.Read(path, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

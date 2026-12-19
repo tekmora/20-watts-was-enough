@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func TestRetryDiagnosticsSurviveProofMismatchAndSinkFailure(t *testing.T) {
@@ -59,7 +61,7 @@ func TestRetryDiagnosticsSurviveProofMismatchAndSinkFailure(t *testing.T) {
 					if receipt.Status != wantStatus || receipt.ScientificResult || inner.renderCount != 2 || !executor.seen[0] || !executor.seen[1] {
 						t.Fatalf("receipt/render boundary changed: status=%s renders=%d seen=%v", receipt.Status, inner.renderCount, executor.seen)
 					}
-					body, readErr := os.ReadFile(filepath.Join(configuration.RepositoryRoot, receiptPath))
+					body, readErr := boundedfile.Read(filepath.Join(configuration.RepositoryRoot, receiptPath), boundedfile.RepositoryFileLimit)
 					var retained ReproducibilityReceipt
 					if readErr != nil || json.Unmarshal(body, &retained) != nil || retained.Status != wantStatus || bytes.Contains(body, []byte("Printing failed")) || bytes.Contains(body, []byte("diagnostic")) {
 						t.Fatalf("diagnostics changed or prevented the proof receipt: %s %v", body, readErr)
@@ -114,8 +116,8 @@ func TestRetryDiagnosticsDoNotTurnSuccessfulPublicationIntoMismatch(t *testing.T
 		if !errors.Is(err, wantError) || result.ImageID != testImageID || writer.calls != 2 || inner.renderCount != 2 {
 			t.Fatalf("publication/operational outcome: %+v %v writes=%d renders=%d", result, err, writer.calls, inner.renderCount)
 		}
-		pdf, pdfError := os.ReadFile(filepath.Join(configuration.RepositoryRoot, "public/downloads", bookPDFName))
-		manifest, manifestError := os.ReadFile(filepath.Join(configuration.RepositoryRoot, "public/downloads", bookManifestName))
+		pdf, pdfError := boundedfile.Read(filepath.Join(configuration.RepositoryRoot, "public/downloads", bookPDFName), boundedfile.RepositoryFileLimit)
+		manifest, manifestError := boundedfile.Read(filepath.Join(configuration.RepositoryRoot, "public/downloads", bookManifestName), boundedfile.RepositoryFileLimit)
 		if pdfError != nil || manifestError != nil || string(pdf) != "%PDF-test\n" || string(manifest) != "{\"render\":\"stable\"}\n" {
 			t.Fatalf("successful publication was lost/changed: %q %v %q %v", pdf, pdfError, manifest, manifestError)
 		}

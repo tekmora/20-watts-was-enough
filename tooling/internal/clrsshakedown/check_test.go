@@ -13,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/clrsfixture"
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/specialistcontrol"
 )
@@ -49,7 +50,7 @@ func cloneCheckBundle(t *testing.T, source Options, original Report) (Options, R
 		paths = append(paths, artifact.Path)
 	}
 	for _, path := range paths {
-		body, err := os.ReadFile(filepath.Join(source.OutputDirectory, path))
+		body, err := boundedfile.Read(filepath.Join(source.OutputDirectory, path), boundedfile.RepositoryFileLimit)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -62,7 +63,7 @@ func cloneCheckBundle(t *testing.T, source Options, original Report) (Options, R
 
 func readCheckJSON(t *testing.T, path string, value any) {
 	t.Helper()
-	body, err := os.ReadFile(path)
+	body, err := boundedfile.Read(path, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +106,7 @@ func requireCheckHashesMatch(t *testing.T, options Options, report Report) {
 	t.Helper()
 	var total int64
 	for _, artifact := range report.Events {
-		body, err := os.ReadFile(filepath.Join(options.OutputDirectory, artifact.Path))
+		body, err := boundedfile.Read(filepath.Join(options.OutputDirectory, artifact.Path), boundedfile.RepositoryFileLimit)
 		if err != nil || identify(body) != artifact.Identity {
 			t.Fatalf("forgery left inconsistent event hash %s: %v", artifact.Path, err)
 		}
@@ -330,7 +331,7 @@ func TestCheckRejectsSourceMutationAndCancellationWithoutWrites(t *testing.T) {
 	}
 	requireCheckRejected(t, nil, options, "requires a context")
 	path := filepath.Join(options.DatasetDirectory, report.Inputs[0].Path)
-	body, err := os.ReadFile(path)
+	body, err := boundedfile.Read(path, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -393,7 +394,7 @@ func TestCheckRejectsRehashedNoncanonicalJSON(t *testing.T) {
 			options, report := cloneCheckBundle(t, base, original)
 			artifact := &report.Events[0]
 			path := filepath.Join(options.OutputDirectory, artifact.Path)
-			originalBytes, err := os.ReadFile(path)
+			originalBytes, err := boundedfile.Read(path, boundedfile.RepositoryFileLimit)
 			if err != nil {
 				t.Fatal(err)
 			}

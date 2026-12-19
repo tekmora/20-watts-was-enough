@@ -7,10 +7,11 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 const maximumScannedFiles = 4096
@@ -98,7 +99,7 @@ func TestToolingCapturesComparedIdentityThroughFileidentity(t *testing.T) {
 		if scanned++; scanned > maximumScannedFiles {
 			return errors.New("tooling has more Go files than the scan bound")
 		}
-		source, err := os.ReadFile(path)
+		source, err := boundedfile.Read(path, boundedfile.RepositoryFileLimit)
 		if err != nil {
 			return err
 		}

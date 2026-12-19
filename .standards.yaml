@@ -108,15 +108,9 @@ overrides:
 # Dated exceptions (one rule, one path, one reason, one end date each). An
 # expired entry fails like a missing one. Decision 0095, point 9.
 exceptions:
-  - rule: "declared-linters"
-    tool: "semgrep"
-    category: "A"
-    entered: "2026-10-13"
-    reason: "codeql.yml runs the security-extended and security-and-quality queries on the JavaScript, TypeScript and Go code; a semgrep job needs a pinned rule set and a planted-finding proof, which is a unit of its own; category A, interval 90 days from the 2026-10-13 entry"
-    expires: "2027-01-11"
   - rule: "job-timeout"
     path: ".github/workflows/praetor-api.yml"
     category: "C"
-    entered: "2026-12-07"
-    expires: "2026-12-17"
-    reason: "praetor-api.yml is the engine-rendered API compatibility workflow (praetor tools/apicompat/assets.go, still timeout-minutes 60 at engine main 5b1114242 on 2026-12-07); job api-compatibility keeps timeout-minutes 60 against a measured p95 of 0.82 minutes (37 successful runs, 2026-11-23 to 2026-12-02) until the engine renders the measured bound, which praetor PR 1843 carries (open, not merged); category C, interval 10 days from the 2026-12-07 renewal"
+    entered: "2026-12-14"
+    expires: "2026-12-24"
+    reason: "praetor-api.yml is the engine-rendered API compatibility workflow (praetor tools/apicompat/assets.go:91, still timeout-minutes 60 at engine main 95bb4220b0 on 2026-12-14); job api-compatibility keeps timeout-minutes 60 against a measured p95 of 0.80 minutes (20 successful main runs, 2026-11-22 to 2026-12-13) until the engine renders the measured bound, which praetor PR 1843 carries (open, not merged); category C, interval 10 days from the 2026-12-14 renewal"

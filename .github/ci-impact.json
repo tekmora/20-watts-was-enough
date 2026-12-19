@@ -285,6 +285,7 @@
         "tooling/internal/secretscan/**",
         "tooling/internal/soak/**",
         "tooling/internal/vulnscan/**",
+        "tooling/lint/**",
         "tooling/tools/**"
       ],
       "lanes": [
@@ -404,8 +405,10 @@
         "LICENSE",
         "LICENSES/**",
         "LICENSING.md",
+        "REUSE.toml",
         "THIRD_PARTY_NOTICES.txt",
-        "public/**"
+        "public/**",
+        "third_party/licenses/**"
       ],
       "lanes": [
         "release",

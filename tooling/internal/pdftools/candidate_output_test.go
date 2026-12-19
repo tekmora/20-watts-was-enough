@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func TestStageCandidateOutputsRetainsCanonicalSPDXAcrossRelationshipOrder(t *testing.T) {
@@ -318,7 +320,7 @@ func TestCandidateOutputPinnedParentRejectsReplacementWithoutOutsideWrite(t *tes
 		outsideAfter.Mode() != outsideBefore.Mode() || !outsideAfter.ModTime().Equal(outsideBefore.ModTime()) {
 		t.Fatalf("candidate staging mutated the outside file: %#v, %v", outsideAfter, err)
 	}
-	retainedOutside, err := os.ReadFile(sentinel)
+	retainedOutside, err := boundedfile.Read(sentinel, boundedfile.RepositoryFileLimit)
 	if err != nil || !bytes.Equal(retainedOutside, outsideBody) {
 		t.Fatalf("outside staging-name file changed: %q, %v", retainedOutside, err)
 	}
@@ -330,7 +332,7 @@ func TestCandidateOutputPinnedParentRejectsReplacementWithoutOutsideWrite(t *tes
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("unnamed staging left a pathname in the pinned directory: %v, %v", entries, err)
 	}
-	retainedOutside, err = os.ReadFile(sentinel)
+	retainedOutside, err = boundedfile.Read(sentinel, boundedfile.RepositoryFileLimit)
 	if err != nil || !bytes.Equal(retainedOutside, outsideBody) {
 		t.Fatalf("cleanup removed or changed the outside file: %q, %v", retainedOutside, err)
 	}
@@ -370,11 +372,11 @@ func TestCandidateOutputInstallRetainsPublishedPrefixAndNeverReplaces(t *testing
 	if err := staged.install(root); err == nil {
 		t.Fatal("candidate install replaced an existing output")
 	}
-	first, err := os.ReadFile(paths[0].absolute)
+	first, err := boundedfile.Read(paths[0].absolute, boundedfile.RepositoryFileLimit)
 	if err != nil || string(first) != "a" {
 		t.Fatalf("first exact output was not retained: %q, %v", first, err)
 	}
-	body, err := os.ReadFile(paths[1].absolute)
+	body, err := boundedfile.Read(paths[1].absolute, boundedfile.RepositoryFileLimit)
 	if err != nil || string(body) != "unowned" {
 		t.Fatalf("unowned output changed: %q, %v", body, err)
 	}
@@ -418,7 +420,7 @@ func TestCandidateOutputAtomicLinkDoesNotOverwriteConcurrentDestination(t *testi
 	if err == nil {
 		t.Fatal("atomic candidate placement overwrote a concurrent destination")
 	}
-	retained, readError := os.ReadFile(path.absolute)
+	retained, readError := boundedfile.Read(path.absolute, boundedfile.RepositoryFileLimit)
 	if readError != nil || !bytes.Equal(retained, foreign) {
 		t.Fatalf("concurrent candidate destination changed: %q, %v", retained, readError)
 	}
@@ -471,7 +473,7 @@ func TestCandidateOutputInstallRetainsPublishedPathAfterPostLinkFailure(t *testi
 			if err := staged.installWithPostLinkHook(root, test.afterLink); err == nil {
 				t.Fatal("candidate install accepted post-link validation drift")
 			}
-			retained, err := os.ReadFile(path.absolute)
+			retained, err := boundedfile.Read(path.absolute, boundedfile.RepositoryFileLimit)
 			if err != nil || string(retained) != test.wantBody {
 				t.Fatalf("published path changed after failure: %q, %v", retained, err)
 			}

@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func generationTestCommand(t *testing.T, mode string, sink io.Writer, limit int64) (generationCommandEvidence, error) {
@@ -168,7 +170,7 @@ func TestGenerationCommandDeadlineKillsOwnedDescendant(t *testing.T) {
 func assertGenerationChildTerminated(t *testing.T, pid int) {
 	t.Helper()
 	for attempt := 0; attempt < 20; attempt++ {
-		body, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		body, err := boundedfile.Read(fmt.Sprintf("/proc/%d/stat", pid), boundedfile.RepositoryFileLimit)
 		if os.IsNotExist(err) {
 			return
 		}
@@ -180,7 +182,7 @@ func assertGenerationChildTerminated(t *testing.T, pid int) {
 	}
 	// A regression must not leave its known helper running. Confirm its unique
 	// test role before killing only this observed PID; never kill by name.
-	environment, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", pid))
+	environment, err := boundedfile.Read(fmt.Sprintf("/proc/%d/environ", pid), boundedfile.RepositoryFileLimit)
 	if err == nil && bytes.Contains(environment, []byte("GENERATION_COMMAND_HELPER=child\x00")) {
 		process, findErr := os.FindProcess(pid)
 		if findErr == nil {

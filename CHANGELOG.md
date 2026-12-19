@@ -165,6 +165,12 @@ the exact diff; this file records why the project changed.
   `pusztai2023vela` references. Protocol only: no harness exists and the
   status stays `NO_RESULT`; no claim or principle changes.
 
+- Declare the copyright and licence of every file in `REUSE.toml`, following
+  the split in `LICENSING.md`. The licence texts of four redistributed
+  packages move unchanged from `LICENSES/` to `third_party/licenses/`, and
+  release assets include the texts of both folders under their file names. The dated skip of the `reuse-lint`
+  pre-commit job is removed, so the job runs on every commit.
+
 - Add the F-009 T4 (E-ACOUSTIC-04) public-development smoke harness: a
   free-field, integer-lag, two-microphone renderer with nominal, shifted and
   late-recorded operators, a stale-operator negative control, an unweighted
@@ -211,6 +217,19 @@ the exact diff; this file records why the project changed.
   avg10 is at most 30 % and MemAvailable is at least 12 GiB, and guest etcd runs
   on a size-bounded tmpfs. The harness refuses a block outside those bounds and
   records its cells as not run with reason `host_contention`.
+
+- Run the npm suite once in `make test`: `npm run check` only runs `npm test`,
+  so the generated recipe ran every step twice. The pinned Praetor engine
+  renders the Makefile without the alias; a policy test now refuses a second
+  run and a `check` script that does more than the alias. This updates item 1
+  of [Decision 0138](decisions/0138-drop-the-declared-verify-skip.md).
+
+- The tooling module reads files through one size-limited reader,
+  `tooling/internal/boundedfile`, instead of `os.ReadFile`, in tests too.
+
+- Require Node.js 26.15.0 instead of 26.13.0 in the workstation runtime
+  policy, the fixture manifests and images, the CI and release image checks,
+  and the contributor guide.
 
 - `TestPrivateCommandDependencyClosures` gives each `go list` subtest its own
   30 s deadline and names that deadline when it ends the run. Both subtests
@@ -309,6 +328,25 @@ the exact diff; this file records why the project changed.
 
 ### Security
 
+- Semgrep moves from 1.183.0 to 1.189.0 for the Go read guard. 1.189.0
+  allows OpenTelemetry 1.45, so the lock moves the whole OpenTelemetry
+  family from 1.37.0 to 1.45.3 (GHSA-mf5v-w3w3-f6cg and GHSA-xcq7-p3pf-p88h,
+  both fixed in `opentelemetry-api` 1.45.2). Raising `opentelemetry-api`
+  alone breaks Semgrep, which needs matching OpenTelemetry packages.
+  Semgrep still pins `wcmatch` to 8.x, so an override keeps the fixed 11.2
+  (GHSA-53pm-wgxf-c6qf) next to the existing `mcp` override.
+
+- Fixture 007 and Fixture 019 fail to build if either `login.defs` or
+  `passwd` is older than 1:4.17.5-0+deb13u1, the fixed version first published
+  in trixie-security. CI's Trivy scan reported CVE-2026-150246 (HIGH) in
+  `20w-fixture-007`. Both pinned trixie bases ship 1:4.17.4-2.
+- vite moves from 8.3.6 to 8.3.7 (GHSA-p4f5-76q4-ffq7, critical: a
+  development server exposed on the network permits remote code
+  execution). Its Rolldown range moves Rolldown from 1.2.16 to 1.2.19 and
+  adds optional WebAssembly packages to the lock. The PDF renderer's
+  installed-dependency check now skips a missing optional package once
+  every package that depends on it is excluded for the renderer platform.
+  The third-party notices are regenerated and the book is rendered again.
 - minimatch moves from 11.0.8 to 11.0.10 through the existing override
   under `@typescript-eslint/typescript-estree` (GHSA-3924-r96c-gp9w,
   CVE-2026-141514), the low advisory the 11.0.8 update left open. Only
@@ -667,6 +705,10 @@ the exact diff; this file records why the project changed.
 
 ### Fixed
 
+- The research-watch publisher takes its target from the checkout's `origin`
+  so scheduled runs follow the fork or renamed organisation. Failure messages
+  now distinguish errors before publication from failures during GitHub writes
+  and name a missing `--repo` or `--token-file` value.
 - The held-pipe image-proof subprocess test starts its 200 ms cancellation
   deadline once the helper confirms that its grandchild runs, instead of at
   the call. Start-up of the two test binaries has its own 10 s bound, so host

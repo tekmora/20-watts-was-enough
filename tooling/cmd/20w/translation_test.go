@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/translationbundle"
 )
 
@@ -40,7 +41,7 @@ func TestRunTranslationValidateCandidateWritesNothingAndClaimsNoQuality(t *testi
 	if err := os.MkdirAll(filepath.Dir(registry), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	registryBody, err := os.ReadFile(filepath.Join("..", "..", "..", "translations", "eu-languages.json"))
+	registryBody, err := boundedfile.Read(filepath.Join("..", "..", "..", "translations", "eu-languages.json"), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +105,7 @@ func TestRunTranslationExportCandidateCreatesNoAuthorityFile(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(registry), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	registryBody, err := os.ReadFile(filepath.Join("..", "..", "..", "translations", "eu-languages.json"))
+	registryBody, err := boundedfile.Read(filepath.Join("..", "..", "..", "translations", "eu-languages.json"), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +147,7 @@ func setupTranslationTestRoot(t *testing.T) string {
 	if err := os.MkdirAll(filepath.Dir(registry), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	registryBody, err := os.ReadFile(filepath.Join("..", "..", "..", "translations", "eu-languages.json"))
+	registryBody, err := boundedfile.Read(filepath.Join("..", "..", "..", "translations", "eu-languages.json"), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

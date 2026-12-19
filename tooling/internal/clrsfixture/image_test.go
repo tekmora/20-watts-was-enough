@@ -7,13 +7,15 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 const (
 	expectedGeneratorLockInputSHA256  = "1b65eef5f7b95eace3bf623a4c21325f76afe6c01fc2c42c7aa9d0107ec7da31"
 	expectedGeneratorDependencySHA256 = "43e7c607591c8cc298ac82d538b895daf15a635027d4591827a79664eaf154af"
-	expectedGeneratorWheelhouseSHA256 = "8db0ce2a32d5fad36ae1f5883bc01665077ed5a8b8618147a6a44832794df527"
-	expectedGeneratorImageSHA256      = "c7a621076cd1654dce389355e0ac8494cb0b9c612292442e188421fb397dc298"
+	expectedGeneratorWheelhouseSHA256 = "d1aa8d96260ed632dd5f54147a56cc4acfe17c87c796480c15f736cd183e1481"
+	expectedGeneratorImageSHA256      = "258309306d536cf9359f76df714e1de48af5dd14cc691c8be820178b2659cf84"
 )
 
 func TestTrackedGeneratorImageFoundationIsClosedAndBlocked(t *testing.T) {
@@ -361,7 +363,7 @@ func TestCleanGeneratorRootRejectsSymlinkedAncestor(t *testing.T) {
 
 func trackedGeneratorFile(t *testing.T, name string) []byte {
 	t.Helper()
-	body, err := os.ReadFile(filepath.Join(trackedRepositoryRoot(t), "tooling", "clrs-generator", name))
+	body, err := boundedfile.Read(filepath.Join(trackedRepositoryRoot(t), "tooling", "clrs-generator", name), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatalf("read tracked generator file %s: %v", name, err)
 	}
@@ -396,7 +398,7 @@ func copyGeneratorFoundation(t *testing.T) string {
 		if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		body, err := os.ReadFile(filepath.Join(trackedRepositoryRoot(t), filepath.FromSlash(relative)))
+		body, err := boundedfile.Read(filepath.Join(trackedRepositoryRoot(t), filepath.FromSlash(relative)), boundedfile.RepositoryFileLimit)
 		if err != nil {
 			t.Fatal(err)
 		}

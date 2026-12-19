@@ -55,7 +55,7 @@
     {
       "role": "bounded-durable-store",
       "path": "rsd-t02-fixed-instance-durable-store.mjs",
-      "sha256_exact_bytes": "e19b8e89a48adcd183b1725b0f4f61022e35ad9c39b4e2af3df64a804e67033f"
+      "sha256_exact_bytes": "1559ce36a290cd83ab312aa9ce48804658c98ce73b18a38658a81ab718a387b7"
     },
     {
       "role": "exclusive-run-lock",
@@ -80,7 +80,7 @@
     {
       "role": "node-runtime-policy",
       "path": "../lib/node-runtime-policy.mjs",
-      "sha256_exact_bytes": "a982bd62b2ec9e9aa4fb1ebaed672903eeca0de8255476fae1e9d79353e72e9e"
+      "sha256_exact_bytes": "4d66ed61a3653d9dcf20d5d0ff588e6697c7a6652c34c8cc17c009e27e13db50"
     },
     {
       "role": "population-contract",

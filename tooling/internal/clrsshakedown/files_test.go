@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/specialistcontrol"
 )
 
@@ -107,7 +108,7 @@ func TestRunRetainsIncompleteReceiptWhenOutputRootIsReplaced(t *testing.T) {
 	if len(snapshot(t, options.OutputDirectory)) != 0 {
 		t.Fatal("replacement output root was written")
 	}
-	body, err := os.ReadFile(filepath.Join(retained, "receipt.json"))
+	body, err := boundedfile.Read(filepath.Join(retained, "receipt.json"), boundedfile.RepositoryFileLimit)
 	var receipt Report
 	if err != nil || json.Unmarshal(body, &receipt) != nil || receipt.State != "incomplete" || receipt.Authority != "NO_RESULT" {
 		t.Fatalf("original evidence lost: %v %s", err, body)
@@ -162,7 +163,7 @@ func TestIdentifyExecutableResolvesSymlinkedDirectories(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, err := os.ReadFile(os.Args[0])
+	body, err := boundedfile.Read(os.Args[0], 256<<20)
 	if err != nil {
 		t.Fatal(err)
 	}

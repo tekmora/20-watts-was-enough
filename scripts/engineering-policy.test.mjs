@@ -70,6 +70,8 @@ import {
   validateFundingConfig,
   validateFullCiFanOutCoverageObject,
   validateGoGateScriptObject,
+  validateReadGuardSemgrepWorkflowObject,
+  validateCiGoLaneSemgrepWorkflowObject,
   validateGoCodeQlWorkflowObject,
   validateGoRuntimeWorkflowObject,
   validateIssueConfig,
@@ -658,6 +660,10 @@ test("the CI impact authority check runs in the aggregate gate and every impact 
   assert.equal(validateImpactAuthorityScriptsObject({}).length, 2);
 });
 
+const readGuard = "go -C tooling test -count=1 -tags=readguard_semgrep ./internal/readguard/";
+const goLint = "go -C tooling tool -modfile=lint/go.mod golangci-lint run --allow-serial-runners --config .golangci.yml ./...";
+const narrowedGoLint = goLint.replace("./...", "./cmd/...");
+
 test("full-mode lanes cover every non-workstation check and lane-go satisfies Go tests and vet", () => {
   const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   const validCi = workflow("ci");
@@ -678,6 +684,29 @@ test("full-mode lanes cover every non-workstation check and lane-go satisfies Go
   );
   assert.deepEqual(validateFullCiFanOutCoverageObject(manifest, droppedTestGo), [
     "package.json: full-mode lanes drop npm run test:go from check:full-without-workstation",
+  ]);
+
+  const skippedReadGuard = structuredClone(validCi);
+  skippedReadGuard.jobs["lane-go"].steps.find(
+    (step) => step.run === manifest.scripts["lint:go"],
+  ).if = "false";
+  assert.deepEqual(validateFullCiFanOutCoverageObject(manifest, skippedReadGuard), [
+    "package.json: full-mode lanes drop npm run lint:go from check:full-without-workstation",
+  ]);
+
+  const narrowedReadGuard = structuredClone(validCi);
+  const guard = narrowedReadGuard.jobs["lane-go"].steps.find(
+    (step) => step.name === "Require bounded Go file reads",
+  );
+  assert.equal(guard.run, manifest.scripts["lint:go"]);
+  guard.run = guard.run.replace(goLint, narrowedGoLint);
+  assert.deepEqual(validateFullCiFanOutCoverageObject(manifest, narrowedReadGuard), [
+    "package.json: full-mode lanes drop npm run lint:go from check:full-without-workstation",
+  ]);
+
+  guard.run = manifest.scripts["lint:go"].replace(" -tags=readguard_semgrep", "");
+  assert.deepEqual(validateFullCiFanOutCoverageObject(manifest, narrowedReadGuard), [
+    "package.json: full-mode lanes drop npm run lint:go from check:full-without-workstation",
   ]);
 
   const detachedLane = structuredClone(validCi);
@@ -1285,6 +1314,43 @@ test("workflow validation accepts only the reviewed action digests", () => {
   ]);
 });
 
+test("jobs that run the Go gate install the hash-locked Semgrep first", () => {
+  const install = {
+    name: "Install the pinned Go read guard",
+    run: [
+      'python -m venv "$RUNNER_TEMP/semgrep"',
+      '"$RUNNER_TEMP/semgrep/bin/pip" install --no-deps --require-hashes -r tooling/.semgrep/requirements.txt',
+      "printf '%s\\n' \"$RUNNER_TEMP/semgrep/bin\" >> \"$GITHUB_PATH\"",
+    ].join("\n"),
+  };
+  const gate = { run: "npm run check" };
+  const isGate = (step) => step?.run === "npm run check";
+  const check = (steps) => validateReadGuardSemgrepWorkflowObject({ jobs: { release: { steps } } }, "release", isGate);
+  const refused = ["workflow.yml: job release must install the hash-locked Semgrep before the Go gate"];
+  assert.deepEqual(check([install, gate]), []);
+  assert.deepEqual(check([gate]), refused);
+  assert.deepEqual(check([gate, install]), refused);
+  assert.deepEqual(check([{ ...install, run: install.run.replace("--no-deps ", "") }, gate]), refused);
+  assert.deepEqual(check([{ ...install, if: "false" }, gate]), refused);
+  assert.deepEqual(check([install]), ["workflow.yml: job release must run the Go gate"]);
+});
+
+test("the Go lane installs Semgrep before both its race tests and its read guard", () => {
+  const ci = workflow("ci");
+  const steps = ci.jobs["lane-go"].steps;
+  const install = steps.findIndex((step) => step?.name === "Install the pinned Go read guard");
+  const lint = steps.findIndex((step) => step?.name === "Require bounded Go file reads");
+  assert.ok(install >= 0 && lint > install);
+  assert.deepEqual(validateCiGoLaneSemgrepWorkflowObject(ci), []);
+  const reordered = structuredClone(ci);
+  const moved = reordered.jobs["lane-go"].steps;
+  const [lintStep] = moved.splice(lint, 1);
+  moved.splice(install, 0, lintStep);
+  assert.deepEqual(validateCiGoLaneSemgrepWorkflowObject(reordered), [
+    ".github/workflows/ci.yml: job lane-go must install the hash-locked Semgrep before the Go gate",
+  ]);
+});
+
 test("scientific workflows must provision the fixture-locked Python and NumPy runtime", () => {
   const lock = { python_version: "3.15.2", packages: { numpy: "2.5.4" } };
   const validSteps = [
@@ -1353,7 +1419,7 @@ test("JavaScript workflows use the exact Node and npm toolchain in order", () =>
   ), []);
 
   const tampered = structuredClone(validSteps);
-  tampered[0].with = { "node-version": "26.13.0", cache: "npm" };
+  tampered[0].with = { "node-version": "26.15.0", cache: "npm" };
   tampered[1].run = "npm install --global npm@latest";
   tampered[2].run = "test \"$(npm --version)\" = \"12.0.1\"";
   assert.deepEqual(validateJavaScriptRuntimeWorkflowObject(
@@ -1410,8 +1476,8 @@ test("every job reads the Node version from the one version file", () => {
   assert.deepEqual(validateNodeSetupWorkflowObject({ jobs: {} }), []);
   assert.deepEqual(validateNodeSetupWorkflowObject(undefined), []);
   for (const inputs of [
-    { "node-version": "26.13.0" },
-    { "node-version-file": ".node-version", "node-version": "26.13.0" },
+    { "node-version": "26.15.0" },
+    { "node-version-file": ".node-version", "node-version": "26.15.0" },
     { "node-version-file": "package.json" },
     { "node-version-file": ".nvmrc" },
     {},
@@ -1427,14 +1493,14 @@ test("every job reads the Node version from the one version file", () => {
 });
 
 test("the Node version file names exactly the reviewed runtime", () => {
-  assert.deepEqual(validateNodeVersionFile("26.13.0\n"), []);
+  assert.deepEqual(validateNodeVersionFile("26.15.0\n"), []);
   assert.deepEqual(
     validateNodeVersionFile(readFileSync(new URL("../.node-version", import.meta.url), "utf8")),
     [],
   );
-  for (const text of ["26.8.0\n", "26.13.0", "v26.13.0\n", "26.13.0\n\n", "26\n", "26.13.0\r\n", ""]) {
+  for (const text of ["26.8.0\n", "26.15.0", "v26.15.0\n", "26.15.0\n\n", "26\n", "26.15.0\r\n", ""]) {
     assert.deepEqual(validateNodeVersionFile(text), [
-      ".node-version: must contain exactly 26.13.0 and a final newline",
+      ".node-version: must contain exactly 26.15.0 and a final newline",
     ]);
   }
 });
@@ -1968,9 +2034,28 @@ test("CI builds and executes the native release binary in the Go lane", () => {
   assert.deepEqual(validateCiNativeReleaseWorkflowObject(beforeFuzz), [finding("lane-go")]);
 });
 
-test("Go gates run under the race detector and type-check the Windows and macOS builds", () => {
+test("the read guard requires suppression tests, a source scan and typed module lint", () => {
   const scripts = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts;
   assert.deepEqual(validateGoGateScriptObject(scripts), []);
+  const commands = scripts["lint:go"].split(" && ");
+  const finding = "package.json: lint:go must run the pinned read guard over the tooling module";
+  assert.deepEqual(commands, [readGuard, goLint]);
+  for (const mutation of [
+    goLint,
+    readGuard,
+    [readGuard, narrowedGoLint].join(" && "),
+    commands.join(" && ").replace(" -tags=readguard_semgrep", ""),
+    commands.join(" && ").replace("test -count=1", "test -run=^$"),
+  ]) {
+    assert.deepEqual(validateGoGateScriptObject({
+      ...scripts,
+      "lint:go": mutation,
+    }), [finding]);
+  }
+});
+
+test("Go gates run under the race detector and type-check the Windows and macOS builds", () => {
+  const scripts = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts;
   assert.deepEqual(validateGoGateScriptObject({
     ...scripts,
     "test:go": "go -C tooling test ./... && go -C tooling vet ./...",
@@ -4311,7 +4396,7 @@ test("container policy withholds arm64 and enforces exact-digest runtime identit
   for (const [from, to] of [
     ['if [[ "$tooling_identity" != "$expected_tooling_identity" ]]; then', "if false; then"],
     ['"go_version":"go1.27.5"', '"go_version":"go1.28.0"'],
-    ['if [[ "$fixture_007_node" != "v26.13.0" ]]; then', "if false; then"],
+    ['if [[ "$fixture_007_node" != "v26.15.0" ]]; then', "if false; then"],
     ['"Python 3.15.2"', '"Python 3.15.1"'],
     ['numpy.__version__ == \\"2.5.4\\"', 'numpy.__version__ == \\"2.5.5\\"'],
   ]) {
@@ -4411,7 +4496,7 @@ test("CI enforces the exact Fixture 007 Node runtime", () => {
     validateCiExperimentImageWorkflowObject,
     (subject) => {
       const step = ciImageStep(subject, "Execute the bounded Fixture 007 smoke path");
-      step.run = step.run.replaceAll("v26.13.0", "v26.8.2");
+      step.run = step.run.replaceAll("v26.15.0", "v26.8.2");
     },
     ".github/workflows/ci.yml: Fixture 007 must run smoke, analyze, and validate against one persistent result volume",
   );
@@ -4817,45 +4902,58 @@ test("no other workflow file can claim the engine-managed carve-out", (t) => {
   assert.match(tagged[0], /must pin an external action to a full commit SHA; got actions\/checkout@v7$/u);
 });
 
-test("a local hook file may skip a generated job only by a dated exception", () => {
+function hookFiles() {
   const generated = parse(readFileSync(new URL("../lefthook.yml", import.meta.url), "utf8"));
   const local = parse(readFileSync(new URL("../lefthook-local.yml", import.meta.url), "utf8"));
+  return { generated, local };
+}
+
+function reuseLintException() {
+  return { expires: "2026-12-17", hook: "pre-commit", job: "reuse-lint" };
+}
+
+const expiredGate = "lefthook-local.yml: the skip of pre-push command gate ended on 2027-03-12; remove it or decide a new date";
+
+test("a local hook file may skip a generated job only by a dated exception", () => {
+  const { generated, local } = hookFiles();
   assert.deepEqual(generatedHookJobSkips.map((entry) => ({ ...entry })), [
-    { expires: "2026-12-17", hook: "pre-commit", job: "reuse-lint" },
     { expires: "2027-03-12", hook: "pre-push", job: "gate" },
   ]);
-  const validate = (candidate, today = "2026-10-11", skips = generatedHookJobSkips) =>
-    validateLocalHookObject(candidate, generated, today, skips);
-  const mutated = (change, today) => {
-    const candidate = structuredClone(local);
-    change(candidate);
-    return validate(candidate, today);
-  };
-  const expired = "lefthook-local.yml: the skip of pre-commit command reuse-lint ended on 2026-12-17; remove it or decide a new date";
-  const skipOnly = "lefthook-local.yml: the exception for pre-commit command reuse-lint may only set skip: true";
-
-  assert.deepEqual(validate(local), []);
-  assert.deepEqual(validate(local, "2026-12-17"), []);
-  assert.deepEqual(validate(local, "2026-12-18"), [expired]);
-  assert.deepEqual(validate(local, "2027-01-01"), [expired]);
-  assert.deepEqual(validate(local, "2027-03-12"), [expired]);
-  assert.deepEqual(validate(local, "2027-03-13"), [
-    expired,
-    "lefthook-local.yml: the skip of pre-push command gate ended on 2027-03-12; remove it or decide a new date",
-  ]);
+  const validate = (today) => validateLocalHookObject(local, generated, today);
+  assert.deepEqual(validate("2027-03-12"), []);
+  assert.deepEqual(validate("2027-03-13"), [expiredGate]);
   assert.deepEqual(validateRepositoryPolicy(undefined, "2026-12-17"), []);
-  assert.deepEqual(validateRepositoryPolicy(undefined, "2026-12-18"), [expired]);
+  assert.deepEqual(validateRepositoryPolicy(undefined, "2026-12-18"), []);
+  const hookFindings = (today) =>
+    validateRepositoryPolicy(undefined, today).filter((finding) => finding.startsWith("lefthook-local.yml:"));
+  assert.deepEqual(hookFindings("2027-03-12"), []);
+  assert.deepEqual(hookFindings("2027-03-13"), [expiredGate]);
   for (const today of ["2026-12-1", "11.10.2026", "", "tomorrow"]) {
-    assert.deepEqual(validate(local, today), [
+    assert.deepEqual(validate(today), [
       `lefthook-local.yml: the comparison date must be a calendar day; got ${today}`,
     ]);
   }
+  for (const pair of [[null, generated], [local, null], [[], generated], [local, "x"]]) {
+    assert.deepEqual(validateLocalHookObject(pair[0], pair[1], "2026-10-11"), [
+      "lefthook-local.yml: lefthook-local.yml and lefthook.yml must each be a mapping",
+    ]);
+  }
+});
+
+test("the local hook file cannot change generated jobs or hook settings", () => {
+  const { generated, local } = hookFiles();
+  const mutated = (change) => {
+    const candidate = structuredClone(local);
+    change(candidate);
+    return validateLocalHookObject(candidate, generated, "2026-10-11");
+  };
 
   // Every generated job: an override without a declared exception is refused.
   const overrides = Object.entries(generated).flatMap(([hook, body]) =>
     Object.keys(body.commands).map((job) => [hook, job]));
   assert.ok(overrides.length >= 9, String(overrides.length));
-  for (const [hook, job] of overrides.filter(([hook, job]) => !["pre-commit/reuse-lint", "pre-push/gate"].includes(`${hook}/${job}`))) {
+  for (const [hook, job] of overrides) {
+    if (hook === "pre-push" && job === "gate") continue;
     for (const body of [{ skip: true }, { run: "true" }, { env: { X: "1" } }, null]) {
       assert.deepEqual(mutated((candidate) => {
         candidate[hook] = { commands: { ...(candidate[hook]?.commands ?? {}), [job]: body } };
@@ -4865,9 +4963,6 @@ test("a local hook file may skip a generated job only by a dated exception", () 
     }
   }
 
-  for (const body of [{ skip: true, run: "true" }, { skip: false }, { skip: "true" }, { run: "true" }, {}, null, true]) {
-    assert.deepEqual(mutated((candidate) => { candidate["pre-commit"].commands["reuse-lint"] = body; }), [skipOnly], JSON.stringify(body));
-  }
   for (const [name, change] of [
     ["a hook-level skip", (candidate) => { candidate["pre-commit"].skip = true; }],
     ["a hook-level exclusion", (candidate) => { candidate["pre-push"].exclude_tags = ["x"]; }],
@@ -4883,27 +4978,44 @@ test("a local hook file may skip a generated job only by a dated exception", () 
       assert.equal(findings[1], "lefthook-local.yml: the declared exception for pre-push command gate is unused; remove it");
     }
   }
+});
 
+test("a synthetic pre-commit exception permits only a used, unexpired skip", () => {
+  const { generated, local } = hookFiles();
+  local["pre-commit"].commands["reuse-lint"] = { skip: true };
+  const skips = [reuseLintException(), ...generatedHookJobSkips];
+  const validate = (candidate, today = "2026-10-11") => validateLocalHookObject(candidate, generated, today, skips);
+  const mutated = (change) => {
+    const candidate = structuredClone(local);
+    change(candidate);
+    return validate(candidate);
+  };
+  const expired = "lefthook-local.yml: the skip of pre-commit command reuse-lint ended on 2026-12-17; remove it or decide a new date";
+  const skipOnly = "lefthook-local.yml: the exception for pre-commit command reuse-lint may only set skip: true";
+
+  assert.deepEqual(validate(local), []);
+  assert.deepEqual(validate(local, "2026-12-17"), []);
+  assert.deepEqual(validate(local, "2026-12-18"), [expired]);
+  assert.deepEqual(validate(local, "2027-01-01"), [expired]);
+  assert.deepEqual(validate(local, "2027-03-12"), [expired]);
+  assert.deepEqual(validate(local, "2027-03-13"), [expired, expiredGate]);
+  for (const body of [{ skip: true, run: "true" }, { skip: false }, { skip: "true" }, { run: "true" }, {}, null, true]) {
+    assert.deepEqual(mutated((candidate) => { candidate["pre-commit"].commands["reuse-lint"] = body; }), [skipOnly], JSON.stringify(body));
+  }
   assert.deepEqual(mutated((candidate) => { delete candidate["pre-commit"].commands["reuse-lint"]; }), [
     "lefthook-local.yml: the declared exception for pre-commit command reuse-lint is unused; remove it",
   ]);
   assert.deepEqual(mutated((candidate) => { delete candidate["pre-commit"]; }), [
     "lefthook-local.yml: the declared exception for pre-commit command reuse-lint is unused; remove it",
   ]);
-  assert.deepEqual(validate(local, "2026-10-11", []), [
+  assert.deepEqual(validateLocalHookObject(local, generated, "2026-10-11", []), [
     "lefthook-local.yml: pre-commit command reuse-lint changes a generated job without a declared exception",
     "lefthook-local.yml: pre-push command gate changes a generated job without a declared exception",
   ]);
-  for (const pair of [[null, generated], [local, null], [[], generated], [local, "x"]]) {
-    assert.deepEqual(validateLocalHookObject(pair[0], pair[1], "2026-10-11"), [
-      "lefthook-local.yml: lefthook-local.yml and lefthook.yml must each be a mapping",
-    ]);
-  }
 });
 
 test("the pinned-node gate replays the generated gate line", () => {
-  const generated = parse(readFileSync(new URL("../lefthook.yml", import.meta.url), "utf8"));
-  const local = parse(readFileSync(new URL("../lefthook-local.yml", import.meta.url), "utf8"));
+  const { generated, local } = hookFiles();
   const { run, generatedRun } = pinnedNodeGate;
   const skips = generatedHookJobSkips;
   const validate = (candidate, engine = generated) =>
@@ -5022,7 +5134,6 @@ test("dated exceptions load from one strict JSON file whose end days the deadlin
   assert.deepEqual(JSON.parse(JSON.stringify(loaded)), {
     engineFiles: { expires: engineFileLastDay },
     hookJobSkips: [
-      { expires: "2026-12-17", hook: "pre-commit", job: "reuse-lint" },
       { expires: "2027-03-12", hook: "pre-push", job: "gate" },
     ],
   });
@@ -5036,8 +5147,18 @@ test("dated exceptions load from one strict JSON file whose end days the deadlin
   assert.equal(rows.length, 1 + loaded.hookJobSkips.length, rows.join(" | "));
   for (const row of rows) assert.match(row, /^\s*"expires": "\d{4}-\d{2}-\d{2}",?$/u, row);
 
+  // JSON.parse would keep the last of two keys; the strict reader refuses both.
+  const repeated = text.replace('"hook":', '"expires": "2099-12-31",\n      "hook":');
+  assert.notEqual(repeated, text);
+  assert.throws(() => loadDatedExceptions(repeated), /^SyntaxError: Invalid scripts\/dated-exceptions\.json/u);
+});
+
+test("the dated-exception reader rejects malformed entries and duplicate hook jobs", () => {
+  const relative = DATED_EXCEPTIONS_PATH;
+  const text = readDatedExceptions().toString("utf8");
   const document = (change) => {
     const value = JSON.parse(text);
+    value.hookJobSkips.unshift(reuseLintException());
     change(value);
     return value;
   };
@@ -5078,10 +5199,6 @@ test("dated exceptions load from one strict JSON file whose end days the deadlin
   }
   assert.deepEqual(datedExceptionFindings(document((value) => { value.hookJobSkips[0].expires = "2028-02-29"; })), []);
   assert.deepEqual(datedExceptionFindings(document((value) => { value.hookJobSkips = []; })), []);
-  // JSON.parse would keep the last of two keys; the strict reader refuses both.
-  const repeated = text.replace('"expires": "2026-12-17",', '"expires": "2026-12-17",\n      "expires": "2099-12-31",');
-  assert.notEqual(repeated, text);
-  assert.throws(() => loadDatedExceptions(repeated), /^SyntaxError: Invalid scripts\/dated-exceptions\.json/u);
 });
 
 test("engine-file exception lists are well formed and fail closed when they are not", () => {
@@ -5323,11 +5440,30 @@ test("lint refuses the three rules ESLint 10 adds to its recommended set", async
   assert.deepEqual(await ruleIds(fixed), []);
 });
 
+// Returns the prerequisites and recipe lines of one Makefile rule.
+function makeRule(makefile, target) {
+  const lines = makefile.split("\n");
+  const start = lines.findIndex((line) => line.startsWith(`${target}:`));
+  assert.ok(start >= 0, `Makefile has no ${target} rule`);
+  const recipe = [];
+  for (let index = start + 1; index < lines.length && lines[index].startsWith("\t"); index += 1) {
+    recipe.push(lines[index].slice(1));
+  }
+  return { prerequisites: lines[start].slice(target.length + 1).trim().split(/\s+/u).filter(Boolean), recipe };
+}
+
 test("verify-all runs the npm scripts directly", () => {
   const makefile = readFileSync("Makefile", "utf8");
-  for (const name of ["check", "test", "build"]) {
-    assert.match(makefile, new RegExp(`^\\t@exec 'npm' 'run' '${name}'$`, "mu"), name);
-  }
+  assert.deepEqual(makeRule(makefile, "test"), { prerequisites: ["build"], recipe: ["@exec 'npm' 'run' 'test'"] });
+  assert.deepEqual(makeRule(makefile, "build"), { prerequisites: [], recipe: ["@exec 'npm' 'run' 'build'"] });
+  // No other recipe line may start the suite again, in any spelling.
+  const npmLines = makefile.split("\n").filter((line) => line.startsWith("\t") && /\bnpm\b/u.test(line));
+  assert.deepEqual(npmLines, ["\t@exec 'npm' 'run' 'test'", "\t@exec 'npm' 'run' 'build'"], "each suite runs once");
+  // The engine leaves check out only because it is an alias of test; a
+  // precheck or postcheck hook would run with check but not with test.
+  const scripts = JSON.parse(readFileSync("package.json", "utf8")).scripts;
+  assert.equal(scripts.check, "npm test");
+  assert.deepEqual(Object.keys(scripts).filter((name) => /^(pre|post)check$/u.test(name)), []);
   assert.doesNotMatch(makefile, /declared-verify/u);
   assert.equal(existsSync("scripts/declared-verify-npm.mjs"), false);
 });

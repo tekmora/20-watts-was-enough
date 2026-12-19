@@ -1,4 +1,4 @@
-FROM node:26.13.0-trixie-slim@sha256:5adad64f9a1fca2d51972caa65983634c8a774eb300d72b20f7f2a0f60368072 AS node-runtime
+FROM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS node-runtime
 
 FROM python:3.15.2-slim-trixie@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928
 
@@ -35,14 +35,18 @@ COPY . /workspace/
 # CVE-2026-124709. Reject versions below trixie-security's 3.5.10-1~deb13u1 the same way.
 # The pinned base also ships libc6 and libc-bin 2.41-12+deb13u4 with CVE-2026-136270;
 # reject versions below trixie-security's 2.41-12+deb13u6 the same way.
+# The pinned base ships login.defs and passwd 1:4.17.4-2 with CVE-2026-150246.
+# Require 1:4.17.5-0+deb13u1 (first published in trixie-security) or later.
 RUN set -eu; \
     apt-get update -qq; \
-    apt-get install -y --no-install-recommends zlib1g libzstd1 libssl3t64 openssl-provider-legacy libc6 libc-bin; \
+    apt-get install -y --no-install-recommends zlib1g libzstd1 libssl3t64 openssl-provider-legacy libc6 libc-bin login.defs passwd; \
     dpkg --compare-versions "$(dpkg-query --show --showformat='${Version}' libzstd1)" ge '1.5.7+dfsg-1+deb13u1'; \
     dpkg --compare-versions "$(dpkg-query --show --showformat='${Version}' libssl3t64)" ge '3.5.10-1~deb13u1'; \
     dpkg --compare-versions "$(dpkg-query --show --showformat='${Version}' openssl-provider-legacy)" ge '3.5.10-1~deb13u1'; \
     dpkg --compare-versions "$(dpkg-query --show --showformat='${Version}' libc6)" ge '2.41-12+deb13u6'; \
     dpkg --compare-versions "$(dpkg-query --show --showformat='${Version}' libc-bin)" ge '2.41-12+deb13u6'; \
+    dpkg --compare-versions "$(dpkg-query --show --showformat='${Version}' login.defs)" ge '1:4.17.5-0+deb13u1'; \
+    dpkg --compare-versions "$(dpkg-query --show --showformat='${Version}' passwd)" ge '1:4.17.5-0+deb13u1'; \
     rm -rf /var/lib/apt/lists/*; \
     test "$(cat .experiment-artifact)" = "fixture-019"; \
     test "$(cat .experiment-runner)" = "experiments/workstation/fixture-019/runner.mjs"; \
@@ -67,7 +71,7 @@ RUN set -eu; \
     python -m pip install --no-deps --require-hashes -r requirements-ci.txt; \
     python -m pip uninstall --yes pip; \
     ln -sf libatomic.so.1.2.0 /usr/lib/x86_64-linux-gnu/libatomic.so.1; \
-    test "$(node --version)" = "v26.13.0"; \
+    test "$(node --version)" = "v26.15.0"; \
     test "$(python --version)" = "Python 3.15.2"; \
     python -c 'import numpy; assert numpy.__version__ == "2.5.4"'; \
     groupadd --gid 1000 experiment; \

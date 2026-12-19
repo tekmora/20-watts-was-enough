@@ -3,12 +3,12 @@ package clrsrunner
 import (
 	"context"
 	"errors"
-	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/clrsbellmanford"
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/clrsbinary"
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/clrsfixture"
@@ -340,7 +340,7 @@ func TestRegistryRejectsNilDependencies(t *testing.T) {
 
 func TestFrozenProcessIdentitiesMatchCanonicalAuthorities(t *testing.T) {
 	t.Parallel()
-	sourceBody, err := os.ReadFile("../../clrs-generator/upstream.json")
+	sourceBody, err := boundedfile.Read("../../clrs-generator/upstream.json", boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,7 +352,7 @@ func TestFrozenProcessIdentitiesMatchCanonicalAuthorities(t *testing.T) {
 	if err != nil || sourceID.String() != FrozenSourceID {
 		t.Fatalf("source identity = %s, %v, want %s", sourceID, err, FrozenSourceID)
 	}
-	contractBody, err := os.ReadFile("../../clrs-generator/contract.json")
+	contractBody, err := boundedfile.Read("../../clrs-generator/contract.json", boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

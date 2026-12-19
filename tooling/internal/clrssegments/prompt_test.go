@@ -5,13 +5,13 @@ import (
 	"context"
 	"errors"
 	"math/rand"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/clrsfixture"
 )
 
@@ -285,7 +285,7 @@ func TestPinnedSourceEvidenceIsExact(t *testing.T) {
 	if !ok {
 		t.Fatal("locate segment-intersection source test")
 	}
-	body, err := os.ReadFile(filepath.Join(filepath.Dir(filename), "..", "..", "clrs-generator", "upstream.json"))
+	body, err := boundedfile.Read(filepath.Join(filepath.Dir(filename), "..", "..", "clrs-generator", "upstream.json"), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

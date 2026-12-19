@@ -130,7 +130,7 @@ Bundled package inventory
 - remark-math@6.0.0 — MIT
 - remark-parse@11.0.0 — MIT
 - remark-rehype@11.1.2 — MIT
-- rolldown@1.2.16 — MIT
+- rolldown@1.2.19 — MIT
 - roughjs@4.6.6 — MIT
 - scheduler@0.28.0 — MIT
 - space-separated-tokens@2.0.2 — MIT
@@ -150,7 +150,7 @@ Bundled package inventory
 - uuid@14.0.3 — MIT
 - vfile-message@4.0.3 — MIT
 - vfile@6.0.3 — MIT
-- vite@8.3.6 — MIT
+- vite@8.3.7 — MIT
 - web-namespaces@2.0.1 — MIT
 
 Upstream licence and notice texts
@@ -701,7 +701,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 
 ================================================================================
-Packages: rolldown@1.2.16
+Packages: rolldown@1.2.19
 Upstream notice file(s): LICENSE
 SHA-256: 23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734
 --------------------------------------------------------------------------------
@@ -1821,7 +1821,7 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 
 ================================================================================
-Packages: vite@8.3.6
+Packages: vite@8.3.7
 Upstream notice file(s): LICENSE.md
 SHA-256: ac813b64df5245b8dd0d14cd9298bcd811ed9cee45fc056347c3d5b814462de1
 --------------------------------------------------------------------------------
@@ -4128,7 +4128,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
 Packages: rehype-katex@7.0.1, remark-math@6.0.0
-Upstream notice file(s): LICENSES/remark-math-MIT.txt (remarkjs/remark-math tag rehype-katex@7.0.1, root license), LICENSES/remark-math-MIT.txt (remarkjs/remark-math upstream root license shared by the package)
+Upstream notice file(s): third_party/licenses/remark-math-MIT.txt (remarkjs/remark-math tag rehype-katex@7.0.1, root license), third_party/licenses/remark-math-MIT.txt (remarkjs/remark-math upstream root license shared by the package)
 SHA-256: cb992262f361a5359e6771c28740d33c7041e15332ae8537fae40538992591a9
 --------------------------------------------------------------------------------
 (The MIT License)

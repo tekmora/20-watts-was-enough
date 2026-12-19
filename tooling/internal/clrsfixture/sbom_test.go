@@ -10,6 +10,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func TestGeneratorSBOMBundleDeterministicReadOnly(t *testing.T) {
@@ -176,7 +178,7 @@ func TestGeneratorSBOMBundleFinalRecheckAndCancellation(t *testing.T) {
 				file := filepath.Join(root, "image.spdx.json")
 				switch mutation {
 				case "replace":
-					body, err := os.ReadFile(file)
+					body, err := boundedfile.Read(file, boundedfile.RepositoryFileLimit)
 					if err != nil {
 						return err
 					}
@@ -185,7 +187,7 @@ func TestGeneratorSBOMBundleFinalRecheckAndCancellation(t *testing.T) {
 					}
 					return os.WriteFile(file, body, 0o600)
 				case "same-size-drift":
-					body, err := os.ReadFile(file)
+					body, err := boundedfile.Read(file, boundedfile.RepositoryFileLimit)
 					if err != nil {
 						return err
 					}

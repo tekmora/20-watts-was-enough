@@ -1,0 +1,6 @@
+Project file without a settled licence scope
+
+LICENSING.md allocates technical material to EUPL-1.2 and original prose and
+diagrams to CC-BY-SA-4.0. It does not say which scope covers the files with
+this tag. The tag records that open question and grants nothing by itself;
+LICENSING.md keeps governing the file until the maintainer allocates it.

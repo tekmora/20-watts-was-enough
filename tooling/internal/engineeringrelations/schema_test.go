@@ -2,10 +2,11 @@ package engineeringrelations
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 type schemaEnum struct {
@@ -31,7 +32,7 @@ type trackedSchema struct {
 func readTrackedSchema(t *testing.T) trackedSchema {
 	t.Helper()
 	path := filepath.Join("..", "..", "..", filepath.FromSlash("research/engineering-relations.schema.json"))
-	body, err := os.ReadFile(path)
+	body, err := boundedfile.Read(path, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatalf("read tracked schema: %v", err)
 	}

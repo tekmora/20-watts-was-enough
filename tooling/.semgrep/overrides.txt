@@ -1,0 +1,8 @@
+# semgrep pins mcp 1.29.0 in every release up to 1.190.0; 1.30.0 fixes
+# GHSA-qx49-fqc8-xw99.
+# Remove this line once semgrep allows a fixed mcp.
+mcp==1.30.0
+# semgrep pins wcmatch ~=8.3 in every release up to 1.190.0; 11.2 fixes
+# GHSA-53pm-wgxf-c6qf, and the Go lane runs the read guard with it.
+# Remove this line once semgrep allows a fixed wcmatch.
+wcmatch==11.2

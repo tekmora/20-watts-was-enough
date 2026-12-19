@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func TestGenerationRunCancellationKeepsReservedOwnedCleanup(t *testing.T) {
@@ -264,7 +266,7 @@ func TestGenerationRunLongErrorStillPersistsSerializableFailure(t *testing.T) {
 	if _, err := MarshalGeneratorFixtureRun(report); err != nil {
 		t.Fatal(err)
 	}
-	body, err := os.ReadFile(filepath.Join(options.OutputDirectory, "receipt.json"))
+	body, err := boundedfile.Read(filepath.Join(options.OutputDirectory, "receipt.json"), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +289,7 @@ func TestGenerationReceiptCancellationAfterPendingWriteCannotPublishSuccess(t *t
 	if !errors.Is(err, context.Canceled) || failed.State != "failed" {
 		t.Fatalf("pending write cancellation returned %s, cancelled=%v", failed.State, errors.Is(err, context.Canceled))
 	}
-	body, err := os.ReadFile(filepath.Join(root.Name(), "receipt.json"))
+	body, err := boundedfile.Read(filepath.Join(root.Name(), "receipt.json"), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

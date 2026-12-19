@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func TestContainerProcessHelper(t *testing.T) {
@@ -97,7 +99,7 @@ func TestContainerCommandCancellationAndDescendantCleanup(t *testing.T) {
 		t.Fatalf("missing child identity: %q", result.Stdout)
 	}
 	for attempt := 0; attempt < 20; attempt++ {
-		body, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		body, err := boundedfile.Read(fmt.Sprintf("/proc/%d/stat", pid), boundedfile.RepositoryFileLimit)
 		if os.IsNotExist(err) {
 			return
 		}

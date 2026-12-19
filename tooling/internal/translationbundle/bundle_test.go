@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/strictjson"
 )
 
@@ -92,11 +93,11 @@ func TestExportCandidateIsDeterministicAndSourceBound(t *testing.T) {
 	root := repositoryFixture(t)
 	first, firstPath := exportFixture(t, root)
 	second, secondPath := exportFixture(t, root)
-	firstBody, err := os.ReadFile(firstPath)
+	firstBody, err := boundedfile.Read(firstPath, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
-	secondBody, err := os.ReadFile(secondPath)
+	secondBody, err := boundedfile.Read(secondPath, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +129,7 @@ func TestValidateCandidateIsReadOnlyAndSourceBound(t *testing.T) {
 			Notes: "No quality decision recorded.",
 		}
 	})
-	inputBefore, err := os.ReadFile(input)
+	inputBefore, err := boundedfile.Read(input, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +147,7 @@ func TestValidateCandidateIsReadOnlyAndSourceBound(t *testing.T) {
 		result.ReviewStatus != "unreviewed" {
 		t.Fatalf("ValidateCandidate() = %#v", result)
 	}
-	inputAfter, err := os.ReadFile(input)
+	inputAfter, err := boundedfile.Read(input, boundedfile.RepositoryFileLimit)
 	if err != nil || !bytes.Equal(inputBefore, inputAfter) {
 		t.Fatalf("read-only validation changed input: %v", err)
 	}
@@ -178,14 +179,14 @@ func TestImportCandidatePreservesDisclosureAndNeverWritesPublicationAuthority(t 
 	if err != nil {
 		t.Fatal(err)
 	}
-	markdown, err := os.ReadFile(result.MarkdownPath)
+	markdown, err := boundedfile.Read(result.MarkdownPath, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(markdown) != "# Evidenzstatus\n\nDie Behauptung ist plausibel.\n" || result.UnresolvedGlossary != 1 {
 		t.Fatalf("imported candidate/result = %q / %#v", markdown, result)
 	}
-	receiptBody, err := os.ReadFile(result.ReceiptPath)
+	receiptBody, err := boundedfile.Read(result.ReceiptPath, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +299,7 @@ func TestImportCandidateRejectsAmbiguousAndUnknownJSON(t *testing.T) {
 	t.Parallel()
 	root := repositoryFixture(t)
 	input := returnedFixture(t, root, nil)
-	body, err := os.ReadFile(input)
+	body, err := boundedfile.Read(input, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

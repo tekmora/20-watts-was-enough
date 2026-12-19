@@ -8,13 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 )
 
 func generationRunFixture(t *testing.T) (GeneratorFixtureRunOptions, generationRunInputs, []byte) {
@@ -217,7 +218,7 @@ func TestGenerationRunEveryCommandFailureRetainsFailureReceipt(t *testing.T) {
 			if err == nil || report.State != "failed" || report.Error == "" || report.ImportedExamples != 0 || report.TreeSHA256 != "" {
 				t.Fatalf("failure looked successful: %#v %v", report, err)
 			}
-			body, err := os.ReadFile(filepath.Join(options.OutputDirectory, "receipt.json"))
+			body, err := boundedfile.Read(filepath.Join(options.OutputDirectory, "receipt.json"), boundedfile.RepositoryFileLimit)
 			if err != nil {
 				t.Fatal(err)
 			}

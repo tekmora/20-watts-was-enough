@@ -1,0 +1,85 @@
+# This guard catches accidental os.ReadFile use. Deliberate evasion, such as
+# an escaped import path ("o\x73"), and concurrent writes during lint are out of scope.
+rules:
+  - id: bounded-go-read
+    languages: [go]
+    severity: ERROR
+    message: use boundedfile.Read instead of os.ReadFile
+    pattern-either:
+      - patterns:
+          - pattern-inside: |
+              import "os"
+              ...
+          # A parameter, receiver, named result or local named os hides the package.
+          - pattern-not-inside: |
+              func $F(..., os $T, ...) $R { ... }
+          - pattern-not-inside: |
+              func $F(..., os $T, ...) { ... }
+          - pattern-not-inside: |
+              func ($RECV) $F(..., os $T, ...) $R { ... }
+          - pattern-not-inside: |
+              func ($RECV) $F(..., os $T, ...) { ... }
+          - pattern-not-inside: |
+              func (os $T) $F(...) $R { ... }
+          - pattern-not-inside: |
+              func (os $T) $F(...) { ... }
+          - pattern-not-inside: |
+              func $F(...) (os $T) { ... }
+          - pattern-not-inside: |
+              func $F(...) (..., os $T, ...) { ... }
+          - pattern-not-inside: |
+              func ($RECV) $F(...) (os $T) { ... }
+          - pattern-not-inside: |
+              func ($RECV) $F(...) (..., os $T, ...) { ... }
+          - pattern-not-inside: |
+              func(..., os $T, ...) $R { ... }
+          - pattern-not-inside: |
+              func(..., os $T, ...) { ... }
+          - pattern-not-inside: |
+              os := $X
+              ...
+          - pattern-not-inside: |
+              var os $T
+              ...
+          - pattern: os.ReadFile
+      - patterns:
+          - pattern-inside: |
+              import $OS "os"
+              ...
+          # A parameter, receiver, named result or local named $OS hides the package.
+          - pattern-not-inside: |
+              func $F(..., $OS $T, ...) $R { ... }
+          - pattern-not-inside: |
+              func $F(..., $OS $T, ...) { ... }
+          - pattern-not-inside: |
+              func ($RECV) $F(..., $OS $T, ...) $R { ... }
+          - pattern-not-inside: |
+              func ($RECV) $F(..., $OS $T, ...) { ... }
+          - pattern-not-inside: |
+              func ($OS $T) $F(...) $R { ... }
+          - pattern-not-inside: |
+              func ($OS $T) $F(...) { ... }
+          - pattern-not-inside: |
+              func $F(...) ($OS $T) { ... }
+          - pattern-not-inside: |
+              func $F(...) (..., $OS $T, ...) { ... }
+          - pattern-not-inside: |
+              func ($RECV) $F(...) ($OS $T) { ... }
+          - pattern-not-inside: |
+              func ($RECV) $F(...) (..., $OS $T, ...) { ... }
+          - pattern-not-inside: |
+              func(..., $OS $T, ...) $R { ... }
+          - pattern-not-inside: |
+              func(..., $OS $T, ...) { ... }
+          - pattern-not-inside: |
+              $OS := $X
+              ...
+          - pattern-not-inside: |
+              var $OS $T
+              ...
+          - pattern: $OS.ReadFile
+      - patterns:
+          - pattern-inside: |
+              import . "os"
+              ...
+          - pattern: ReadFile

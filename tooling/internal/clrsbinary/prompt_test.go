@@ -3,12 +3,12 @@ package clrsbinary
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/clrsfixture"
 )
 
@@ -148,7 +148,7 @@ func TestPinnedSourceEvidenceIsExact(t *testing.T) {
 	if !ok {
 		t.Fatal("locate binary-search source test")
 	}
-	body, err := os.ReadFile(filepath.Join(filepath.Dir(filename), "..", "..", "clrs-generator", "upstream.json"))
+	body, err := boundedfile.Read(filepath.Join(filepath.Dir(filename), "..", "..", "clrs-generator", "upstream.json"), boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
