@@ -857,9 +857,10 @@ bounded mix of request and capacity classes); 5 scenarios, namely
 $R\in\{1,2,4\}$ concurrent schedulers, plus $R\in\{2,4\}$ with one replica
 isolated from the API server for a fixed interval $T_{\mathrm{part}}$ (s).
 Amendment, recorded before any frozen block: a partition drops all outgoing
-control traffic the isolated replica sends. For A0 that is traffic to the API
-server only. For the overlay arms it is traffic to the API server plus the arm
-control ports (agents, aggregator), so each arm loses the same reachability.
+control TCP traffic the isolated replica sends. For A0 that is traffic to the
+API server only. For the overlay arms it is traffic to the API server plus the
+arm control ports (agents, aggregator), so each arm loses the same
+reachability.
 Bound: $4\times3\times2\times5=120$ cells per arm, 6 arms. Traces, node sets,
 and failure times are paired across arms per seed. Seeds $S$ and repetitions
 per seed $I$ are symbols frozen in the harness slice.

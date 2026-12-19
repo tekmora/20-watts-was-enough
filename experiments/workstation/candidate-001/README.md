@@ -25,10 +25,14 @@ Inside the VM, KWOK uses its binary runtime and the pinned API server,
 controller manager and etcd. `kubectlBinary` is a local pinned path in the
 KWOK configuration. The harness starts each scheduler under its own UID,
 `c001-s1` through `c001-s4`, with a separate UTS hostname identifying the lease
-holder. Partition cells isolate the current A0 holder with an nftables output
-rule matching its socket UID and the API server's TCP port; the rule is removed
-after 20 s. For the overlay arms the rule also drops outgoing traffic to the arm control ports
-(agents, aggregator), so each arm loses the same reachability. An admitted block's VM is deleted after execution, including on setup or cell failure.
+holder. Partition cells isolate one replica with an nftables output rule
+matching its socket UID and dropping its outgoing TCP to the listed ports; the
+rule is removed after 20 s. For A0 the isolated replica is the current lease
+holder and the only port is the API server's. The overlay arms never read the
+A0 lease, so they isolate the first replica, `c001-s1`, and the rule also drops
+its outgoing TCP to the arm control ports (agents, aggregator), so each arm
+loses the same reachability. An admitted block's VM is deleted after execution,
+including on setup or cell failure.
 A teardown failure names the retained VM and terminates the run.
 
 `replay.mjs` runs under the pinned Node 26.13.0 inside that VM. It creates nodes
