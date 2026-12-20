@@ -1098,3 +1098,127 @@ test("main validate cleans up scratch directory before re-raising SIGINT and dir
     await cleanup(fixture);
   }
 });
+
+async function writeErrorReplyIgnoringEofWrapper(directory, name, pidFile, eofFile) {
+  const wrapperPath = path.join(directory, name);
+  const pidTmpFile = `${pidFile}.tmp`;
+  const eofTmpFile = `${eofFile}.tmp`;
+  const script = [
+    "#!/bin/sh",
+    "IFS= read -r _ || exit 1",
+    "sleep 600 </dev/null >/dev/null 2>&1 &",
+    `printf '%s\\n' "$!" > "${pidTmpFile}"`,
+    `mv "${pidTmpFile}" "${pidFile}"`,
+    "printf '%s\\n' '{\"ok\":false,\"error\":\"x\"}'",
+    "while IFS= read -r _; do :; done",
+    `printf '%s\\n' "$$" > "${eofTmpFile}"`,
+    `mv "${eofTmpFile}" "${eofFile}"`,
+    "wait",
+    "",
+  ].join("\n");
+  await writeFile(wrapperPath, script, "utf8");
+  await chmod(wrapperPath, 0o755);
+  return wrapperPath;
+}
+
+async function assertCloseAfterErrorReplyHandlesSigint(directory) {
+  const pidFile = path.join(directory, "error-close-descendant.pid");
+  const eofFile = path.join(directory, "error-close-eof.pid");
+  const wrapper = await writeErrorReplyIgnoringEofWrapper(directory, "error-close.sh", pidFile, eofFile);
+  const preExistingRaw = process.rawListeners("SIGINT");
+  const sigintBefore = process.listenerCount("SIGINT");
+  const sigtermBefore = process.listenerCount("SIGTERM");
+  const recorded = [];
+  const worker = new runnerModule.PythonWorker({
+    command: wrapper,
+    args: [],
+    closeTimeoutMs: 2_000,
+    onSignal: (signal) => {
+      recorded.push(signal);
+    },
+  });
+  let descendantPid = null;
+  try {
+    assert.equal(process.listenerCount("SIGINT"), sigintBefore + 1);
+    assert.equal(process.listenerCount("SIGTERM"), sigtermBefore + 1);
+    await assert.rejects(
+      () => worker.request({ action: "environment" }),
+      /Fixture 019 worker failure: x/u,
+    );
+    const sigintAfterErrorReply = process.listenerCount("SIGINT");
+    const sigtermAfterErrorReply = process.listenerCount("SIGTERM");
+    descendantPid = await readPidFromFileWithinDeadline(pidFile);
+    assert.doesNotThrow(() => process.kill(descendantPid, 0));
+    const closePromise = worker.close();
+    const eofPid = await readPidFromFileWithinDeadline(eofFile);
+    assert.equal(eofPid, worker.child.pid);
+    emitSignalWithoutHarnessListeners("SIGINT", preExistingRaw);
+    await assert.rejects(() => closePromise, assertCancelledBySignal("SIGINT"));
+    await waitForProcessExit(descendantPid);
+    assert.equal(processHasExited(descendantPid), true);
+    assertProcessGone(worker.child.pid);
+    assert.equal(sigintAfterErrorReply, sigintBefore + 1);
+    assert.equal(sigtermAfterErrorReply, sigtermBefore + 1);
+    assert.deepEqual(recorded, ["SIGINT"]);
+    assert.equal(process.listenerCount("SIGINT"), sigintBefore);
+    assert.equal(process.listenerCount("SIGTERM"), sigtermBefore);
+  } finally {
+    killGroupIfAlive(worker.child.pid);
+    killPidIfAlive(worker.child.pid);
+    killPidIfAlive(descendantPid);
+  }
+}
+
+async function assertMainCloseAfterErrorReplyReRaisesSigint(directory) {
+  const pidFile = path.join(directory, "main-error-close-descendant.pid");
+  const eofFile = path.join(directory, "main-error-close-eof.pid");
+  const wrapper = await writeErrorReplyIgnoringEofWrapper(directory, "main-error-close.sh", pidFile, eofFile);
+  const preExistingRaw = process.rawListeners("SIGINT");
+  const sigintBefore = process.listenerCount("SIGINT");
+  const sigtermBefore = process.listenerCount("SIGTERM");
+  const reRaised = [];
+  let wrapperPid = null;
+  let descendantPid = null;
+  try {
+    await withPythonOverride(wrapper, async () => {
+      const mainPromise = main(
+        ["node", "runner.mjs", "prepare", "--profile", "smoke"],
+        process.env,
+        process,
+        { reRaiseSignal: (signal) => { reRaised.push(signal); } },
+      );
+      descendantPid = await readPidFromFileWithinDeadline(pidFile);
+      wrapperPid = await readPidFromFileWithinDeadline(eofFile);
+      assert.doesNotThrow(() => process.kill(descendantPid, 0));
+      emitSignalWithoutHarnessListeners("SIGINT", preExistingRaw);
+      await assert.rejects(() => mainPromise, (error) => (
+        error instanceof AggregateError
+        && error.errors.length === 2
+        && /Fixture 019 worker failure: x/u.test(error.cause?.message ?? "")
+        && assertCancelledBySignal("SIGINT")(error.errors[1])
+      ));
+    });
+    await waitForProcessExit(descendantPid);
+    assert.equal(processHasExited(descendantPid), true);
+    assertProcessGone(wrapperPid);
+    assert.deepEqual(reRaised, ["SIGINT"]);
+    assert.equal(process.listenerCount("SIGINT"), sigintBefore);
+    assert.equal(process.listenerCount("SIGTERM"), sigtermBefore);
+  } finally {
+    killGroupIfAlive(wrapperPid);
+    killPidIfAlive(wrapperPid);
+    killPidIfAlive(descendantPid);
+  }
+}
+
+test("PythonWorker keeps signal handlers after ok:false reply so SIGINT during close kills worker group", {
+  skip: process.platform === "win32" ? "POSIX process-group signal test uses sh wrapper" : false,
+}, async () => {
+  const fixture = await temporaryOutput("f019-worker-error-close-sigint-");
+  try {
+    await assertCloseAfterErrorReplyHandlesSigint(fixture.parent);
+    await assertMainCloseAfterErrorReplyReRaisesSigint(fixture.parent);
+  } finally {
+    await cleanup(fixture);
+  }
+});

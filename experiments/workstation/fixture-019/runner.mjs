@@ -777,6 +777,7 @@ function resolveWorkerExecution(options) {
 export class PythonWorker {
   #resolveCancelled = null;
   #cancelPromise = null;
+  #cancellationReported = false;
 
   constructor(options = {}) {
     const timeouts = resolveWorkerTimeouts(options);
@@ -846,6 +847,7 @@ export class PythonWorker {
   }
 
   async #throwCancelled() {
+    this.#cancellationReported = true;
     if (this.signalHandling !== null) await this.signalHandling;
     throw this.cancellationError();
   }
@@ -909,10 +911,7 @@ export class PythonWorker {
 
   async #writeLine(line, timeoutMs) {
     if (this.cancelledSignal !== null) await this.#throwCancelled();
-    if (this.spawnError) {
-      this.#removeSignalHandlers();
-      throw this.spawnError;
-    }
+    if (this.spawnError) throw this.spawnError;
     if (this.child.stdin.destroyed || !this.child.stdin.writable) return;
     if (this.child.stdin.write(line)) return;
     const waitDrain = new Promise((resolve) => {
@@ -1047,7 +1046,6 @@ export class PythonWorker {
     const rawLine = await this.#readReplyLine(label, remainingMs);
     const response = await this.#parseResponse(rawLine, label);
     if (response.ok !== true) {
-      this.#removeSignalHandlers();
       throw new Error(`Fixture 019 worker failure: ${response.error}`);
     }
     return response.result;
@@ -1058,16 +1056,31 @@ export class PythonWorker {
     if (this.killError) throw this.killError;
   }
 
+  async #finishCancelledOrForceKilledClose() {
+    if (this.signalHandling !== null) await this.signalHandling;
+    this.#throwRecordedKillFailure();
+    if (this.cancelledSignal !== null && !this.#cancellationReported) {
+      this.#cancellationReported = true;
+      throw this.cancellationError();
+    }
+  }
+
   async close() {
     try {
-      if (this.signalHandling !== null) await this.signalHandling;
       if (this.forceKilled) {
-        this.#throwRecordedKillFailure();
+        await this.#finishCancelledOrForceKilledClose();
         return;
       }
       this.child.stdin.end();
       this.lines.close();
-      const outcome = await raceDeadline(this.completion, this.closeTimeoutMs);
+      const outcome = await raceDeadline(
+        Promise.race([this.completion, this.#cancelPromise]),
+        this.closeTimeoutMs,
+      );
+      if (this.cancelledSignal !== null) {
+        await this.#finishCancelledOrForceKilledClose();
+        return;
+      }
       if (outcome.timedOut) {
         await this.#failProtocol(`close timed out after ${this.closeTimeoutMs} ms`);
       }
