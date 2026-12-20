@@ -1,23 +1,30 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 
+import { openCheckpointLedger } from "../lib/checkpoint-ledger.mjs";
 import {
   analyzeFixture019,
   executeFixture019,
   prepareFixture019,
   validateFixture019,
 } from "./runner.mjs";
-import { releaseEnvironment } from "../lib/runner-test-helpers.mjs";
+import { fixture019T01ScientificPayload, fixture019T01WorkKey } from "./t01-contract.mjs";
+import {
+  cleanup,
+  releaseEnvironment,
+  temporaryOutput,
+  writeRehashedCheckpoint,
+} from "../lib/runner-test-helpers.mjs";
 import { fileIdentity } from "./test-helpers.mjs";
 
 const root = process.cwd();
 
 test("FM-T01 smoke run completes 8 replicates, reproduces analysis+validation, and refuses protocol mismatch", async () => {
-  const parent = await mkdtemp(path.join(root, "tmp-f019-t01-runner-"));
-  const output = path.join(parent, "run");
+  const fixture = await temporaryOutput("f019-t01-runner-");
+  const { output } = fixture;
   const relative = path.relative(root, output);
   try {
     const prepared = await prepareFixture019("smoke", { protocol: "fm-t01" });
@@ -68,13 +75,29 @@ test("FM-T01 smoke run completes 8 replicates, reproduces analysis+validation, a
       /disagrees with --protocol fm-t02/,
     );
   } finally {
-    await rm(parent, { recursive: true, force: true });
+    await cleanup(fixture);
   }
 });
 
+async function stagePartialT01LedgerWithStaleCheckpoint(rawPath, checkpointPath, fullCheckpoint, lines) {
+  await writeFile(rawPath, `${lines.slice(0, 2).join("\n")}\n`);
+  await rm(checkpointPath, { force: true });
+  const staleLedger = await openCheckpointLedger({
+    artifact: fullCheckpoint.artifact,
+    ledgerFormat: fullCheckpoint.ledger_format,
+    rawPath,
+    checkpointPath,
+    runIdentity: fullCheckpoint.run_identity,
+    scientificPayload: fixture019T01ScientificPayload,
+    workKey: fixture019T01WorkKey,
+  });
+  await staleLedger.saveCheckpoint();
+  await writeFile(rawPath, `${lines.slice(0, 3).join("\n")}\n`);
+}
+
 test("FM-T01 resume completes partial ledger and refuses altered raw records", async () => {
-  const parent = await mkdtemp(path.join(root, "tmp-f019-t01-resume-"));
-  const output = path.join(parent, "run");
+  const fixture = await temporaryOutput("f019-t01-resume-");
+  const { output } = fixture;
   const relative = path.relative(root, output);
   try {
     await executeFixture019({
@@ -86,11 +109,11 @@ test("FM-T01 resume completes partial ledger and refuses altered raw records", a
     const rawPath = path.join(output, "raw-events.jsonl");
     const checkpointPath = path.join(output, "checkpoint.json");
     const runPath = path.join(output, "run.json");
+    const fullCheckpoint = JSON.parse(await readFile(checkpointPath, "utf8"));
     const lines = (await readFile(rawPath, "utf8")).trim().split("\n");
     assert.equal(lines.length, 8);
 
-    await writeFile(rawPath, `${lines.slice(0, 3).join("\n")}\n`);
-    await rm(checkpointPath, { force: true });
+    await stagePartialT01LedgerWithStaleCheckpoint(rawPath, checkpointPath, fullCheckpoint, lines);
     await rm(runPath, { force: true });
     const resumed = await executeFixture019({
       protocol: "fm-t01",
@@ -121,13 +144,13 @@ test("FM-T01 resume completes partial ledger and refuses altered raw records", a
     );
     await assert.rejects(() => analyzeFixture019(relative), /FM-T01|hash|missing or unknown/i);
   } finally {
-    await rm(parent, { recursive: true, force: true });
+    await cleanup(fixture);
   }
 });
 
 test("run source_hashes bind ../lib/exact-keys.mjs", async () => {
-  const parent = await mkdtemp(path.join(root, "tmp-f019-exact-keys-hash-"));
-  const output = path.join(parent, "run");
+  const fixture = await temporaryOutput("f019-exact-keys-hash-");
+  const { output } = fixture;
   const relative = path.relative(root, output);
   try {
     const executed = await executeFixture019({
@@ -146,13 +169,13 @@ test("run source_hashes bind ../lib/exact-keys.mjs", async () => {
     await writeFile(runPath, `${JSON.stringify(run, null, 2)}\n`);
     await assert.rejects(() => analyzeFixture019(relative), /frozen run identity changed at source_hashes/);
   } finally {
-    await rm(parent, { recursive: true, force: true });
+    await cleanup(fixture);
   }
 });
 
 async function assertValidateIsolatedResamplesForTrack(protocol) {
-  const parent = await mkdtemp(path.join(root, `tmp-f019-validate-${protocol}-`));
-  const output = path.join(parent, "run");
+  const fixture = await temporaryOutput(`f019-validate-${protocol}-`);
+  const { parent, output } = fixture;
   const relative = path.relative(root, output);
   try {
     await executeFixture019({ protocol, profile: "smoke", output: relative, resume: false });
@@ -186,11 +209,38 @@ async function assertValidateIsolatedResamplesForTrack(protocol) {
     assert.equal((await readFile(indexPath))[0], alteredIndex[0]);
     assert.deepEqual(await readdir(parent), ["run"]);
   } finally {
-    await rm(parent, { recursive: true, force: true });
+    await cleanup(fixture);
   }
 }
 
 test("validate recomputes resamples outside retained run and refuses truncated or altered resample files on both tracks", async () => {
   await assertValidateIsolatedResamplesForTrack("fm-t01");
   await assertValidateIsolatedResamplesForTrack("fm-t02");
+});
+
+test("validate and analyze reject a completed FM-T01 run whose checkpoint ledger_format is rewritten to FM-T02", async () => {
+  const fixture = await temporaryOutput("f019-t01-ledger-format-");
+  const { output } = fixture;
+  const relative = path.relative(root, output);
+  try {
+    await executeFixture019({ protocol: "fm-t01", profile: "smoke", output: relative, resume: false });
+    await analyzeFixture019(relative);
+    assert.equal((await validateFixture019(relative)).valid, true);
+
+    const checkpointPath = path.join(output, "checkpoint.json");
+    await writeRehashedCheckpoint(checkpointPath, (checkpoint) => {
+      checkpoint.ledger_format = "fixture-019.fm-t02-ledger.v1";
+    });
+
+    await assert.rejects(
+      () => validateFixture019(relative),
+      /checkpoint ledger_format/u,
+    );
+    await assert.rejects(
+      () => analyzeFixture019(relative),
+      /checkpoint ledger_format/u,
+    );
+  } finally {
+    await cleanup(fixture);
+  }
 });

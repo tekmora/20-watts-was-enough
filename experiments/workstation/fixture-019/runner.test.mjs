@@ -1,32 +1,40 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { performance } from "node:perf_hooks";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
-import { openCheckpointLedger } from "../lib/checkpoint-ledger.mjs";
+import { canonicalize, openCheckpointLedger, sha256Hex } from "../lib/checkpoint-ledger.mjs";
 import { fixture019ScientificPayload, fixture019WorkKey } from "./contract.mjs";
+import * as runnerModule from "./runner.mjs";
+import { fixture019T01ScientificPayload, fixture019T01WorkKey } from "./t01-contract.mjs";
 import {
+  assertReleaseExecutionRequiresDigest,
+  cleanup,
+  cleanupSymlinkFixture,
+  releaseEnvironment,
+  releaseIdentityMismatches,
+  temporaryOutput,
+  writeRehashedCheckpoint,
+} from "../lib/runner-test-helpers.mjs";
+import { fileIdentity, verifiedFixture019Python } from "./test-helpers.mjs";
+
+const {
+  FIXTURE_019_PYTHON_VARIABLE,
   analyzeFixture019,
   executeFixture019,
   main,
   prepareFixture019,
   validateFixture019,
-} from "./runner.mjs";
-import { fixture019T01ScientificPayload, fixture019T01WorkKey } from "./t01-contract.mjs";
-import {
-  assertReleaseExecutionRequiresDigest,
-  cleanupSymlinkFixture,
-  releaseEnvironment,
-  releaseIdentityMismatches,
-} from "../lib/runner-test-helpers.mjs";
-import { fileIdentity } from "./test-helpers.mjs";
-
+} = runnerModule;
+const fixtureRoot = path.dirname(fileURLToPath(import.meta.url));
 const root = process.cwd();
 
 test("smoke execution covers all mandatory FM-T02 cells while private seed packs remain unavailable", async () => {
-  const parent = await mkdtemp(path.join(root, "tmp-f019-runner-"));
-  const output = path.join(parent, "run");
+  const fixture = await temporaryOutput("f019-runner-");
+  const { output } = fixture;
   const relative = path.relative(root, output);
   try {
     const prepared = await prepareFixture019("smoke");
@@ -89,13 +97,13 @@ test("smoke execution covers all mandatory FM-T02 cells while private seed packs
     });
     assert.equal(resumed.run.ledger.completed_work_units, 32);
   } finally {
-    await rm(parent, { recursive: true, force: true });
+    await cleanup(fixture);
   }
 });
 
 test("release image execution fails before output without an explicit digest", async () => {
-  const parent = await mkdtemp(path.join(root, "tmp-f019-release-identity-"));
-  const output = path.join(parent, "run");
+  const fixture = await temporaryOutput("f019-release-identity-");
+  const { output } = fixture;
   const environment = releaseEnvironment();
   delete environment.EXPERIMENT_IMAGE_DIGEST;
   try {
@@ -111,13 +119,13 @@ test("release image execution fails before output without an explicit digest", a
       output,
     });
   } finally {
-    await rm(parent, { recursive: true, force: true });
+    await cleanup(fixture);
   }
 });
 
 test("analysis refuses a mutated scientific record", async () => {
-  const parent = await mkdtemp(path.join(root, "tmp-f019-mutation-"));
-  const output = path.join(parent, "run");
+  const fixture = await temporaryOutput("f019-mutation-");
+  const { output } = fixture;
   const relative = path.relative(root, output);
   try {
     await executeFixture019({ profile: "smoke", output: relative, resume: false });
@@ -126,13 +134,13 @@ test("analysis refuses a mutated scientific record", async () => {
     await writeFile(rawPath, body.replace('"forecast_loss":', '"forecast_loss":0.999,"tampered_loss":'));
     await assert.rejects(() => analyzeFixture019(relative), /Fixture 019|hash/i);
   } finally {
-    await rm(parent, { recursive: true, force: true });
+    await cleanup(fixture);
   }
 });
 
 test("analysis refuses run metadata not bound to the current source identity", async () => {
-  const parent = await mkdtemp(path.join(root, "tmp-f019-identity-"));
-  const output = path.join(parent, "run");
+  const fixture = await temporaryOutput("f019-identity-");
+  const { output } = fixture;
   const relative = path.relative(root, output);
   try {
     await executeFixture019({ profile: "smoke", output: relative, resume: false });
@@ -142,12 +150,12 @@ test("analysis refuses run metadata not bound to the current source identity", a
     await writeFile(runPath, `${JSON.stringify(run, null, 2)}\n`);
     await assert.rejects(() => analyzeFixture019(relative), /frozen run identity changed at source_hashes/);
   } finally {
-    await rm(parent, { recursive: true, force: true });
+    await cleanup(fixture);
   }
 });
 
 test("output creation refuses a repository junction redirected outside the repository", async () => {
-  const parent = await mkdtemp(path.join(root, "tmp-f019-path-"));
+  const { parent } = await temporaryOutput("f019-path-");
   const outside = await mkdtemp(path.join(os.tmpdir(), "f019-outside-"));
   const junction = path.join(parent, "redirected");
   try {
@@ -166,9 +174,8 @@ test("output creation refuses a repository junction redirected outside the repos
 });
 
 test("analysis refuses a redirected analysis descendant before writing resamples", async () => {
-  const parent = await mkdtemp(path.join(root, "tmp-f019-analysis-path-"));
+  const { parent, output } = await temporaryOutput("f019-analysis-path-");
   const outside = await mkdtemp(path.join(os.tmpdir(), "f019-analysis-outside-"));
-  const output = path.join(parent, "run");
   const relative = path.relative(root, output);
   const junction = path.join(output, "analysis");
   try {
@@ -250,20 +257,230 @@ async function assertTrackResumeRefreshesCheckpoint(protocol, parent) {
   await rm(checkpointPath, { force: true });
   await rm(runPath, { force: true });
   await rm(path.join(output, "analysis"), { recursive: true, force: true });
-  const fromMissing = await executeFixture019({ protocol, profile: "smoke", output: relative, resume: true });
-  assert.equal(fromMissing.run.ledger.checkpoint_status, "current");
+  await assert.rejects(
+    () => executeFixture019({ protocol, profile: "smoke", output: relative, resume: true }),
+    /Fixture 019 cannot adopt a ledger without its identity-bound checkpoint\./u,
+  );
   assert.equal(await readFile(rawPath, "utf8"), originalRaw);
-  assert.equal(await readFile(checkpointPath, "utf8"), fullCheckpointText);
-  assert.equal((await analyzeFixture019(relative)).decision, "diagnostic-pass");
-  assert.equal((await validateFixture019(relative)).valid, true);
+  await assert.rejects(() => readFile(checkpointPath, "utf8"), { code: "ENOENT" });
+  await assert.rejects(() => readFile(runPath, "utf8"), { code: "ENOENT" });
 }
 
-test("resume refreshes stale or missing checkpoint when no units remain and leaves current checkpoint untouched", async () => {
-  const parent = await mkdtemp(path.join(root, "tmp-f019-resume-stale-"));
+test("resume refreshes stale checkpoint when no units remain, refuses missing checkpoint, and leaves current checkpoint untouched", async () => {
+  const fixture = await temporaryOutput("f019-resume-stale-");
   try {
-    await assertTrackResumeRefreshesCheckpoint("fm-t02", parent);
-    await assertTrackResumeRefreshesCheckpoint("fm-t01", parent);
+    await assertTrackResumeRefreshesCheckpoint("fm-t02", fixture.parent);
+    await assertTrackResumeRefreshesCheckpoint("fm-t01", fixture.parent);
   } finally {
-    await rm(parent, { recursive: true, force: true });
+    await cleanup(fixture);
+  }
+});
+
+function killPidIfAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 1) return;
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch (error) {
+    if (error?.code !== "ESRCH") throw error;
+  }
+}
+
+function assertProcessGone(pid) {
+  assert.ok(Number.isInteger(pid) && pid > 1, `expected valid child pid, got ${String(pid)}`);
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+}
+
+test("PythonWorker kills a hung worker command within the injected request or close deadline", async () => {
+  assert.equal(typeof runnerModule.PythonWorker, "function");
+  const hungWorker = new runnerModule.PythonWorker({
+    command: process.execPath,
+    args: ["-e", "process.stdin.resume(); setInterval(() => {}, 1000);"],
+    requestTimeoutMs: 120,
+    closeTimeoutMs: 120,
+  });
+  const hungPid = hungWorker.child.pid;
+  const started = performance.now();
+  try {
+    await assert.rejects(
+      () => hungWorker.request({ action: "environment" }),
+      /timed out after 120 ms/u,
+    );
+    assert.ok(performance.now() - started < 3_000);
+    assertProcessGone(hungPid);
+  } finally {
+    killPidIfAlive(hungPid);
+  }
+
+  const unclosingWorker = new runnerModule.PythonWorker({
+    command: process.execPath,
+    args: [
+      "-e",
+      "process.stdin.once('data', () => process.stdout.write('{\"ok\":true,\"result\":1}\\n')); setInterval(() => {}, 1000);",
+    ],
+    requestTimeoutMs: 2_000,
+    closeTimeoutMs: 120,
+  });
+  const unclosingPid = unclosingWorker.child.pid;
+  try {
+    assert.equal(await unclosingWorker.request({ action: "environment" }), 1);
+    const closeStarted = performance.now();
+    await assert.rejects(() => unclosingWorker.close(), /close timed out after 120 ms/u);
+    assert.ok(performance.now() - closeStarted < 3_000);
+    assertProcessGone(unclosingPid);
+  } finally {
+    killPidIfAlive(unclosingPid);
+  }
+});
+
+test("PythonWorker kills the worker and rejects on oversize or malformed JSON replies", async () => {
+  assert.equal(typeof runnerModule.PythonWorker, "function");
+  const oversizeWorker = new runnerModule.PythonWorker({
+    command: process.execPath,
+    args: [
+      "-e",
+      "process.stdin.once('data', () => process.stdout.write('{\"ok\":true,\"pad\":\"' + 'x'.repeat(200) + '\"}\\n')); setInterval(() => {}, 1000);",
+    ],
+    maxReplyBytes: 128,
+  });
+  const oversizePid = oversizeWorker.child.pid;
+  try {
+    await assert.rejects(
+      () => oversizeWorker.request({ action: "simulate" }),
+      /exceeded 128-byte cap/u,
+    );
+    assertProcessGone(oversizePid);
+  } finally {
+    killPidIfAlive(oversizePid);
+  }
+
+  const malformedWorker = new runnerModule.PythonWorker({
+    command: process.execPath,
+    args: [
+      "-e",
+      "process.stdin.once('data', () => process.stdout.write('not-valid-json\\n')); setInterval(() => {}, 1000);",
+    ],
+  });
+  const malformedPid = malformedWorker.child.pid;
+  try {
+    await assert.rejects(
+      () => malformedWorker.request({ action: "simulate" }),
+      /malformed JSON/u,
+    );
+    assertProcessGone(malformedPid);
+  } finally {
+    killPidIfAlive(malformedPid);
+  }
+});
+
+async function writeStoppingWorkerProxy(directory, realPython, maxSimulateCalls) {
+  const proxyJs = path.join(directory, `proxy-${maxSimulateCalls}.mjs`);
+  const wrapperSh = path.join(directory, `proxy-${maxSimulateCalls}.sh`);
+  const workerPy = path.join(fixtureRoot, "worker.py");
+  const source = [
+    "import { spawn } from 'node:child_process';",
+    "import { createInterface } from 'node:readline';",
+    `const child = spawn(${JSON.stringify(realPython)}, ['-B', ${JSON.stringify(workerPy)}], { stdio: ['pipe', 'pipe', 'inherit'] });`,
+    "const replies = createInterface({ input: child.stdout, crlfDelay: Infinity })[Symbol.asyncIterator]();",
+    "const requests = createInterface({ input: process.stdin, crlfDelay: Infinity });",
+    `let remaining = ${maxSimulateCalls};`,
+    "for await (const line of requests) {",
+    "  const parsed = JSON.parse(line);",
+    "  if (parsed.action !== 'environment') {",
+    "    if (remaining === 0) {",
+    "      process.stdout.write('{\"ok\":false,\"error\":\"injected-interruption\"}\\n');",
+    "      break;",
+    "    }",
+    "    remaining -= 1;",
+    "  }",
+    "  child.stdin.write(`${line}\\n`);",
+    "  const next = await replies.next();",
+    "  process.stdout.write(`${next.value}\\n`);",
+    "}",
+    "child.stdin.end();",
+    "",
+  ].join("\n");
+  await writeFile(proxyJs, source, "utf8");
+  await writeFile(wrapperSh, `#!/bin/sh\nexec "${process.execPath}" "${proxyJs}"\n`, "utf8");
+  await chmod(wrapperSh, 0o755);
+  return wrapperSh;
+}
+
+async function withPythonOverride(command, body) {
+  const previous = process.env[FIXTURE_019_PYTHON_VARIABLE];
+  process.env[FIXTURE_019_PYTHON_VARIABLE] = command;
+  try {
+    return await body();
+  } finally {
+    if (previous === undefined) delete process.env[FIXTURE_019_PYTHON_VARIABLE];
+    else process.env[FIXTURE_019_PYTHON_VARIABLE] = previous;
+  }
+}
+
+async function assertPartialResumeIdentityRules(partialOutput, partialRelative, initialCheckpointText) {
+  const checkpointPath = path.join(partialOutput, "checkpoint.json");
+  const rawLines = (await readFile(path.join(partialOutput, "raw-events.jsonl"), "utf8")).trim().split("\n");
+  assert.equal(rawLines.length, 1);
+
+  await rm(checkpointPath, { force: true });
+  await assert.rejects(
+    () => executeFixture019({ protocol: "fm-t01", profile: "smoke", output: partialRelative, resume: true }),
+    /Fixture 019 cannot adopt a ledger without its identity-bound checkpoint\./u,
+  );
+
+  await writeFile(checkpointPath, initialCheckpointText, "utf8");
+  await writeRehashedCheckpoint(checkpointPath, (cp) => {
+    cp.run_identity.source_hashes["worker.py"] = "e".repeat(64);
+    const identityBody = { ...cp.run_identity };
+    delete identityBody.run_id;
+    cp.run_identity.run_id = sha256Hex(canonicalize(identityBody));
+  });
+  await assert.rejects(
+    () => executeFixture019({ protocol: "fm-t01", profile: "smoke", output: partialRelative, resume: true }),
+    /Checkpoint identity mismatch/u,
+  );
+
+  await writeFile(checkpointPath, initialCheckpointText, "utf8");
+  const completed = await executeFixture019({
+    protocol: "fm-t01",
+    profile: "smoke",
+    output: partialRelative,
+    resume: true,
+  });
+  assert.equal(completed.run.ledger.completed_work_units, 8);
+}
+
+test("fresh run writes initial checkpoint before first append and resume refuses missing or mismatched stale checkpoint", {
+  skip: process.platform === "win32" ? "POSIX shell wrapper stub" : false,
+}, async () => {
+  const fixture = await temporaryOutput("f019-initial-checkpoint-");
+  const realPython = verifiedFixture019Python();
+  const stopBeforeFirst = await writeStoppingWorkerProxy(fixture.parent, realPython, 0);
+  const stopAfterFirst = await writeStoppingWorkerProxy(fixture.parent, realPython, 1);
+  const zeroOutput = path.join(fixture.parent, "zero-run");
+  const partialOutput = path.join(fixture.parent, "partial-run");
+  const partialRelative = path.relative(root, partialOutput);
+  try {
+    await withPythonOverride(stopBeforeFirst, () => assert.rejects(
+      () => executeFixture019({
+        protocol: "fm-t01",
+        profile: "smoke",
+        output: path.relative(root, zeroOutput),
+        resume: false,
+      }),
+      /injected-interruption/u,
+    ));
+    const initialCheckpointText = await readFile(path.join(zeroOutput, "checkpoint.json"), "utf8");
+    const initialCheckpoint = JSON.parse(initialCheckpointText);
+    assert.equal(initialCheckpoint.records, 0);
+    assert.equal(initialCheckpoint.ledger_format, "fixture-019.fm-t01-ledger.v1");
+    await assert.rejects(() => readFile(path.join(zeroOutput, "raw-events.jsonl"), "utf8"), { code: "ENOENT" });
+
+    await withPythonOverride(stopAfterFirst, () => assert.rejects(
+      () => executeFixture019({ protocol: "fm-t01", profile: "smoke", output: partialRelative, resume: false }),
+      /injected-interruption/u,
+    ));
+    await assertPartialResumeIdentityRules(partialOutput, partialRelative, initialCheckpointText);
+  } finally {
+    await cleanup(fixture);
   }
 });

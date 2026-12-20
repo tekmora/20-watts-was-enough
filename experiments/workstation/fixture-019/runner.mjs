@@ -16,6 +16,8 @@ import { spawn, spawnSync } from "node:child_process";
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { homedir } from "node:os";
+import { performance } from "node:perf_hooks";
+import { exactKeys } from "../lib/exact-keys.mjs";
 import { acquireLock } from "../lib/output-lock.mjs";
 
 import {
@@ -660,58 +662,220 @@ async function loadInputs(profile, track = PROTOCOLS["fm-t02"]) {
   };
 }
 
-class PythonWorker {
-  constructor() {
-    this.command = fixture019PythonCommand();
-    this.child = spawn(this.command, ["-B", path.join(fixtureRoot, "worker.py")], {
+export const DEFAULT_WORKER_REQUEST_TIMEOUT_MS = 30 * 60 * 1000;
+export const DEFAULT_WORKER_CLOSE_TIMEOUT_MS = 60 * 1000;
+export const DEFAULT_WORKER_KILL_EXIT_TIMEOUT_MS = 10 * 1000;
+export const MAX_WORKER_REPLY_BYTES = 64 * 1024 * 1024;
+
+async function raceDeadline(promise, timeoutMs) {
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => resolve({ timedOut: true, rejected: false }), timeoutMs);
+    timer.unref();
+  });
+  try {
+    const outcome = await Promise.race([
+      promise.then(
+        (value) => ({ timedOut: false, rejected: false, value }),
+        (error) => ({ timedOut: false, rejected: true, error }),
+      ),
+      timeout,
+    ]);
+    if (outcome.rejected) throw outcome.error;
+    return outcome;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export class PythonWorker {
+  constructor({
+    command = fixture019PythonCommand(),
+    args = ["-B", workerScriptPath],
+    requestTimeoutMs = DEFAULT_WORKER_REQUEST_TIMEOUT_MS,
+    closeTimeoutMs = DEFAULT_WORKER_CLOSE_TIMEOUT_MS,
+    killExitTimeoutMs = DEFAULT_WORKER_KILL_EXIT_TIMEOUT_MS,
+    maxReplyBytes = MAX_WORKER_REPLY_BYTES,
+  } = {}) {
+    assertProvisionTimeout("requestTimeoutMs", requestTimeoutMs);
+    assertProvisionTimeout("closeTimeoutMs", closeTimeoutMs);
+    assertProvisionTimeout("killExitTimeoutMs", killExitTimeoutMs);
+    assertProvisionTimeout("maxReplyBytes", maxReplyBytes);
+    this.command = command;
+    this.requestTimeoutMs = requestTimeoutMs;
+    this.closeTimeoutMs = closeTimeoutMs;
+    this.killExitTimeoutMs = killExitTimeoutMs;
+    this.maxReplyBytes = maxReplyBytes;
+    this.child = spawn(this.command, args, {
       cwd: fixtureRoot,
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
     this.spawnError = null;
-    this.completion = new Promise((resolve) => {
-      this.child.once("error", (error) => {
-        this.spawnError = error;
-        resolve({ error });
-      });
-      this.child.once("exit", (code) => resolve({ code }));
-    });
+    this.stdinError = null;
+    this.forceKilled = false;
+    this.killTimeoutError = null;
+    this.oversizeBytes = null;
+    this.pendingReplyBytes = 0;
+    this.stderr = "";
     this.lines = createInterface({ input: this.child.stdout, crlfDelay: Infinity });
     this.iterator = this.lines[Symbol.asyncIterator]();
-    this.stderr = "";
+    this.completion = this.#bindLifecycle();
+  }
+
+  #bindLifecycle() {
+    this.child.stdin.on("error", (error) => {
+      this.stdinError = error;
+    });
+    this.child.stdout.on("data", (chunk) => this.#trackStdoutBytes(chunk));
     this.child.stderr.on("data", (chunk) => {
       this.stderr += chunk.toString("utf8");
       if (this.stderr.length > 8192) this.stderr = this.stderr.slice(-8192);
     });
+    return new Promise((resolve) => {
+      this.child.once("error", (error) => {
+        this.spawnError = error;
+        resolve({ error, code: null, signal: null });
+      });
+      this.child.once("exit", (code, signal) => resolve({ error: null, code, signal }));
+    });
+  }
+
+  #trackStdoutBytes(chunk) {
+    if (this.oversizeBytes !== null) return;
+    const lastNewline = chunk.lastIndexOf(0x0a);
+    if (lastNewline === -1) {
+      this.pendingReplyBytes += chunk.length;
+    } else {
+      const firstNewline = chunk.indexOf(0x0a);
+      if (this.pendingReplyBytes + firstNewline > this.maxReplyBytes + 1) {
+        this.oversizeBytes = this.pendingReplyBytes + firstNewline;
+      }
+      this.pendingReplyBytes = chunk.length - lastNewline - 1;
+    }
+    if (this.oversizeBytes === null && this.pendingReplyBytes > this.maxReplyBytes + 1) {
+      this.oversizeBytes = this.pendingReplyBytes;
+    }
+    if (this.oversizeBytes !== null) {
+      this.lines.close();
+      this.child.stdout.destroy();
+    }
+  }
+
+  async #writeLine(line, timeoutMs) {
+    if (this.spawnError) throw this.spawnError;
+    if (this.child.stdin.destroyed || !this.child.stdin.writable) return;
+    if (this.child.stdin.write(line)) return;
+    const waitDrain = new Promise((resolve) => {
+      const settle = () => {
+        this.child.stdin.off("drain", settle);
+        this.child.stdin.off("close", settle);
+        this.child.stdin.off("error", settle);
+        resolve();
+      };
+      this.child.stdin.on("drain", settle);
+      this.child.stdin.on("close", settle);
+      this.child.stdin.on("error", settle);
+      this.completion.then(settle);
+    });
+    const outcome = await raceDeadline(waitDrain, timeoutMs);
+    if (outcome.timedOut) {
+      await this.#failProtocol(`request stdin write timed out after ${this.requestTimeoutMs} ms`);
+    }
+  }
+
+  async #failProtocol(detail, cause) {
+    this.forceKilled = true;
+    this.lines.close();
+    this.child.stdin.destroy();
+    this.child.stdout.destroy();
+    this.child.stderr.destroy();
+    if (this.child.exitCode === null && this.child.signalCode === null && !this.spawnError) {
+      try {
+        this.child.kill("SIGKILL");
+      } catch (killError) {
+        if (killError?.code !== "ESRCH") throw killError;
+      }
+    }
+    const exitOutcome = await raceDeadline(this.completion, this.killExitTimeoutMs);
+    const exitNote = exitOutcome.timedOut
+      ? `; pid ${String(this.child.pid)} did not exit within ${this.killExitTimeoutMs} ms after SIGKILL`
+      : "";
+    const stderrNote = this.stderr ? `: ${this.stderr.trim()}` : "";
+    const message = `Fixture 019 worker (${this.command}) ${detail}${exitNote}${stderrNote}`;
+    if (exitOutcome.timedOut) this.killTimeoutError = new Error(message);
+    throw cause !== undefined ? new Error(message, { cause }) : new Error(message);
+  }
+
+  async #parseResponse(line, label) {
+    let parsed;
+    try {
+      parsed = JSON.parse(line);
+    } catch (error) {
+      return await this.#failProtocol(`returned malformed JSON for ${label} (${error.message})`, error);
+    }
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return await this.#failProtocol(`returned non-object JSON reply for ${label}`);
+    }
+    return parsed;
   }
 
   async request(value) {
-    if (!this.child.stdin.write(`${JSON.stringify(value)}\n`)) {
-      await new Promise((resolve) => this.child.stdin.once("drain", resolve));
+    const label = typeof value?.action === "string" ? value.action : "unknown";
+    const startedAt = performance.now();
+    await this.#writeLine(`${JSON.stringify(value)}\n`, this.requestTimeoutMs);
+    const elapsedMs = Math.floor(performance.now() - startedAt);
+    const remainingMs = Math.max(1, this.requestTimeoutMs - elapsedMs);
+    const readOutcome = await raceDeadline(this.iterator.next(), remainingMs);
+    if (readOutcome.timedOut) {
+      await this.#failProtocol(`request ${label} timed out after ${this.requestTimeoutMs} ms`);
     }
-    const next = await this.iterator.next();
+    if (this.oversizeBytes !== null) {
+      await this.#failProtocol(
+        `reply for ${label} exceeded ${this.maxReplyBytes}-byte cap (${this.oversizeBytes} bytes)`,
+      );
+    }
+    const next = readOutcome.value;
     if (next.done) {
-      throw new Error(`Fixture 019 worker exited early: ${this.spawnError?.message ?? this.stderr}`);
+      await raceDeadline(this.completion, this.killExitTimeoutMs);
+      const reason = this.spawnError?.message || this.stderr || this.stdinError?.message || "";
+      throw new Error(`Fixture 019 worker exited early: ${reason}`);
     }
-    const response = JSON.parse(next.value);
+    const replyBytes = Buffer.byteLength(next.value, "utf8");
+    if (next.value.length > this.maxReplyBytes || replyBytes > this.maxReplyBytes) {
+      await this.#failProtocol(
+        `reply for ${label} exceeded ${this.maxReplyBytes}-byte cap (${replyBytes} bytes)`,
+      );
+    }
+    const response = await this.#parseResponse(next.value, label);
     if (response.ok !== true) throw new Error(`Fixture 019 worker failure: ${response.error}`);
     return response.result;
   }
 
   async close() {
+    if (this.forceKilled) {
+      if (this.killTimeoutError) throw this.killTimeoutError;
+      return;
+    }
     this.child.stdin.end();
     this.lines.close();
-    const completion = await this.completion;
+    const outcome = await raceDeadline(this.completion, this.closeTimeoutMs);
+    if (outcome.timedOut) {
+      await this.#failProtocol(`close timed out after ${this.closeTimeoutMs} ms`);
+    }
+    const completion = outcome.value;
     if (completion.error) throw completion.error;
-    if (completion.code !== 0) throw new Error(`Fixture 019 worker exited ${completion.code}: ${this.stderr}`);
+    if (completion.code !== 0) {
+      throw new Error(`Fixture 019 worker exited ${completion.code ?? completion.signal}: ${this.stderr}`);
+    }
   }
 }
 
 // withPythonWorker runs action against a fresh worker and then closes it. A close failure
 // after a successful action is raised; after a failed action both errors are raised
 // together, the action's error first and as the cause.
-async function withPythonWorker(action) {
-  const worker = new PythonWorker();
+async function withPythonWorker(action, workerOptions) {
+  const worker = new PythonWorker(workerOptions);
   let result;
   try {
     result = await action(worker);
@@ -835,19 +999,53 @@ export async function executeFixture019({
   }
 }
 
+async function isNonemptyRawWithoutCheckpoint(rawPath, checkpointPath) {
+  try {
+    await readFile(checkpointPath);
+    return false;
+  } catch (checkpointError) {
+    if (checkpointError?.code !== "ENOENT") return false;
+  }
+  try {
+    return (await readFile(rawPath)).byteLength > 0;
+  } catch {
+    return false;
+  }
+}
+
 // openRunLedger opens the checkpoint ledger bound to the supplied run identity and Fixture
-// 019 record contract, so resume uses validated records and work-unit keys.
-function openRunLedger(rawPath, checkpointPath, identity, track) {
-  return openCheckpointLedger({
-    artifact: "fixture-019",
-    ledgerFormat: track.ledgerFormat,
-    rawPath,
-    checkpointPath,
-    runIdentity: identity,
-    scientificPayload: track.scientificPayload,
-    workKey: track.recordWorkKey,
-    assertRecord: track.assertRecord,
-  });
+// 019 record contract, refuses adopting a nonempty ledger without checkpoint.json, and
+// writes an initial 0-record identity-bound checkpoint before the first append.
+async function openRunLedger(rawPath, checkpointPath, identity, track) {
+  let ledger;
+  try {
+    ledger = await openCheckpointLedger({
+      artifact: "fixture-019",
+      ledgerFormat: track.ledgerFormat,
+      rawPath,
+      checkpointPath,
+      runIdentity: identity,
+      scientificPayload: track.scientificPayload,
+      workKey: track.recordWorkKey,
+      assertRecord: track.assertRecord,
+    });
+  } catch (error) {
+    if (await isNonemptyRawWithoutCheckpoint(rawPath, checkpointPath)) {
+      throw new Error(
+        "Fixture 019 cannot adopt a ledger without its identity-bound checkpoint.",
+        { cause: error },
+      );
+    }
+    throw error;
+  }
+  const summary = ledger.summary();
+  if (summary.records > 0 && summary.checkpoint_status === "missing") {
+    throw new Error("Fixture 019 cannot adopt a ledger without its identity-bound checkpoint.");
+  }
+  if (summary.checkpoint_status === "missing") {
+    await ledger.saveCheckpoint();
+  }
+  return ledger;
 }
 
 // prepareRunDirectory requires the output's existence to match the resume request and
@@ -873,7 +1071,7 @@ async function prepareRunDirectory(directory, resume) {
 }
 
 // simulateRemainingUnits runs only unfinished work, refuses responses for another unit, and
-// refreshes a stale or missing checkpoint even when no units remain.
+// refreshes a stale checkpoint even when no units remain.
 async function simulateRemainingUnits(worker, ledger, units, track) {
   const remaining = remainingWorkUnits(units, ledger.completedWorkKeys(), track.unitWorkKey);
   for (const unit of remaining) {
@@ -911,6 +1109,43 @@ async function readValidatedRecords(directory, track) {
   };
 }
 
+const CHECKPOINT_ENVELOPE_KEYS = Object.freeze([
+  "schema",
+  "artifact",
+  "ledger_format",
+  "records",
+  "scientific_payload_sha256",
+  "hash_chain_sha256",
+  "completed_work_units_sha256",
+  "run_identity",
+  "checkpoint_sha256",
+]);
+
+function assertVerifiedCheckpoint(checkpoint, freshIdentity, raw, track) {
+  if (!exactKeys(checkpoint, CHECKPOINT_ENVELOPE_KEYS)) {
+    throw new Error("Fixture 019 checkpoint has missing or unknown fields.");
+  }
+  if (checkpoint.ledger_format !== track.ledgerFormat) {
+    throw new Error(
+      `Fixture 019 checkpoint ledger_format ${String(checkpoint.ledger_format)} disagrees with ${track.ledgerFormat}.`,
+    );
+  }
+  const { checkpoint_sha256: checkpointSha256, ...checkpointBody } = checkpoint;
+  const boundChecks = [
+    checkpoint.schema === 1,
+    checkpoint.artifact === "fixture-019",
+    checkpointSha256 === sha256Hex(canonicalize(checkpointBody)),
+    canonicalize(checkpoint.run_identity) === canonicalize(freshIdentity),
+    checkpoint.records === raw.records.length,
+    checkpoint.scientific_payload_sha256 === raw.scientificPayloadSha256,
+    checkpoint.hash_chain_sha256 === raw.previousHash,
+    checkpoint.completed_work_units_sha256 === raw.completedWorkUnitsSha256,
+  ];
+  if (!boundChecks.every(Boolean)) {
+    throw new Error("Fixture 019 checkpoint is not bound to the fresh run/source/environment identity.");
+  }
+}
+
 async function verifyFrozenRunIdentity(
   directory,
   run,
@@ -940,15 +1175,7 @@ async function verifyFrozenRunIdentity(
   ) throw new Error("Fixture 019 run metadata disagree with the recomputed raw ledger.");
 
   const checkpoint = await loadJson(path.join(directory, "checkpoint.json"));
-  const { checkpoint_sha256: checkpointSha256, ...checkpointBody } = checkpoint;
-  if (
-    checkpointSha256 !== sha256Hex(canonicalize(checkpointBody))
-    || canonicalize(checkpoint.run_identity) !== canonicalize(freshIdentity)
-    || checkpoint.records !== raw.records.length
-    || checkpoint.scientific_payload_sha256 !== raw.scientificPayloadSha256
-    || checkpoint.hash_chain_sha256 !== raw.previousHash
-    || checkpoint.completed_work_units_sha256 !== raw.completedWorkUnitsSha256
-  ) throw new Error("Fixture 019 checkpoint is not bound to the fresh run/source/environment identity.");
+  assertVerifiedCheckpoint(checkpoint, freshIdentity, raw, inputs.track);
   return freshIdentity;
 }
 

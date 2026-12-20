@@ -4,6 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { createAjv } from "../lib/ajv.mjs";
 import { canonicalize, sha256Hex } from "../lib/checkpoint-ledger.mjs";
 import * as contractModule from "./contract.mjs";
 import * as t01ContractModule from "./t01-contract.mjs";
@@ -81,6 +82,13 @@ test("valid FM-T01 and FM-T02 records satisfy runtime dispatch and discriminated
   assertFixture019AnyRecord(cachedT02Record, { sequence: 0, previousHash: "0".repeat(64) });
   assert.equal(cachedT01Record.terminal_status, "ok");
   assert.equal(cachedT01Record.checks.independent_es_agreement, true);
+
+  const compilableSchema = { ...schema };
+  delete compilableSchema.$schema;
+  const validateSchema = createAjv({ allErrors: true }).compile(compilableSchema);
+  assert.equal(validateSchema(cachedT01Record), true, JSON.stringify(validateSchema.errors));
+  assert.equal(validateSchema(cachedT02Record), true, JSON.stringify(validateSchema.errors));
+  assert.equal(validateSchema({ ...cachedT01Record, protocol: "FM-T02-forecast" }), false);
 });
 
 test("FM-T01 contract refuses key mutations across root and nested objects", () => {

@@ -96,10 +96,11 @@ budgets and must not be described as doing so.
 ## FM-T01 public-development smoke track
 
 The runner also exposes a bounded public-development smoke and diagnostic track
-for FM-T01 (`--protocol fm-t01`, linked to C-1480) alongside the default
-`--protocol fm-t02` forecast track. Omitting `--protocol` selects `fm-t02` so
-existing commands and FM-T02 work-unit records stay byte-identical; the run
-identity changes because it hashes the new source files.
+for FM-T01 (`--protocol fm-t01`, linked to C-1480) alongside the
+`--protocol fm-t02` forecast track. Omitting `--protocol` keeps `fm-t02` as the
+default; existing FM-T02 commands, the FM-T02 work-unit format, and the
+resampling seed labels are unchanged. This revision changes the frozen run
+identity because the run identity hashes the updated source closure.
 
 Run the 8-seed FM-T01 smoke profile and its 64-seed development profile from the
 repository root:

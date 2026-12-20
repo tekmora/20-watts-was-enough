@@ -6,6 +6,7 @@ import hashlib
 import math
 import os
 from pathlib import Path
+import shutil
 import tempfile
 from typing import Any
 
@@ -59,6 +60,20 @@ def _cleanup_temp_handle(handle: Any, temp_path: Path) -> None:
     temp_path.unlink(missing_ok=True)
 
 
+def _copy_backup_fallback(target: Path, candidate: Path) -> Path | None:
+    try:
+        fd = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return None
+    os.close(fd)
+    try:
+        shutil.copy2(target, candidate, follow_symlinks=False)
+    except BaseException:
+        candidate.unlink(missing_ok=True)
+        raise
+    return candidate
+
+
 def _create_hardlink_backup(target: Path) -> Path | None:
     if not target.is_file() or target.is_symlink():
         return None
@@ -69,6 +84,10 @@ def _create_hardlink_backup(target: Path) -> Path | None:
             return candidate
         except FileExistsError:
             continue
+        except OSError:
+            copied = _copy_backup_fallback(target, candidate)
+            if copied is not None:
+                return copied
     raise RuntimeError("unable to allocate temporary backup sibling")
 
 
@@ -81,6 +100,41 @@ def _restore_replaced_first_file(
         os.replace(backup, sign_final)
     elif not sign_existed:
         sign_final.unlink(missing_ok=True)
+
+
+def _restore_or_raise_with_backup(
+    sign_final: Path,
+    index_final: Path,
+    backup: Path | None,
+    sign_existed: bool,
+    publish_error: BaseException,
+) -> None:
+    try:
+        _restore_replaced_first_file(sign_final, backup, sign_existed)
+    except BaseException as restore_error:
+        backup_note = (
+            f"backup retained at {backup}"
+            if backup is not None
+            else f"unrestored file at {sign_final}"
+        )
+        raise RuntimeError(
+            f"failed to publish {index_final} ({publish_error}) and failed to restore "
+            f"{sign_final} ({restore_error}); {backup_note}"
+        ) from restore_error
+
+
+def _fsync_directory(directory: Path) -> None:
+    # Windows lacks os.O_DIRECTORY and does not expose POSIX directory-fd fsync.
+    if not hasattr(os, "O_DIRECTORY"):
+        return
+    flags = os.O_RDONLY | os.O_DIRECTORY
+    if hasattr(os, "O_CLOEXEC"):
+        flags |= os.O_CLOEXEC
+    dir_fd = os.open(directory, flags)
+    try:
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
 
 
 def _publish_persist_pair(
@@ -96,13 +150,17 @@ def _publish_persist_pair(
         os.replace(sign_temp, sign_final)
         sign_replaced = True
         os.replace(index_temp, index_final)
-    except BaseException:
+    except BaseException as publish_error:
         if sign_replaced:
-            _restore_replaced_first_file(sign_final, backup, sign_existed)
-        raise
-    finally:
+            _restore_or_raise_with_backup(
+                sign_final, index_final, backup, sign_existed, publish_error,
+            )
         if backup is not None:
             backup.unlink(missing_ok=True)
+        raise
+    _fsync_directory(sign_final.parent)
+    if backup is not None:
+        backup.unlink(missing_ok=True)
 
 
 def _open_persist_files(persist_directory: str | None) -> tuple[Any, Any, Any]:
@@ -122,12 +180,18 @@ def _open_persist_files(persist_directory: str | None) -> tuple[Any, Any, Any]:
     return sign_file, index_file, staged
 
 
+def _sync_and_close_temp(handle: Any) -> None:
+    handle.flush()
+    os.fsync(handle.fileno())
+    handle.close()
+
+
 def _commit_persist_files(staged: Any) -> None:
     if staged is None:
         return
     sign_entry, index_entry = staged
-    sign_entry[0].close()
-    index_entry[0].close()
+    _sync_and_close_temp(sign_entry[0])
+    _sync_and_close_temp(index_entry[0])
     _publish_persist_pair(
         (sign_entry[1], sign_entry[2]),
         (index_entry[1], index_entry[2]),

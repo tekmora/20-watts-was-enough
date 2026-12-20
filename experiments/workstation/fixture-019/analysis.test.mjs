@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 
+import { cleanup, temporaryOutput } from "../lib/runner-test-helpers.mjs";
 import { runFixture019Python, workerRequest } from "./test-helpers.mjs";
 
-const root = process.cwd();
-
 test("exact sign and PCG64DXSM bootstrap diagnostics are deterministic and persist their arrays", async () => {
-  const temporary = await mkdtemp(path.join(root, "tmp-f019-analysis-"));
+  const fixture = await temporaryOutput("f019-analysis-");
+  const temporary = fixture.parent;
   try {
     const request = {
       action: "analyze",
@@ -33,12 +33,13 @@ test("exact sign and PCG64DXSM bootstrap diagnostics are deterministic and persi
       0,
     );
   } finally {
-    await rm(temporary, { recursive: true, force: true });
+    await cleanup(fixture);
   }
 });
 
 test("small-cluster sign test enumerates every assignment in canonical order", async () => {
-  const temporary = await mkdtemp(path.join(root, "tmp-f019-exact-sign-"));
+  const fixture = await temporaryOutput("f019-exact-sign-");
+  const temporary = fixture.parent;
   try {
     const result = workerRequest({
       action: "analyze",
@@ -60,7 +61,7 @@ test("small-cluster sign test enumerates every assignment in canonical order", a
     assert.equal(result.sign_vectors_sha256, createHash("sha256").update(expected).digest("hex"));
     assert.deepEqual(await readFile(path.join(temporary, "primary-sign-vectors.i8")), expected);
   } finally {
-    await rm(temporary, { recursive: true, force: true });
+    await cleanup(fixture);
   }
 });
 
@@ -125,7 +126,8 @@ except OSError as err:
 }
 
 test("resample persistence stages temporary siblings and preserves existing outputs on failure", async () => {
-  const temporary = await mkdtemp(path.join(root, "tmp-f019-persist-atomic-"));
+  const fixture = await temporaryOutput("f019-persist-atomic-");
+  const temporary = fixture.parent;
   const signPath = path.join(temporary, "primary-sign-vectors.i8");
   const indexPath = path.join(temporary, "primary-bootstrap-indices.u32le");
   const contrasts = [1, 2, 3, 4, 5, 6, 7, 8];
@@ -174,7 +176,138 @@ test("resample persistence stages temporary siblings and preserves existing outp
       "primary-sign-vectors.i8",
     ]);
   } finally {
-    await rm(temporary, { recursive: true, force: true });
+    await cleanup(fixture);
+  }
+});
+
+test("resample persistence falls back to shutil.copy2 when os.link raises EPERM and leaves no backup", async () => {
+  const fixture = await temporaryOutput("f019-persist-copy2-");
+  const temporary = fixture.parent;
+  const signPath = path.join(temporary, "primary-sign-vectors.i8");
+  const indexPath = path.join(temporary, "primary-bootstrap-indices.u32le");
+  try {
+    await writeFile(signPath, "sentinel-sign", "utf8");
+    await writeFile(indexPath, "sentinel-index", "utf8");
+    const source = String.raw`
+import errno, json, os, sys
+import analysis
+
+target = sys.argv[1]
+link_calls = 0
+def forbid_hardlink(src, dst):
+    global link_calls
+    link_calls += 1
+    raise PermissionError(errno.EPERM, "hard-link creation blocked", str(src), None, str(dst))
+
+os.link = forbid_hardlink
+result = analysis.analyze_contrasts([1, 2, 3, 4, 5, 6, 7, 8], resamples=100, label="copy2-fallback", persist_directory=target)
+print(json.dumps({"link_calls": link_calls, "persisted": result["sign_vectors_persisted"]}))
+`;
+    const outcome = JSON.parse(runFixture019Python(["-B", "-c", source, temporary]));
+    assert.equal(outcome.link_calls, 1);
+    assert.equal(outcome.persisted, true);
+    assert.equal((await readFile(signPath)).byteLength, 2048);
+    assert.equal((await readFile(indexPath)).byteLength, 3200);
+    assert.deepEqual((await readdir(temporary)).sort(), [
+      "primary-bootstrap-indices.u32le",
+      "primary-sign-vectors.i8",
+    ]);
+  } finally {
+    await cleanup(fixture);
+  }
+});
+
+test("resample persistence retains backup and names its path when both second replace and restore fail", async () => {
+  const fixture = await temporaryOutput("f019-persist-restore-fail-");
+  const temporary = fixture.parent;
+  const signPath = path.join(temporary, "primary-sign-vectors.i8");
+  const indexPath = path.join(temporary, "primary-bootstrap-indices.u32le");
+  try {
+    await writeFile(signPath, "sentinel-sign-before-restore-fail", "utf8");
+    await writeFile(indexPath, "sentinel-index-before-restore-fail", "utf8");
+    const source = String.raw`
+import json, os, sys
+import analysis
+
+target = sys.argv[1]
+real_replace = os.replace
+calls = 0
+def fail_second_and_restore(src, dst):
+    global calls
+    calls += 1
+    if calls == 1:
+        return real_replace(src, dst)
+    if calls == 2:
+        raise OSError("simulated second replace failure")
+    raise OSError("simulated restore replace failure")
+
+os.replace = fail_second_and_restore
+try:
+    analysis.analyze_contrasts([1, 2, 3, 4, 5, 6, 7, 8], resamples=100, label="restore-fail", persist_directory=target)
+    print(json.dumps({"raised": False, "calls": calls}))
+except BaseException as err:
+    print(json.dumps({"raised": True, "calls": calls, "error": str(err)}))
+`;
+    const outcome = JSON.parse(runFixture019Python(["-B", "-c", source, temporary]));
+    assert.equal(outcome.raised, true);
+    assert.equal(outcome.calls, 3);
+    const entries = await readdir(temporary);
+    const backups = entries.filter((name) => name.endsWith(".bak"));
+    assert.equal(backups.length, 1);
+    const backupPath = path.join(temporary, backups[0]);
+    assert.ok(outcome.error.includes(backupPath), `expected error to name ${backupPath}, got: ${outcome.error}`);
+    assert.equal(await readFile(backupPath, "utf8"), "sentinel-sign-before-restore-fail");
+  } finally {
+    await cleanup(fixture);
+  }
+});
+
+test("resample persistence flushes and fsyncs both temporary files and containing directory before backup removal", async () => {
+  const fixture = await temporaryOutput("f019-persist-fsync-");
+  const temporary = fixture.parent;
+  const signPath = path.join(temporary, "primary-sign-vectors.i8");
+  const indexPath = path.join(temporary, "primary-bootstrap-indices.u32le");
+  try {
+    await writeFile(signPath, "sentinel-sign", "utf8");
+    await writeFile(indexPath, "sentinel-index", "utf8");
+    const source = String.raw`
+import json, os, stat, sys
+import analysis
+
+target = sys.argv[1]
+dir_stat = os.stat(target)
+events = []
+def record_fsync(fd):
+    info = os.fstat(fd)
+    backups = sorted(name for name in os.listdir(target) if name.endswith(".bak"))
+    events.append({
+        "is_reg": stat.S_ISREG(info.st_mode),
+        "is_dir": stat.S_ISDIR(info.st_mode),
+        "same_dir": os.path.samestat(info, dir_stat),
+        "size": info.st_size,
+        "backups_present": len(backups),
+    })
+
+os.fsync = record_fsync
+analysis.analyze_contrasts([1, 2, 3, 4, 5, 6, 7, 8], resamples=100, label="fsync-order", persist_directory=target)
+after_backups = [name for name in os.listdir(target) if name.endswith(".bak")]
+print(json.dumps({"has_o_directory": hasattr(os, "O_DIRECTORY"), "events": events, "after_backups": after_backups}))
+`;
+    const outcome = JSON.parse(runFixture019Python(["-B", "-c", source, temporary]));
+    const expectedCount = outcome.has_o_directory ? 3 : 2;
+    assert.equal(outcome.events.length, expectedCount);
+    assert.equal(outcome.events[0].is_reg, true);
+    assert.equal(outcome.events[0].size, 2048);
+    assert.equal(outcome.events[1].is_reg, true);
+    assert.equal(outcome.events[1].size, 3200);
+    if (outcome.has_o_directory) {
+      assert.equal(outcome.events[2].is_dir, true);
+      assert.equal(outcome.events[2].same_dir, true);
+      assert.equal(outcome.events[2].backups_present, 1);
+    }
+    assert.deepEqual(outcome.after_backups, []);
+  } finally {
+    await cleanup(fixture);
   }
 });
 
