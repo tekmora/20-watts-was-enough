@@ -1528,7 +1528,7 @@ test("main pending CLI signal stops worker startup without spawning and cancels 
       absentFiles: [
         path.join(cancelledSmokeOutput, "run.json"),
         path.join(cancelledSmokeOutput, "checkpoint.json"),
-        path.join(cancelledSmokeOutput, ".fixture-019.lock"),
+        `${cancelledSmokeOutput}.fixture-019.lock`,
       ],
     });
     await analyzeFixture019(relative);

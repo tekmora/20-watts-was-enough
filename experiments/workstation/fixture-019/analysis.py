@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import stat
+import sys
 import tempfile
 from typing import Any
 
@@ -178,8 +179,10 @@ def _rollback_persist_pair(
 
 def _unlink_backups(*backups: Path | None) -> None:
     for backup in backups:
-        if backup is not None:
-            backup.unlink(missing_ok=True)
+        failure = _cleanup_unused_backup(backup)
+        if failure is not None:
+            sys.stderr.write(f"{failure[0]}\n")
+            sys.stderr.flush()
 
 
 def _replace_and_sync_pair(

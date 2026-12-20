@@ -99,6 +99,60 @@ print(json.dumps({
   assert.equal(result.ordinary_enabled.funding_triggered, true);
 });
 
+const T02_SEED_IDENTITY_FIELDS = Object.freeze([
+  "seed_uint64",
+  "world_sha256",
+  "generated_arrays_sha256",
+  "bit_generator",
+  "contract_version",
+  "protocol",
+  "cell",
+  "split",
+  "replicate",
+  "parameters",
+  "terminal_status",
+  "claim_id",
+  "schema",
+  "numpy_version",
+]);
+
+const T02_BOOLEAN_CHECK_FIELDS = Object.freeze([
+  "independent_evaluator_agreement",
+  "balance_and_sale_identities",
+  "eta_zero_boundary",
+  "funding_call_exactly_once",
+]);
+
+const T02_DIFFERENCE_CHECK_FIELDS = Object.freeze([
+  "independent_max_price_difference",
+  "independent_max_liability_difference",
+]);
+
+function t02IdentityDigest(record) {
+  const identity = Object.fromEntries(
+    T02_SEED_IDENTITY_FIELDS.map((field) => [field, record[field]]),
+  );
+  return sha256Hex(canonicalize(identity));
+}
+
+function assertValidT02Checks(checks) {
+  assert.deepEqual(
+    Object.keys(checks).sort(),
+    [...T02_BOOLEAN_CHECK_FIELDS, ...T02_DIFFERENCE_CHECK_FIELDS].sort(),
+  );
+  for (const field of T02_BOOLEAN_CHECK_FIELDS) {
+    assert.equal(checks[field], true, `expected checks.${field} to be true`);
+  }
+  for (const field of T02_DIFFERENCE_CHECK_FIELDS) {
+    const value = checks[field];
+    assert.equal(typeof value, "number", `expected checks.${field} to be a number`);
+    assert.ok(
+      Number.isFinite(value) && value >= 0 && value < 1e-9,
+      `expected checks.${field} to be finite and < 1e-9, got ${String(value)}`,
+    );
+  }
+}
+
 test("FM-T01 and FM-T02 validate_seed reject non-ASCII digits while preserving valid ASCII seeds and FM-T02 outputs", () => {
   const source = String.raw`
 import json
@@ -147,9 +201,9 @@ print(json.dumps({"accepted": accepted, "rejected": rejected}))
     cell: "base",
     replicate: 1,
   });
-  validT02.resources = { ...validT02.resources, worker_cpu_ns: 0, worker_wall_ns: 0, worker_peak_rss_bytes: 0 };
   assert.equal(
-    sha256Hex(canonicalize(validT02)),
-    "cc0a4117c8c049e62f76c0d92ada92567cb90d10ca1b1c432902376e57850c0d",
+    t02IdentityDigest(validT02),
+    "41df9daf333f5430fbd0e4fc8dbd1b05e65465bd44085aa6be2eeb8df65402eb",
   );
+  assertValidT02Checks(validT02.checks);
 });

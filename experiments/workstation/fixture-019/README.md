@@ -51,6 +51,14 @@ npm run workstation:fixture-019 -- analyze --output experiments/workstation/runs
 npm run workstation:fixture-019 -- validate --output experiments/workstation/runs/fixture-019-smoke
 ```
 
+Analysis replaces the two resample files (`primary-sign-vectors.i8` and
+`primary-bootstrap-indices.u32le`) through two separate renames before writing
+`analysis/summary.json`, so they are not a crash-atomic pair. A `SIGKILL` of the
+worker process group (cancellation kills the group) or a crash between the
+renames can leave one replaced file and no summary, and `validate` rejects such
+a run. Recover by rerunning `analyze` and then `validate` before handing the run
+on.
+
 Validation recomputes the analysis in a temporary directory created beside the
 run directory, so it needs write access to the run's parent. When that parent is
 read-only (`EACCES`, `EPERM`, or `EROFS`), `validate` fails and names

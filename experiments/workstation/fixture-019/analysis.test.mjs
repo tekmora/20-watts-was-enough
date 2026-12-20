@@ -679,7 +679,103 @@ async function assertDualRestoreFailureRetainsBothBackups(rootDir) {
     const backupPath = path.join(dualFailDir, backupName);
     assert.ok(outcome.error.includes(backupPath), `expected error to name ${backupPath}, got: ${outcome.error}`);
   }
+  const signBackupName = backups.find((name) => name.startsWith(".primary-sign-vectors.i8."));
+  const indexBackupName = backups.find((name) => name.startsWith(".primary-bootstrap-indices.u32le."));
+  assert.ok(signBackupName, `expected sign backup in ${backups.join(", ")}`);
+  assert.ok(indexBackupName, `expected index backup in ${backups.join(", ")}`);
+  const signBackup = await readFileModeAndBytes(path.join(dualFailDir, signBackupName));
+  const indexBackup = await readFileModeAndBytes(path.join(dualFailDir, indexBackupName));
+  assert.deepEqual(signBackup.bytes, Buffer.from("sign-keep", "utf8"));
+  assert.deepEqual(indexBackup.bytes, Buffer.from("index-keep", "utf8"));
 }
+
+function runPostCommitBackupUnlinkFailureProbe(directory) {
+  const source = String.raw`
+import contextlib, errno, io, json, os, pathlib, sys
+import analysis
+
+target = sys.argv[1]
+sign_path = os.path.join(target, "primary-sign-vectors.i8")
+index_path = os.path.join(target, "primary-bootstrap-indices.u32le")
+real_unlink = pathlib.Path.unlink
+failed_backups = []
+committed_sizes = []
+
+def fail_backup_unlink(self, *args, **kwargs):
+    if self.name.endswith(".bak"):
+        failed_backups.append(str(self))
+        committed_sizes.append([os.path.getsize(sign_path), os.path.getsize(index_path)])
+        raise PermissionError(errno.EACCES, "simulated post-commit backup unlink failure", str(self))
+    return real_unlink(self, *args, **kwargs)
+
+stderr_capture = io.StringIO()
+pathlib.Path.unlink = fail_backup_unlink
+try:
+    with contextlib.redirect_stderr(stderr_capture):
+        result = analysis.analyze_contrasts(
+            [1, 2, 3, 4, 5, 6, 7, 8],
+            resamples=100,
+            label="post-commit-unlink-fail",
+            persist_directory=target,
+        )
+finally:
+    pathlib.Path.unlink = real_unlink
+
+print(json.dumps({
+    "result": result,
+    "failed_backups": failed_backups,
+    "committed_sizes": committed_sizes,
+    "stderr": stderr_capture.getvalue(),
+}))
+`;
+  return JSON.parse(runFixture019Python(["-B", "-c", source, directory]));
+}
+
+test(
+  "resample persistence keeps committed finals and warns on stderr when post-commit backup unlink fails",
+  posixPermissionTestOptions,
+  async () => {
+    const fixture = await temporaryOutput("f019-persist-postcommit-unlink-fail-");
+    const temporary = fixture.parent;
+    const signPath = path.join(temporary, "primary-sign-vectors.i8");
+    const indexPath = path.join(temporary, "primary-bootstrap-indices.u32le");
+    const priorSign = Buffer.from("prior-sign-before-unlink-fail", "utf8");
+    const priorIndex = Buffer.from("prior-index-before-unlink-fail", "utf8");
+    try {
+      await writeFile(signPath, priorSign);
+      await writeFile(indexPath, priorIndex);
+      await chmod(signPath, 0o640);
+      await chmod(indexPath, 0o600);
+
+      const outcome = runPostCommitBackupUnlinkFailureProbe(temporary);
+      assert.equal(outcome.failed_backups.length, 2);
+      assert.deepEqual(outcome.committed_sizes, [[2048, 3200], [2048, 3200]]);
+
+      const finalSign = await readFileModeAndBytes(signPath);
+      const finalIndex = await readFileModeAndBytes(indexPath);
+      assert.equal(finalSign.mode, 0o640);
+      assert.equal(finalIndex.mode, 0o600);
+      assert.equal(finalSign.bytes.byteLength, 2048);
+      assert.equal(finalIndex.bytes.byteLength, 3200);
+      assert.equal(createHash("sha256").update(finalSign.bytes).digest("hex"), outcome.result.sign_vectors_sha256);
+      assert.equal(createHash("sha256").update(finalIndex.bytes).digest("hex"), outcome.result.bootstrap_indices_sha256);
+
+      const warningLines = outcome.stderr.trim().split("\n").filter(Boolean);
+      assert.equal(warningLines.length, 2);
+      for (const retainedPath of outcome.failed_backups) {
+        const expectedFragment = `failed to remove unused backup ${retainedPath}`;
+        assert.ok(outcome.stderr.includes(expectedFragment), `missing warning for ${retainedPath}: ${outcome.stderr}`);
+        assert.ok(outcome.stderr.includes(`backup retained at ${retainedPath}`), `missing retention path: ${outcome.stderr}`);
+      }
+      const signBak = outcome.failed_backups.find((entry) => path.basename(entry).startsWith(".primary-sign-vectors.i8."));
+      const indexBak = outcome.failed_backups.find((entry) => path.basename(entry).startsWith(".primary-bootstrap-indices.u32le."));
+      assert.deepEqual((await readFileModeAndBytes(signBak)).bytes, priorSign);
+      assert.deepEqual((await readFileModeAndBytes(indexBak)).bytes, priorIndex);
+    } finally {
+      await cleanup(fixture);
+    }
+  },
+);
 
 function writeSearchOnlyDirectorySkipReason() {
   if (process.platform === "win32") {
