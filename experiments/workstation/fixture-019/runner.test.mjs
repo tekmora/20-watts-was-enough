@@ -23,6 +23,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { canonicalize, openCheckpointLedger, sha256Hex } from "../lib/checkpoint-ledger.mjs";
+import { acquireLock } from "../lib/output-lock.mjs";
 import { fixture019ScientificPayload, fixture019WorkKey } from "./contract.mjs";
 import * as runnerModule from "./runner.mjs";
 import { fixture019T01ScientificPayload, fixture019T01WorkKey } from "./t01-contract.mjs";
@@ -1542,6 +1543,215 @@ test("main pending CLI signal stops worker startup without spawning and cancels 
       relative, scratchBase, executed.run.environment, fixture.parent,
     );
   } finally {
+    await cleanup(fixture);
+  }
+});
+
+function createStderrRecorder() {
+  const chunks = [];
+  return {
+    chunks,
+    sink: {
+      write(chunk) {
+        chunks.push(String(chunk));
+        return true;
+      },
+    },
+  };
+}
+
+async function readMatchingRuntimeRecord() {
+  const lock = JSON.parse(await readFile(path.join(fixtureRoot, "python-environment.lock.json"), "utf8"));
+  return {
+    python_implementation: lock.python_implementation,
+    python_version: lock.python_version,
+    numpy_version: lock.packages.numpy,
+    bit_generator: lock.bit_generator,
+    byteorder: "little",
+  };
+}
+
+async function writeStderrWarningWorkerWrapper(
+  directory,
+  name,
+  { reply, stderrExpr, exitCode = 0, warnOnClose = false },
+) {
+  const scriptJs = path.join(directory, `${name}.mjs`);
+  const wrapperSh = path.join(directory, `${name}.sh`);
+  const emitWarning = `const warning = ${stderrExpr}; if (warning.length > 0) process.stderr.write(warning);`;
+  const source = [
+    "import { createInterface } from 'node:readline';",
+    "const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });",
+    "let answered = false;",
+    "for await (const _line of lines) {",
+    "  if (!answered) {",
+    "    answered = true;",
+    `    process.stdout.write(${JSON.stringify(`${JSON.stringify(reply)}\n`)});`,
+    ...(warnOnClose ? [] : [`    ${emitWarning}`]),
+    "  }",
+    "}",
+    ...(warnOnClose ? [emitWarning] : []),
+    `process.exit(${exitCode});`,
+    "",
+  ].join("\n");
+  await writeFile(scriptJs, source, "utf8");
+  await writeFile(wrapperSh, `#!/bin/sh\nexec "${process.execPath}" "${scriptJs}"\n`, "utf8");
+  await chmod(wrapperSh, 0o755);
+  return wrapperSh;
+}
+
+async function assertWorkerWarningForwardingBoundsAndFailures(directory, matchingRuntime, warningLine) {
+  const silentWrapper = await writeStderrWarningWorkerWrapper(directory, "warn-silent", {
+    reply: { ok: true, result: matchingRuntime },
+    stderrExpr: "''",
+  });
+  const silentRecorder = createStderrRecorder();
+  await withPythonOverride(silentWrapper, async () => {
+    const prepared = await prepareFixture019("smoke", { stderrSink: silentRecorder.sink });
+    assert.equal(prepared.prepared, true);
+  });
+  assert.deepEqual(silentRecorder.chunks, []);
+
+  const oversizeWrapper = await writeStderrWarningWorkerWrapper(directory, "warn-oversize", {
+    reply: { ok: true, result: matchingRuntime },
+    stderrExpr: "'w'.repeat(70 * 1024) + '\\ntail-retained-backup-warning\\n'",
+    warnOnClose: true,
+  });
+  const oversizeRecorder = createStderrRecorder();
+  await withPythonOverride(oversizeWrapper, async () => {
+    const prepared = await prepareFixture019("smoke", { stderrSink: oversizeRecorder.sink });
+    assert.equal(prepared.prepared, true);
+  });
+  assert.equal(oversizeRecorder.chunks.length, 1);
+  assert.ok(Buffer.byteLength(oversizeRecorder.chunks[0], "utf8") <= 64 * 1024);
+  assert.match(oversizeRecorder.chunks[0], /^Fixture 019 worker/u);
+  assert.match(oversizeRecorder.chunks[0], /truncated/iu);
+  assert.match(oversizeRecorder.chunks[0], /tail-retained-backup-warning/u);
+
+  const actionFailWrapper = await writeStderrWarningWorkerWrapper(directory, "warn-action-fail", {
+    reply: { ok: false, error: "synthetic-action-error" },
+    stderrExpr: JSON.stringify(`${warningLine}\n`),
+  });
+  const actionFailRecorder = createStderrRecorder();
+  await withPythonOverride(actionFailWrapper, () => assert.rejects(
+    () => prepareFixture019("smoke", { stderrSink: actionFailRecorder.sink }),
+    /Fixture 019 worker failure: synthetic-action-error/u,
+  ));
+  assert.deepEqual(actionFailRecorder.chunks, []);
+
+  const closeFailWrapper = await writeStderrWarningWorkerWrapper(directory, "warn-close-fail", {
+    reply: { ok: true, result: matchingRuntime },
+    stderrExpr: JSON.stringify(`${warningLine}\n`),
+    exitCode: 2,
+  });
+  const closeFailRecorder = createStderrRecorder();
+  await withPythonOverride(closeFailWrapper, () => assert.rejects(
+    () => prepareFixture019("smoke", { stderrSink: closeFailRecorder.sink }),
+    /Fixture 019 worker exited 2:.*failed to remove unused backup/u,
+  ));
+  assert.deepEqual(closeFailRecorder.chunks, []);
+}
+
+test("successful worker close forwards bounded prefixed stderr warnings once and failure paths do not forward", {
+  skip: process.platform === "win32" ? "POSIX shell wrapper stub" : false,
+}, async () => {
+  const fixture = await temporaryOutput("f019-worker-stderr-warn-");
+  const matchingRuntime = await readMatchingRuntimeRecord();
+  const warningLine = "failed to remove unused backup /tmp/a.bak (EACCES); backup retained at /tmp/a.bak";
+  try {
+    const warnWrapper = await writeStderrWarningWorkerWrapper(fixture.parent, "warn-ok", {
+      reply: { ok: true, result: matchingRuntime },
+      stderrExpr: JSON.stringify(`${warningLine}\n`),
+    });
+    const directRecorder = createStderrRecorder();
+    const prepared = await withPythonOverride(
+      warnWrapper,
+      () => prepareFixture019("smoke", { stderrSink: directRecorder.sink }),
+    );
+    assert.equal(prepared.prepared, true);
+    assert.deepEqual(prepared.environment, matchingRuntime);
+    assert.equal(directRecorder.chunks.length, 1);
+    assert.match(directRecorder.chunks[0], /^Fixture 019 worker/u);
+    assert.equal(directRecorder.chunks[0].split(warningLine).length - 1, 1);
+
+    const cliRecorder = createStderrRecorder();
+    const cliPrepared = await withPythonOverride(
+      warnWrapper,
+      () => runMainSilently(
+        ["node", "runner.mjs", "prepare", "--profile", "smoke"],
+        process.env,
+        process,
+        { stderrSink: cliRecorder.sink },
+      ),
+    );
+    assert.equal(cliPrepared.prepared, true);
+    assert.equal(cliRecorder.chunks.length, 1);
+    assert.match(cliRecorder.chunks[0], /^Fixture 019 worker/u);
+    assert.equal(cliRecorder.chunks[0].split(warningLine).length - 1, 1);
+
+    await assertWorkerWarningForwardingBoundsAndFailures(fixture.parent, matchingRuntime, warningLine);
+  } finally {
+    await cleanup(fixture);
+  }
+});
+
+async function snapshotAnalysisIdentities(analysisDir) {
+  const files = [
+    path.join(analysisDir, "summary.json"),
+    path.join(analysisDir, "resamples", "primary-sign-vectors.i8"),
+    path.join(analysisDir, "resamples", "primary-bootstrap-indices.u32le"),
+  ];
+  return Promise.all(files.map((file) => fileIdentity(file)));
+}
+
+function isOutputLockHeldError(error) {
+  return error?.code === "EEXIST" && /\.fixture-019\.lock/u.test(error.message ?? "");
+}
+
+test("analyzeFixture019 acquires the output lock, fails fast when locked leaving analysis unchanged, and releases afterwards", async () => {
+  const fixture = await temporaryOutput("f019-analyze-lock-");
+  const relative = path.relative(root, fixture.output);
+  const lockPath = `${fixture.output}.fixture-019.lock`;
+  const analysisDir = path.join(fixture.output, "analysis");
+  let heldLock = null;
+  try {
+    await executeFixture019({ profile: "smoke", output: relative, resume: false });
+
+    heldLock = await acquireLock(fixture.output, "fixture-019");
+    const firstStarted = performance.now();
+    await assert.rejects(() => analyzeFixture019(relative), isOutputLockHeldError);
+    assert.ok(performance.now() - firstStarted < 5_000);
+    await assert.rejects(() => stat(analysisDir), { code: "ENOENT" });
+
+    await heldLock.release();
+    heldLock = null;
+
+    const summary = await analyzeFixture019(relative);
+    assert.equal(summary.decision, "diagnostic-pass");
+    await assert.rejects(() => stat(lockPath), { code: "ENOENT" });
+
+    const beforeIdentities = await snapshotAnalysisIdentities(analysisDir);
+    heldLock = await acquireLock(fixture.output, "fixture-019");
+    const secondStarted = performance.now();
+    await assert.rejects(() => analyzeFixture019(relative), isOutputLockHeldError);
+    assert.ok(performance.now() - secondStarted < 5_000);
+    assert.deepEqual(await snapshotAnalysisIdentities(analysisDir), beforeIdentities);
+    assert.deepEqual((await readdir(path.join(analysisDir, "resamples"))).sort(), [
+      "primary-bootstrap-indices.u32le",
+      "primary-sign-vectors.i8",
+    ]);
+    assert.equal((await validateFixture019(relative)).valid, true);
+
+    await heldLock.release();
+    heldLock = null;
+
+    await assert.rejects(
+      () => analyzeFixture019(relative, { protocol: "fm-t01" }),
+      /disagrees with --protocol fm-t01/u,
+    );
+    await assert.rejects(() => stat(lockPath), { code: "ENOENT" });
+  } finally {
+    if (heldLock !== null) await heldLock.release();
     await cleanup(fixture);
   }
 });

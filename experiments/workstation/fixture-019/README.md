@@ -51,7 +51,10 @@ npm run workstation:fixture-019 -- analyze --output experiments/workstation/runs
 npm run workstation:fixture-019 -- validate --output experiments/workstation/runs/fixture-019-smoke
 ```
 
-Analysis replaces the two resample files (`primary-sign-vectors.i8` and
+Analysis takes the same output lock as the run across recomputation, resample
+publication, and summary writing, failing fast if another execution or analysis
+holds that lock, while `validate` stays lock-free. Analysis replaces the two
+resample files (`primary-sign-vectors.i8` and
 `primary-bootstrap-indices.u32le`) through two separate renames before writing
 `analysis/summary.json`, so they are not a crash-atomic pair. A `SIGKILL` of the
 worker process group (cancellation kills the group) or a crash between the

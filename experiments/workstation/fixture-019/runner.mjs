@@ -697,6 +697,7 @@ export const DEFAULT_WORKER_REQUEST_TIMEOUT_MS = 30 * 60 * 1000;
 export const DEFAULT_WORKER_CLOSE_TIMEOUT_MS = 60 * 1000;
 export const DEFAULT_WORKER_KILL_EXIT_TIMEOUT_MS = 10 * 1000;
 export const MAX_WORKER_REPLY_BYTES = 64 * 1024 * 1024;
+export const MAX_WORKER_STDERR_BYTES = 8192;
 
 async function raceDeadline(promise, timeoutMs) {
   let timer;
@@ -778,6 +779,43 @@ function assertWorkerHook(name, value) {
   }
 }
 
+function assertStderrSink(stderrSink) {
+  if (typeof stderrSink?.write !== "function") {
+    throw new TypeError("stderrSink must provide a write method.");
+  }
+}
+
+function appendCappedStderr(previous, chunk, maxBytes) {
+  const incoming = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8");
+  if (incoming.length === 0) return { bytes: previous, truncated: false };
+  if (incoming.length >= maxBytes) {
+    return {
+      bytes: Buffer.from(incoming.subarray(incoming.length - maxBytes)),
+      truncated: previous.length > 0 || incoming.length > maxBytes,
+    };
+  }
+  const combinedLength = previous.length + incoming.length;
+  if (combinedLength <= maxBytes) {
+    return { bytes: Buffer.concat([previous, incoming]), truncated: false };
+  }
+  const keepPrevious = maxBytes - incoming.length;
+  return {
+    bytes: Buffer.concat([previous.subarray(previous.length - keepPrevious), incoming]),
+    truncated: true,
+  };
+}
+
+function decodeCappedStderr(bytes, truncated) {
+  if (bytes.length === 0) return "";
+  let offset = 0;
+  if (truncated) {
+    while (offset < 3 && offset < bytes.length && (bytes[offset] & 0xc0) === 0x80) {
+      offset += 1;
+    }
+  }
+  return bytes.subarray(offset).toString("utf8");
+}
+
 function normalizeError(error) {
   return error instanceof Error ? error : new Error(String(error));
 }
@@ -787,11 +825,13 @@ function resolveWorkerTimeouts(options) {
   const closeTimeoutMs = options.closeTimeoutMs ?? DEFAULT_WORKER_CLOSE_TIMEOUT_MS;
   const killExitTimeoutMs = options.killExitTimeoutMs ?? DEFAULT_WORKER_KILL_EXIT_TIMEOUT_MS;
   const maxReplyBytes = options.maxReplyBytes ?? MAX_WORKER_REPLY_BYTES;
+  const maxStderrBytes = options.maxStderrBytes ?? MAX_WORKER_STDERR_BYTES;
   assertProvisionTimeout("requestTimeoutMs", requestTimeoutMs);
   assertProvisionTimeout("closeTimeoutMs", closeTimeoutMs);
   assertProvisionTimeout("killExitTimeoutMs", killExitTimeoutMs);
   assertProvisionTimeout("maxReplyBytes", maxReplyBytes);
-  return { requestTimeoutMs, closeTimeoutMs, killExitTimeoutMs, maxReplyBytes };
+  assertProvisionTimeout("maxStderrBytes", maxStderrBytes);
+  return { requestTimeoutMs, closeTimeoutMs, killExitTimeoutMs, maxReplyBytes, maxStderrBytes };
 }
 
 function resolveWorkerExecution(options) {
@@ -811,6 +851,7 @@ export class PythonWorker {
   #cancellationReported = false;
   #cliSignalStore = null;
   #unsubscribeCliSignal = null;
+  #stderrBytes = Buffer.alloc(0);
 
   constructor(options = {}) {
     const timeouts = resolveWorkerTimeouts(options);
@@ -820,6 +861,7 @@ export class PythonWorker {
     this.closeTimeoutMs = timeouts.closeTimeoutMs;
     this.killExitTimeoutMs = timeouts.killExitTimeoutMs;
     this.maxReplyBytes = timeouts.maxReplyBytes;
+    this.maxStderrBytes = timeouts.maxStderrBytes;
     this.killTree = execution.killTree;
     this.onSignal = execution.onSignal;
     this.#cliSignalStore = execution.cliSignalStore;
@@ -837,7 +879,7 @@ export class PythonWorker {
     this.killTimeoutError = null;
     this.oversizeBytes = null;
     this.pendingReplyBytes = 0;
-    this.stderr = "";
+    this.stderrTruncated = false;
     this.signalHandlers = null;
     this.signalHandling = null;
     this.#cancelPromise = new Promise((resolve) => {
@@ -847,6 +889,10 @@ export class PythonWorker {
     this.iterator = this.lines[Symbol.asyncIterator]();
     this.completion = this.#bindLifecycle();
     this.#installSignalHandlers();
+  }
+
+  get stderr() {
+    return decodeCappedStderr(this.#stderrBytes, this.stderrTruncated);
   }
 
   #installSignalHandlers() {
@@ -921,8 +967,9 @@ export class PythonWorker {
     });
     this.child.stdout.on("data", (chunk) => this.#trackStdoutBytes(chunk));
     this.child.stderr.on("data", (chunk) => {
-      this.stderr += chunk.toString("utf8");
-      if (this.stderr.length > 8192) this.stderr = this.stderr.slice(-8192);
+      const next = appendCappedStderr(this.#stderrBytes, chunk, this.maxStderrBytes);
+      this.#stderrBytes = next.bytes;
+      if (next.truncated) this.stderrTruncated = true;
     });
     return new Promise((resolve) => {
       this.child.once("error", (error) => {
@@ -1111,12 +1158,34 @@ export class PythonWorker {
     }
   }
 
+  async #drainStderrAfterExit(timeoutMs) {
+    const { stderr } = this.child;
+    if (stderr === null || stderr.readableEnded || stderr.destroyed) return;
+    const drainMs = Math.min(Math.max(1, timeoutMs), 250);
+    let onDone;
+    const ended = new Promise((resolve) => {
+      onDone = resolve;
+      stderr.on("end", onDone);
+      stderr.on("close", onDone);
+      stderr.on("error", onDone);
+    });
+    try {
+      await raceDeadline(ended, drainMs);
+    } finally {
+      stderr.off("end", onDone);
+      stderr.off("close", onDone);
+      stderr.off("error", onDone);
+      if (!stderr.destroyed) stderr.destroy();
+    }
+  }
+
   async close() {
     try {
       if (this.forceKilled) {
         await this.#finishCancelledOrForceKilledClose();
         return;
       }
+      const startedAt = performance.now();
       this.child.stdin.end();
       this.lines.close();
       const outcome = await raceDeadline(
@@ -1133,6 +1202,8 @@ export class PythonWorker {
       const completion = outcome.value;
       if (completion.error) throw completion.error;
       this.#throwRecordedKillFailure();
+      const remainingMs = this.closeTimeoutMs - Math.floor(performance.now() - startedAt);
+      await this.#drainStderrAfterExit(remainingMs);
       if (completion.code !== 0) {
         throw new Error(`Fixture 019 worker exited ${completion.code ?? completion.signal}: ${this.stderr}`);
       }
@@ -1142,13 +1213,26 @@ export class PythonWorker {
   }
 }
 
+function forwardWorkerStderrWarning(worker, stderrSink) {
+  const text = worker.stderr;
+  if (text.length === 0) return;
+  const truncationNote = worker.stderrTruncated
+    ? ` (stderr truncated to last ${worker.maxStderrBytes} bytes)`
+    : "";
+  const body = text.endsWith("\n") ? text : `${text}\n`;
+  stderrSink.write(`Fixture 019 worker warning${truncationNote}: ${body}`);
+}
+
 // withPythonWorker aborts without spawning when a CLI signal is already pending; otherwise it
-// runs action against a fresh worker and then closes it. A close failure or signal cancellation
-// after an otherwise completed action is raised; after a failed action a close failure is
-// combined with it, the action's error first and as the cause.
-async function withPythonWorker(action, workerOptions) {
+// runs action against a fresh worker, closes it, and forwards any buffered worker stderr to
+// stderrSink on clean success. A close failure or signal cancellation after an otherwise
+// completed action is raised; after a failed action a close failure is combined with it,
+// the action's error first and as the cause.
+async function withPythonWorker(action, workerOptions = {}) {
+  const { stderrSink = process.stderr, ...spawnOptions } = workerOptions;
+  assertStderrSink(stderrSink);
   throwIfCliSignalPending();
-  const worker = new PythonWorker(workerOptions);
+  const worker = new PythonWorker(spawnOptions);
   let result;
   try {
     result = await action(worker);
@@ -1159,6 +1243,7 @@ async function withPythonWorker(action, workerOptions) {
   if (worker.cancelledSignal !== null) {
     throw worker.cancellationError();
   }
+  forwardWorkerStderrWarning(worker, stderrSink);
   return result;
 }
 
@@ -1219,6 +1304,33 @@ function runIdentity(inputs) {
   return { ...body, run_id: sha256Hex(canonicalize(body)) };
 }
 
+function buildRunRecord({
+  identity,
+  profile,
+  executionReceipt,
+  environment,
+  expectedWorkUnits,
+  ledgerSummary,
+  rawPath,
+  checkpointPath,
+}) {
+  return {
+    ...identity,
+    command_profile: profile,
+    execution_receipt: executionReceipt,
+    environment,
+    expected_work_units: expectedWorkUnits,
+    ledger: ledgerSummary,
+    raw_path: path.relative(repositoryRoot, rawPath).replaceAll("\\", "/"),
+    checkpoint_path: path.relative(repositoryRoot, checkpointPath).replaceAll("\\", "/"),
+    confirmation_seed_state: "pending-private-escrow-unavailable",
+    held_out_seed_state: "pending-private-escrow-unavailable",
+    measured_energy_present: false,
+    claim_eligible: false,
+    scientific_result: false,
+  };
+}
+
 // executeFixture019 runs or resumes the profile's work units under the output-directory lock
 // with a lock-verified interpreter, and returns the directory and the complete run record.
 // The record stays claim-ineligible and carries no scientific result.
@@ -1229,7 +1341,9 @@ export async function executeFixture019({
   resume = false,
   executionEnvironment = process.env,
   executionRuntime = process,
+  stderrSink = process.stderr,
 }) {
+  assertStderrSink(stderrSink);
   const track = resolveProtocol(protocol);
   const inputs = await loadInputs(profile, track);
   const executionReceipt = createExperimentExecutionReceipt({
@@ -1251,25 +1365,20 @@ export async function executeFixture019({
       const ledger = await openRunLedger(rawPath, checkpointPath, identity, track);
       const units = workUnits(inputs);
       await simulateRemainingUnits(worker, ledger, units, track);
-      const run = {
-        ...identity,
-        command_profile: profile,
-        execution_receipt: executionReceipt,
+      const run = buildRunRecord({
+        identity,
+        profile,
+        executionReceipt,
         environment,
-        expected_work_units: units.length,
-        ledger: ledger.summary(),
-        raw_path: path.relative(repositoryRoot, rawPath).replaceAll("\\", "/"),
-        checkpoint_path: path.relative(repositoryRoot, checkpointPath).replaceAll("\\", "/"),
-        confirmation_seed_state: "pending-private-escrow-unavailable",
-        held_out_seed_state: "pending-private-escrow-unavailable",
-        measured_energy_present: false,
-        claim_eligible: false,
-        scientific_result: false,
-      };
+        expectedWorkUnits: units.length,
+        ledgerSummary: ledger.summary(),
+        rawPath,
+        checkpointPath,
+      });
       if (run.ledger.completed_work_units !== units.length) throw new Error("Fixture 019 run is incomplete.");
       await writeStableJson(path.join(directory, "run.json"), run);
       return { directory, run };
-    });
+    }, { stderrSink });
   } finally {
     await lock.release();
   }
@@ -1703,7 +1812,8 @@ function t01ScientificEligibility(contrasts, records) {
   };
 }
 
-async function computeT02AnalysisSummary(analysisDirectory, run, raw, inputs, scratchRunDirectory = null) {
+async function computeT02AnalysisSummary(analysisDirectory, run, raw, inputs, options = {}) {
+  const { scratchRunDirectory = null, stderrSink = process.stderr } = options;
   const base = raw.records.filter((record) => record.cell === "base");
   const contrasts = base.map((record) => (
     0.8 * record.arms["one-pass"].forecast_loss - record.arms["full-fixed-point"].forecast_loss
@@ -1714,7 +1824,7 @@ async function computeT02AnalysisSummary(analysisDirectory, run, raw, inputs, sc
     run,
     contrasts,
     scratchRunDirectory,
-  }));
+  }), { stderrSink });
   const checks = analysisChecks(run, raw);
   return {
     schema: 1,
@@ -1751,7 +1861,8 @@ async function computeT02AnalysisSummary(analysisDirectory, run, raw, inputs, sc
   };
 }
 
-async function computeT01AnalysisSummary(analysisDirectory, run, raw, inputs, scratchRunDirectory = null) {
+async function computeT01AnalysisSummary(analysisDirectory, run, raw, inputs, options = {}) {
+  const { scratchRunDirectory = null, stderrSink = process.stderr } = options;
   const ordered = [...raw.records].sort((left, right) => left.replicate - right.replicate);
   const contrasts = ordered.map((record) => (
     0.9 * record.portfolios.concentrated["mean-variance"].scalar_loss
@@ -1763,7 +1874,7 @@ async function computeT01AnalysisSummary(analysisDirectory, run, raw, inputs, sc
     run,
     contrasts,
     scratchRunDirectory,
-  }));
+  }), { stderrSink });
   const checks = t01AnalysisChecks(run, raw);
   return {
     schema: 1,
@@ -1807,32 +1918,49 @@ async function recomputeAnalysisInDirectory(
   directory,
   analysisDirectory,
   executionIdentity = {},
-  { scratchRunDirectory = null } = {},
+  { scratchRunDirectory = null, stderrSink = process.stderr } = {},
 ) {
+  assertStderrSink(stderrSink);
   const { run, raw, inputs, track } = await loadVerifiedRun(directory, executionIdentity);
+  const computeOptions = { scratchRunDirectory, stderrSink };
   if (track.cli === "fm-t01") {
-    return computeT01AnalysisSummary(analysisDirectory, run, raw, inputs, scratchRunDirectory);
+    return computeT01AnalysisSummary(analysisDirectory, run, raw, inputs, computeOptions);
   }
-  return computeT02AnalysisSummary(analysisDirectory, run, raw, inputs, scratchRunDirectory);
+  return computeT02AnalysisSummary(analysisDirectory, run, raw, inputs, computeOptions);
 }
 
 // computeFixture019Analysis returns diagnostics recomputed from a verified complete run and
 // matching worker runtime, preserving the prohibition on scientific and energy claims.
-export async function computeFixture019Analysis(output, executionIdentity = {}) {
+export async function computeFixture019Analysis(output, options = {}) {
+  const { stderrSink = process.stderr, ...executionIdentity } = options;
+  assertStderrSink(stderrSink);
   const directory = outputDirectory(output);
-  return recomputeAnalysisInDirectory(directory, path.join(directory, "analysis"), executionIdentity);
+  return recomputeAnalysisInDirectory(directory, path.join(directory, "analysis"), executionIdentity, {
+    stderrSink,
+  });
 }
 
-export async function analyzeFixture019(output, executionIdentity = {}) {
+export async function analyzeFixture019(output, options = {}) {
+  const { stderrSink = process.stderr, ...executionIdentity } = options;
+  assertStderrSink(stderrSink);
   const directory = outputDirectory(output);
-  const summary = await computeFixture019Analysis(directory, executionIdentity);
-  const analysisDirectory = path.join(directory, "analysis");
-  await assertSafeOutputPath(analysisDirectory);
-  await mkdir(analysisDirectory, { recursive: true });
-  await assertSafeOutputPath(analysisDirectory, { requireExisting: true });
-  await writeStableJson(path.join(analysisDirectory, "summary.json"), summary);
-  if (summary.decision !== "diagnostic-pass") throw new Error("Fixture 019 diagnostic checks failed.");
-  return summary;
+  await assertSafeOutputPath(directory, { requireExisting: true });
+  const lock = await acquireLock(directory, "fixture-019");
+  try {
+    const summary = await computeFixture019Analysis(directory, {
+      ...executionIdentity,
+      stderrSink,
+    });
+    const analysisDirectory = path.join(directory, "analysis");
+    await assertSafeOutputPath(analysisDirectory);
+    await mkdir(analysisDirectory, { recursive: true });
+    await assertSafeOutputPath(analysisDirectory, { requireExisting: true });
+    await writeStableJson(path.join(analysisDirectory, "summary.json"), summary);
+    if (summary.decision !== "diagnostic-pass") throw new Error("Fixture 019 diagnostic checks failed.");
+    return summary;
+  } finally {
+    await lock.release();
+  }
 }
 
 async function assertStoredRunAndAnalysisFiles(directory) {
@@ -1935,10 +2063,12 @@ export async function validateFixture019(output, options = {}) {
     scratchDirectory,
     readStoredFile = readFile,
     createTempDir = mkdtemp,
+    stderrSink = process.stderr,
     ...executionIdentity
   } = options;
   assertWorkerHook("readStoredFile", readStoredFile);
   assertWorkerHook("createTempDir", createTempDir);
+  assertStderrSink(stderrSink);
   const directory = outputDirectory(output);
   await assertSafeOutputPath(directory, { requireExisting: true });
   await assertStoredRunAndAnalysisFiles(directory);
@@ -1950,6 +2080,7 @@ export async function validateFixture019(output, options = {}) {
   try {
     const expected = await recomputeAnalysisInDirectory(directory, tempAnalysisDir, executionIdentity, {
       scratchRunDirectory: directory,
+      stderrSink,
     });
     const stored = await loadJson(path.join(directory, "analysis", "summary.json"), readStoredFile);
     if (canonicalize(expected) !== canonicalize(stored)) {
@@ -1969,10 +2100,17 @@ export async function validateFixture019(output, options = {}) {
 
 // prepareFixture019 validates profile inputs and the worker runtime, returning environment
 // and work-count readiness metadata without granting claim eligibility.
-export async function prepareFixture019(profile, { protocol = "fm-t02" } = {}) {
+export async function prepareFixture019(
+  profile,
+  { protocol = "fm-t02", stderrSink = process.stderr } = {},
+) {
+  assertStderrSink(stderrSink);
   const track = resolveProtocol(protocol);
   const inputs = await loadInputs(profile, track);
-  const environment = await withPythonWorker((worker) => verifyWorkerEnvironment(inputs, worker));
+  const environment = await withPythonWorker(
+    (worker) => verifyWorkerEnvironment(inputs, worker),
+    { stderrSink },
+  );
   return {
     prepared: true,
     artifact: "fixture-019",
@@ -1991,7 +2129,7 @@ async function runMainAction(
   options,
   executionEnvironment,
   executionRuntime,
-  readStoredFile,
+  { readStoredFile, stderrSink },
 ) {
   const executionIdentity = {
     executionEnvironment,
@@ -1999,7 +2137,11 @@ async function runMainAction(
     ...(options.protocol !== undefined ? { protocol: options.protocol } : {}),
   };
   if (action === "prepare") {
-    console.log(JSON.stringify(await prepareFixture019(options.profile, { protocol: options.protocol }), null, 2));
+    const prepared = await prepareFixture019(options.profile, {
+      protocol: options.protocol,
+      stderrSink,
+    });
+    console.log(JSON.stringify(prepared, null, 2));
     return;
   }
   if (action === "smoke" || action === "run") {
@@ -2010,18 +2152,23 @@ async function runMainAction(
       resume: options.resume === "true",
       executionEnvironment,
       executionRuntime,
+      stderrSink,
     });
     const relativeOutput = path.relative(repositoryRoot, result.directory).replaceAll("\\", "/");
     console.log(JSON.stringify({ output: relativeOutput, run: result.run }, null, 2));
     return;
   }
   if (action === "analyze") {
-    console.log(JSON.stringify(await analyzeFixture019(options.output, executionIdentity), null, 2));
+    console.log(JSON.stringify(await analyzeFixture019(options.output, {
+      ...executionIdentity,
+      stderrSink,
+    }), null, 2));
     return;
   }
   const validateOptions = {
     ...executionIdentity,
     readStoredFile,
+    stderrSink,
     ...(options.scratch === undefined ? {} : { scratchDirectory: options.scratch }),
   };
   console.log(JSON.stringify(await validateFixture019(options.output, validateOptions), null, 2));
@@ -2063,10 +2210,12 @@ function installCliSignalListeners(executionRuntime, recordSignal) {
 function resolveMainHooks({
   reRaiseSignal = defaultReRaiseSignal,
   readStoredFile = readFile,
+  stderrSink = process.stderr,
 } = {}) {
   assertWorkerHook("reRaiseSignal", reRaiseSignal);
   assertWorkerHook("readStoredFile", readStoredFile);
-  return { reRaiseSignal, readStoredFile };
+  assertStderrSink(stderrSink);
+  return { reRaiseSignal, readStoredFile, stderrSink };
 }
 
 export async function main(
@@ -2075,7 +2224,7 @@ export async function main(
   executionRuntime = process,
   hooks = {},
 ) {
-  const { reRaiseSignal, readStoredFile } = resolveMainHooks(hooks);
+  const { reRaiseSignal, readStoredFile, stderrSink } = resolveMainHooks(hooks);
   const { action, options } = parseOptions(argv);
   assertExperimentExecutionEnvironment({
     artifact: "fixture-019",
@@ -2086,7 +2235,10 @@ export async function main(
   try {
     await cliSignalStorage.run(
       cliSignalStore,
-      () => runMainAction(action, options, executionEnvironment, executionRuntime, readStoredFile),
+      () => runMainAction(action, options, executionEnvironment, executionRuntime, {
+        readStoredFile,
+        stderrSink,
+      }),
     );
   } finally {
     removeCliSignalListeners(executionRuntime, signalListeners);
