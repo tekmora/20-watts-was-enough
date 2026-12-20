@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { canonicalize, openCheckpointLedger, sha256Hex } from "../lib/checkpoint-ledger.mjs";
@@ -31,6 +32,17 @@ const {
 } = runnerModule;
 const fixtureRoot = path.dirname(fileURLToPath(import.meta.url));
 const root = process.cwd();
+
+
+// restoreWritable gives a test directory back its write bit before cleanup; a directory
+// that is already gone needs nothing, and any other failure is reported.
+async function restoreWritable(directory) {
+  try {
+    await chmod(directory, 0o755);
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+  }
+}
 
 test("smoke execution covers all mandatory FM-T02 cells while private seed packs remain unavailable", async () => {
   const fixture = await temporaryOutput("f019-runner-");
@@ -481,6 +493,214 @@ test("fresh run writes initial checkpoint before first append and resume refuses
     ));
     await assertPartialResumeIdentityRules(partialOutput, partialRelative, initialCheckpointText);
   } finally {
+    await cleanup(fixture);
+  }
+});
+
+function isRootUser() {
+  return typeof process.geteuid === "function" && process.geteuid() === 0;
+}
+
+function readOnlyParentSkipReason() {
+  if (process.platform === "win32") return "POSIX directory mode 0o555 semantics";
+  if (isRootUser()) return "root bypasses 0o555 directory write permission";
+  return false;
+}
+
+async function readPidFromFileWithinDeadline(pidFile) {
+  const maxSteps = 100;
+  for (let step = 0; step < maxSteps; step += 1) {
+    try {
+      const parsed = Number((await readFile(pidFile, "utf8")).trim());
+      if (Number.isInteger(parsed) && parsed > 1) return parsed;
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+    }
+    await delay(50);
+  }
+  throw new Error(`timed out waiting for pid file ${pidFile}`);
+}
+
+async function waitForProcessEsrch(pid) {
+  const maxSteps = 100;
+  for (let step = 0; step < maxSteps; step += 1) {
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      if (error?.code === "ESRCH") return;
+      throw error;
+    }
+    await delay(50);
+  }
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+}
+
+async function runMainCapturingJson(argv) {
+  const lines = [];
+  const previousLog = console.log;
+  console.log = (...values) => { lines.push(values.join(" ")); };
+  try {
+    await main(argv);
+  } finally {
+    console.log = previousLog;
+  }
+  return JSON.parse(lines.join("\n"));
+}
+
+test("PythonWorker kills wrapper command process group so sleeping descendant exits within 5 s", {
+  skip: process.platform === "win32" ? "POSIX process-group kill test uses sh wrapper" : false,
+}, async () => {
+  const fixture = await temporaryOutput("f019-worker-group-");
+  const pidFile = path.join(fixture.parent, "descendant.pid");
+  const pidTmpFile = path.join(fixture.parent, "descendant.pid.tmp");
+  const worker = new runnerModule.PythonWorker({
+    command: "sh",
+    args: [
+      "-c",
+      'sleep 600 & printf "%s\\n" "$!" > "$1" && mv "$1" "$2" && wait',
+      "f019-sh-wrapper",
+      pidTmpFile,
+      pidFile,
+    ],
+    requestTimeoutMs: 150,
+  });
+  let descendantPid = null;
+  try {
+    descendantPid = await readPidFromFileWithinDeadline(pidFile);
+    assert.notEqual(descendantPid, worker.child.pid);
+    assert.doesNotThrow(() => process.kill(descendantPid, 0));
+    await assert.rejects(
+      () => worker.request({ action: "environment" }),
+      /timed out after 150 ms/u,
+    );
+    await waitForProcessEsrch(descendantPid);
+    assertProcessGone(descendantPid);
+    assertProcessGone(worker.child.pid);
+  } finally {
+    killPidIfAlive(worker.child.pid);
+    killPidIfAlive(descendantPid);
+    await cleanup(fixture);
+  }
+});
+
+test("validateFixture019 passes with default scratch when run parent directory is read-only", {
+  skip: readOnlyParentSkipReason(),
+}, async () => {
+  const fixture = await temporaryOutput("f019-validate-ro-parent-");
+  const relative = path.relative(root, fixture.output);
+  try {
+    await executeFixture019({ profile: "smoke", output: relative, resume: false });
+    await analyzeFixture019(relative);
+    await chmod(fixture.parent, 0o555);
+    assert.deepEqual(await validateFixture019(relative), {
+      valid: true,
+      decision: "diagnostic-pass",
+      claim_eligible: false,
+      scientific_result: false,
+    });
+    const cliValidated = await runMainCapturingJson(["node", "runner.mjs", "validate", "--output", relative]);
+    assert.equal(cliValidated.valid, true);
+  } finally {
+    await restoreWritable(fixture.parent);
+    await cleanup(fixture);
+  }
+});
+
+async function assertScratchTargetRejections(fixture, relative) {
+  const { parent, output } = fixture;
+  const realScratch = path.join(parent, "real-scratch");
+  const linkToScratch = path.join(parent, "link-to-scratch");
+  const linkToRun = path.join(parent, "link-to-run");
+  const fileScratch = path.join(parent, "not-a-dir.txt");
+  await mkdir(realScratch);
+  await writeFile(fileScratch, "x", "utf8");
+  await symlink(realScratch, linkToScratch);
+  await symlink(output, linkToRun);
+  const insideCases = [
+    output,
+    path.join(output, "analysis"),
+    path.join(output, "uncreated-scratch"),
+    path.join(linkToRun, "analysis"),
+  ];
+  for (const inside of insideCases) {
+    await assert.rejects(
+      () => validateFixture019(relative, { scratchDirectory: inside }),
+      /remain outside the run/u,
+    );
+  }
+  await assert.rejects(() => validateFixture019(relative, { scratchDirectory: linkToScratch }), /symbolic-link/u);
+  await assert.rejects(() => validateFixture019(relative, { scratchDirectory: fileScratch }), /must be a directory/u);
+  await assert.rejects(() => validateFixture019(relative, { scratchDirectory: path.join(parent, "missing") }), /does not exist/u);
+  await assert.rejects(() => validateFixture019(relative, { scratchDirectory: "" }), /non-empty path/u);
+  await assert.rejects(
+    () => main(["node", "runner.mjs", "analyze", "--output", relative, "--scratch", realScratch]),
+    /analyze does not accept --scratch/u,
+  );
+  await assert.rejects(
+    () => main(["node", "runner.mjs", "validate", "--output", relative, "--scratch", path.join(relative, "analysis")]),
+    /remain outside the run/u,
+  );
+}
+
+test("validateFixture019 checks stored files before scratch and refuses scratch inside run or invalid targets", async () => {
+  const fixture = await temporaryOutput("f019-validate-scratch-refusal-");
+  const relative = path.relative(root, fixture.output);
+  const summaryPath = path.join(fixture.output, "analysis", "summary.json");
+  const movedSummary = path.join(fixture.parent, "summary.json.bak");
+  const untouchedScratch = path.join(fixture.parent, "untouched-scratch");
+  const sentinelDate = new Date(Date.UTC(2020, 0, 1));
+  try {
+    await executeFixture019({ profile: "smoke", output: relative, resume: false });
+    await analyzeFixture019(relative);
+    await mkdir(untouchedScratch);
+    if (!readOnlyParentSkipReason()) await chmod(untouchedScratch, 0o555);
+    await utimes(untouchedScratch, sentinelDate, sentinelDate);
+    await rename(summaryPath, movedSummary);
+    await assert.rejects(() => validateFixture019(relative, { scratchDirectory: untouchedScratch }), /ENOENT|missing/u);
+    assert.equal((await stat(untouchedScratch)).mtimeMs, sentinelDate.getTime());
+    await rename(movedSummary, summaryPath);
+    await assertScratchTargetRejections(fixture, relative);
+  } finally {
+    await restoreWritable(untouchedScratch);
+    await cleanup(fixture);
+  }
+});
+
+test("validateFixture019 uses explicit scratch elsewhere via option and CLI --scratch and leaves it empty", async () => {
+  const fixture = await temporaryOutput("f019-validate-explicit-scratch-");
+  const relative = path.relative(root, fixture.output);
+  const explicitScratch = path.join(fixture.parent, "explicit-scratch");
+  const sentinelDate = new Date(Date.UTC(2020, 0, 1));
+  try {
+    await executeFixture019({ profile: "smoke", output: relative, resume: false });
+    await analyzeFixture019(relative);
+    await mkdir(explicitScratch);
+    if (!readOnlyParentSkipReason()) {
+      await chmod(explicitScratch, 0o555);
+      await assert.rejects(() => validateFixture019(relative, { scratchDirectory: explicitScratch }), { code: "EACCES" });
+      await chmod(explicitScratch, 0o755);
+    }
+    await utimes(explicitScratch, sentinelDate, sentinelDate);
+    const direct = await validateFixture019(relative, { scratchDirectory: explicitScratch });
+    assert.equal(direct.valid, true);
+    assert.ok((await stat(explicitScratch)).mtimeMs > sentinelDate.getTime());
+    assert.deepEqual(await readdir(explicitScratch), []);
+
+    await utimes(explicitScratch, sentinelDate, sentinelDate);
+    const viaCli = await runMainCapturingJson([
+      "node",
+      "runner.mjs",
+      "validate",
+      "--output",
+      relative,
+      "--scratch",
+      explicitScratch,
+    ]);
+    assert.equal(viaCli.valid, true);
+    assert.ok((await stat(explicitScratch)).mtimeMs > sentinelDate.getTime());
+    assert.deepEqual(await readdir(explicitScratch), []);
+  } finally {
+    await restoreWritable(explicitScratch);
     await cleanup(fixture);
   }
 });

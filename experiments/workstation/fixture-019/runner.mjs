@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { spawn, spawnSync } from "node:child_process";
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { performance } from "node:perf_hooks";
 import { exactKeys } from "../lib/exact-keys.mjs";
 import { acquireLock } from "../lib/output-lock.mjs";
@@ -266,16 +266,36 @@ function assertProvisionTimeout(name, value) {
   }
 }
 
-// killProvisionProcessGroup sends SIGKILL to a POSIX provisioning step's process group,
+function isKillablePid(pid) {
+  return Number.isInteger(pid) && pid > 1;
+}
+
+// killProvisionProcessGroup sends SIGKILL to a POSIX child's process group,
 // ignoring ESRCH when the group already exited.
 function killProvisionProcessGroup(pid) {
   // POSIX kill(-1) signals every user process; a spawned child pid is always above 1.
-  if (process.platform === "win32" || !Number.isInteger(pid) || pid <= 1) return;
+  if (process.platform === "win32" || !isKillablePid(pid)) return;
   try {
     process.kill(-pid, "SIGKILL");
   } catch (error) {
     if (error?.code !== "ESRCH") throw error;
   }
+}
+
+// killWindowsProcessTree terminates pid and its descendants on Windows via taskkill,
+// ignoring exit code 128 when the process already exited.
+function killWindowsProcessTree(pid) {
+  if (process.platform !== "win32" || !isKillablePid(pid)) return;
+  const result = spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
+    encoding: "utf8",
+    timeout: 10000,
+    killSignal: "SIGKILL",
+    windowsHide: true,
+  });
+  if (result.error) throw result.error;
+  if (result.status === 0 || result.status === 128) return;
+  const detail = typeof result.stderr === "string" ? result.stderr.trim() : "";
+  throw new Error(`taskkill /PID ${pid} /T /F exited ${String(result.status)}: ${detail}`);
 }
 
 // runProvisionStep executes one provisioning command in its own POSIX process group, kills
@@ -482,7 +502,7 @@ function isInside(root, target) {
 
 function parseOptionPairs(argv) {
   if ((argv.length - 3) % 2 !== 0) throw new Error("Options require explicit --name value pairs.");
-  const allowedKeys = new Set(["protocol", "profile", "output", "resume"]);
+  const allowedKeys = new Set(["protocol", "profile", "output", "resume", "scratch"]);
   const options = {};
   for (let index = 3; index < argv.length; index += 2) {
     const token = argv[index];
@@ -521,6 +541,12 @@ function assertOutputAndResumeRules(action, options) {
   }
 }
 
+function assertScratchOptionRules(action, options) {
+  if (action !== "validate" && options.scratch !== undefined) {
+    throw new Error(`${action} does not accept --scratch.`);
+  }
+}
+
 function parseOptions(argv) {
   const action = argv[2];
   if (!new Set(["prepare", "smoke", "run", "analyze", "validate"]).has(action)) {
@@ -532,6 +558,7 @@ function parseOptions(argv) {
   }
   assertProfileOptionRules(action, options);
   assertOutputAndResumeRules(action, options);
+  assertScratchOptionRules(action, options);
   if (action === "smoke" && options.profile !== "smoke") throw new Error("smoke requires --profile smoke.");
   if (action === "run" && options.profile !== "development") throw new Error("run requires --profile development.");
   return { action, options };
@@ -710,6 +737,7 @@ export class PythonWorker {
       cwd: fixtureRoot,
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
+      detached: process.platform !== "win32",
     });
     this.spawnError = null;
     this.stdinError = null;
@@ -784,19 +812,19 @@ export class PythonWorker {
     }
   }
 
+  #killProcessTree() {
+    if (this.spawnError) return;
+    killProvisionProcessGroup(this.child.pid);
+    killWindowsProcessTree(this.child.pid);
+  }
+
   async #failProtocol(detail, cause) {
     this.forceKilled = true;
     this.lines.close();
     this.child.stdin.destroy();
     this.child.stdout.destroy();
     this.child.stderr.destroy();
-    if (this.child.exitCode === null && this.child.signalCode === null && !this.spawnError) {
-      try {
-        this.child.kill("SIGKILL");
-      } catch (killError) {
-        if (killError?.code !== "ESRCH") throw killError;
-      }
-    }
+    this.#killProcessTree();
     const exitOutcome = await raceDeadline(this.completion, this.killExitTimeoutMs);
     const exitNote = exitOutcome.timedOut
       ? `; pid ${String(this.child.pid)} did not exit within ${this.killExitTimeoutMs} ms after SIGKILL`
@@ -1215,19 +1243,85 @@ const RESAMPLE_FILENAMES = Object.freeze([
   "primary-bootstrap-indices.u32le",
 ]);
 
+async function lstatExistingScratch(scratchPath) {
+  try {
+    return await lstat(scratchPath);
+  } catch (error) {
+    if (error?.code === "ENOENT") {
+      throw new Error("Fixture 019 scratch directory does not exist.", { cause: error });
+    }
+    throw error;
+  }
+}
+
+async function assertSafeScratchDirectory(scratchPath, runDirectory) {
+  if (isInside(runDirectory, scratchPath)) {
+    throw new Error("Fixture 019 temporary validation directory must remain outside the run.");
+  }
+  const information = await lstatExistingScratch(scratchPath);
+  if (information.isSymbolicLink()) {
+    throw new Error("Fixture 019 scratch directory refuses symbolic-link or reparse-point traversal.");
+  }
+  if (!information.isDirectory()) {
+    throw new Error("Fixture 019 scratch path must be a directory.");
+  }
+  const [runReal, scratchReal] = await Promise.all([realpath(runDirectory), realpath(scratchPath)]);
+  if (isInside(runReal, scratchReal)) {
+    throw new Error("Fixture 019 temporary validation directory must remain outside the run.");
+  }
+}
+
+async function assertRegularScratchFile(file, scratchRoot, { allowMissing = false } = {}) {
+  try {
+    const information = await lstat(file);
+    if (information.isSymbolicLink() || !information.isFile()) {
+      throw new Error(`Fixture 019 refuses non-regular scratch file ${path.basename(file)}.`);
+    }
+    const [rootReal, fileReal] = await Promise.all([realpath(scratchRoot), realpath(file)]);
+    if (!isInside(rootReal, fileReal)) {
+      throw new Error(`Fixture 019 scratch file ${path.basename(file)} resolves outside scratch.`);
+    }
+  } catch (error) {
+    if (allowMissing && error?.code === "ENOENT") return;
+    throw error;
+  }
+}
+
+async function prepareAnalysisResampleDirectory(analysisDirectory, scratchRunDirectory) {
+  const resampleDirectory = path.join(analysisDirectory, "resamples");
+  if (scratchRunDirectory === null) {
+    await assertSafeOutputPath(analysisDirectory);
+    await mkdir(resampleDirectory, { recursive: true });
+    await assertSafeOutputPath(resampleDirectory, { requireExisting: true });
+    return resampleDirectory;
+  }
+  await assertSafeScratchDirectory(analysisDirectory, scratchRunDirectory);
+  await mkdir(resampleDirectory, { recursive: true });
+  await assertSafeScratchDirectory(resampleDirectory, scratchRunDirectory);
+  return resampleDirectory;
+}
+
+async function assertAnalysisResampleFiles(resampleFiles, analysisDirectory, scratchRunDirectory, options = {}) {
+  if (scratchRunDirectory === null) {
+    await Promise.all(resampleFiles.map((file) => assertRegularOutputFile(file, options)));
+    return;
+  }
+  await Promise.all(resampleFiles.map((file) => assertRegularScratchFile(file, analysisDirectory, options)));
+}
+
 // analyzeContrasts runs the worker's resampling analysis on the primary contrasts after
 // checking that the worker environment still equals the frozen run environment.
-async function analyzeContrasts(worker, { analysisDirectory, inputs, run, contrasts }) {
+async function analyzeContrasts(
+  worker,
+  { analysisDirectory, inputs, run, contrasts, scratchRunDirectory = null },
+) {
   const currentEnvironment = await verifyWorkerEnvironment(inputs, worker);
   if (canonicalize(currentEnvironment) !== canonicalize(run.environment)) {
     throw new Error("Fixture 019 current worker environment differs from the frozen run environment.");
   }
-  const resampleDirectory = path.join(analysisDirectory, "resamples");
-  await assertSafeOutputPath(analysisDirectory);
-  await mkdir(resampleDirectory, { recursive: true });
-  await assertSafeOutputPath(resampleDirectory, { requireExisting: true });
+  const resampleDirectory = await prepareAnalysisResampleDirectory(analysisDirectory, scratchRunDirectory);
   const resampleFiles = RESAMPLE_FILENAMES.map((name) => path.join(resampleDirectory, name));
-  await Promise.all(resampleFiles.map((file) => assertRegularOutputFile(file, { allowMissing: true })));
+  await assertAnalysisResampleFiles(resampleFiles, analysisDirectory, scratchRunDirectory, { allowMissing: true });
   const statistical = await worker.request({
     action: "analyze",
     protocol: inputs.track.analysisProtocol,
@@ -1236,7 +1330,7 @@ async function analyzeContrasts(worker, { analysisDirectory, inputs, run, contra
     label: `${run.profile}-diagnostic`,
     persist_directory: resampleDirectory,
   });
-  await Promise.all(resampleFiles.map((file) => assertRegularOutputFile(file)));
+  await assertAnalysisResampleFiles(resampleFiles, analysisDirectory, scratchRunDirectory);
   return statistical;
 }
 
@@ -1361,7 +1455,7 @@ function t01ScientificEligibility(contrasts, records) {
   };
 }
 
-async function computeT02AnalysisSummary(analysisDirectory, run, raw, inputs) {
+async function computeT02AnalysisSummary(analysisDirectory, run, raw, inputs, scratchRunDirectory = null) {
   const base = raw.records.filter((record) => record.cell === "base");
   const contrasts = base.map((record) => (
     0.8 * record.arms["one-pass"].forecast_loss - record.arms["full-fixed-point"].forecast_loss
@@ -1371,6 +1465,7 @@ async function computeT02AnalysisSummary(analysisDirectory, run, raw, inputs) {
     inputs,
     run,
     contrasts,
+    scratchRunDirectory,
   }));
   const checks = analysisChecks(run, raw);
   return {
@@ -1408,7 +1503,7 @@ async function computeT02AnalysisSummary(analysisDirectory, run, raw, inputs) {
   };
 }
 
-async function computeT01AnalysisSummary(analysisDirectory, run, raw, inputs) {
+async function computeT01AnalysisSummary(analysisDirectory, run, raw, inputs, scratchRunDirectory = null) {
   const ordered = [...raw.records].sort((left, right) => left.replicate - right.replicate);
   const contrasts = ordered.map((record) => (
     0.9 * record.portfolios.concentrated["mean-variance"].scalar_loss
@@ -1419,6 +1514,7 @@ async function computeT01AnalysisSummary(analysisDirectory, run, raw, inputs) {
     inputs,
     run,
     contrasts,
+    scratchRunDirectory,
   }));
   const checks = t01AnalysisChecks(run, raw);
   return {
@@ -1459,12 +1555,17 @@ async function computeT01AnalysisSummary(analysisDirectory, run, raw, inputs) {
   };
 }
 
-async function recomputeAnalysisInDirectory(directory, analysisDirectory, executionIdentity = {}) {
+async function recomputeAnalysisInDirectory(
+  directory,
+  analysisDirectory,
+  executionIdentity = {},
+  { scratchRunDirectory = null } = {},
+) {
   const { run, raw, inputs, track } = await loadVerifiedRun(directory, executionIdentity);
   if (track.cli === "fm-t01") {
-    return computeT01AnalysisSummary(analysisDirectory, run, raw, inputs);
+    return computeT01AnalysisSummary(analysisDirectory, run, raw, inputs, scratchRunDirectory);
   }
-  return computeT02AnalysisSummary(analysisDirectory, run, raw, inputs);
+  return computeT02AnalysisSummary(analysisDirectory, run, raw, inputs, scratchRunDirectory);
 }
 
 // computeFixture019Analysis returns diagnostics recomputed from a verified complete run and
@@ -1524,19 +1625,46 @@ async function assertResampleDigestsMatch(storedResampleDir, recomputedResampleD
   }
 }
 
-export async function validateFixture019(output, executionIdentity = {}) {
-  const directory = outputDirectory(output);
-  await assertSafeOutputPath(directory, { requireExisting: true });
-  const parentDirectory = path.dirname(directory);
-  await assertSafeOutputPath(parentDirectory, { requireExisting: true });
-  const tempAnalysisDir = await mkdtemp(path.join(parentDirectory, "fixture-019-validate-"));
-  try {
-    await assertSafeOutputPath(tempAnalysisDir, { requireExisting: true });
-    if (isInside(directory, tempAnalysisDir)) {
+async function resolveValidationScratchBase(runDirectory, scratchDirectory) {
+  if (scratchDirectory === undefined) {
+    const systemTmp = path.resolve(tmpdir());
+    if (isInside(runDirectory, systemTmp)) {
       throw new Error("Fixture 019 temporary validation directory must remain outside the run.");
     }
-    const expected = await recomputeAnalysisInDirectory(directory, tempAnalysisDir, executionIdentity);
-    await assertStoredRunAndAnalysisFiles(directory);
+    const resolvedTmp = await realpath(systemTmp);
+    await assertSafeScratchDirectory(resolvedTmp, runDirectory);
+    return resolvedTmp;
+  }
+  if (typeof scratchDirectory !== "string" || scratchDirectory === "") {
+    throw new Error("Fixture 019 scratch directory must be a non-empty path.");
+  }
+  const resolvedScratch = path.resolve(scratchDirectory);
+  await assertSafeScratchDirectory(resolvedScratch, runDirectory);
+  return resolvedScratch;
+}
+
+async function createValidationScratchDirectory(runDirectory, scratchDirectory) {
+  const baseDirectory = await resolveValidationScratchBase(runDirectory, scratchDirectory);
+  const created = await mkdtemp(path.join(baseDirectory, "fixture-019-validate-"));
+  try {
+    await assertSafeScratchDirectory(created, runDirectory);
+    return created;
+  } catch (error) {
+    await rm(created, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+export async function validateFixture019(output, options = {}) {
+  const { scratchDirectory, ...executionIdentity } = options;
+  const directory = outputDirectory(output);
+  await assertSafeOutputPath(directory, { requireExisting: true });
+  await assertStoredRunAndAnalysisFiles(directory);
+  const tempAnalysisDir = await createValidationScratchDirectory(directory, scratchDirectory);
+  try {
+    const expected = await recomputeAnalysisInDirectory(directory, tempAnalysisDir, executionIdentity, {
+      scratchRunDirectory: directory,
+    });
     const stored = await loadJson(path.join(directory, "analysis", "summary.json"));
     if (canonicalize(expected) !== canonicalize(stored)) {
       throw new Error("Fixture 019 stored analysis is not reproducible.");
@@ -1606,7 +1734,10 @@ export async function main(
     console.log(JSON.stringify(await analyzeFixture019(options.output, executionIdentity), null, 2));
     return;
   }
-  console.log(JSON.stringify(await validateFixture019(options.output, executionIdentity), null, 2));
+  const validateOptions = options.scratch === undefined
+    ? executionIdentity
+    : { ...executionIdentity, scratchDirectory: options.scratch };
+  console.log(JSON.stringify(await validateFixture019(options.output, validateOptions), null, 2));
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

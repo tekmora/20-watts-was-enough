@@ -51,6 +51,10 @@ npm run workstation:fixture-019 -- analyze --output experiments/workstation/runs
 npm run workstation:fixture-019 -- validate --output experiments/workstation/runs/fixture-019-smoke
 ```
 
+Validation creates its temporary recompute directory in the operating system's
+temporary directory by default; pass `--scratch <dir>` to `validate` to use
+another existing non-symlink directory outside the run.
+
 The runner and the fixture tests spawn `python` from `PATH`. Set
 `TWENTYW_FIXTURE_019_PYTHON` to an absolute interpreter path to use another
 one; a relative path is refused. The bounded workstation suite behind
