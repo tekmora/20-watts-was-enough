@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { openCheckpointLedger } from "../lib/checkpoint-ledger.mjs";
+import { fixture019ScientificPayload, fixture019WorkKey } from "./contract.mjs";
 import {
   analyzeFixture019,
   executeFixture019,
@@ -11,6 +13,7 @@ import {
   prepareFixture019,
   validateFixture019,
 } from "./runner.mjs";
+import { fixture019T01ScientificPayload, fixture019T01WorkKey } from "./t01-contract.mjs";
 import {
   assertReleaseExecutionRequiresDigest,
   cleanupSymlinkFixture,
@@ -196,5 +199,70 @@ test("confirmation and held-out records are explicitly pending and contain no pu
     assert.equal(document.escrow_sha256, null);
     assert.equal(Object.keys(document).some((key) => /derivation/i.test(key)), false);
     assert.match(document.note, /Public label-derived seeds are ineligible/);
+  }
+});
+
+async function writeStaleCheckpointForLastAppend(output, fullCheckpoint, rawLines, protocol) {
+  const rawPath = path.join(output, "raw-events.jsonl");
+  const checkpointPath = path.join(output, "checkpoint.json");
+  await writeFile(rawPath, `${rawLines.slice(0, -1).join("\n")}\n`);
+  await rm(checkpointPath, { force: true });
+  const staleLedger = await openCheckpointLedger({
+    artifact: fullCheckpoint.artifact,
+    ledgerFormat: fullCheckpoint.ledger_format,
+    rawPath,
+    checkpointPath,
+    runIdentity: fullCheckpoint.run_identity,
+    scientificPayload: protocol === "fm-t01" ? fixture019T01ScientificPayload : fixture019ScientificPayload,
+    workKey: protocol === "fm-t01" ? fixture019T01WorkKey : fixture019WorkKey,
+  });
+  await staleLedger.saveCheckpoint();
+  await writeFile(rawPath, `${rawLines.join("\n")}\n`);
+}
+
+async function assertTrackResumeRefreshesCheckpoint(protocol, parent) {
+  const output = path.join(parent, `run-${protocol}`);
+  const relative = path.relative(root, output);
+  const rawPath = path.join(output, "raw-events.jsonl");
+  const checkpointPath = path.join(output, "checkpoint.json");
+  const runPath = path.join(output, "run.json");
+  await executeFixture019({ protocol, profile: "smoke", output: relative, resume: false });
+  const originalRaw = await readFile(rawPath, "utf8");
+  const fullCheckpointText = await readFile(checkpointPath, "utf8");
+  const fullCheckpoint = JSON.parse(fullCheckpointText);
+
+  const beforeStat = await stat(checkpointPath, { bigint: true });
+  await executeFixture019({ protocol, profile: "smoke", output: relative, resume: true });
+  const afterStat = await stat(checkpointPath, { bigint: true });
+  assert.equal(afterStat.ino, beforeStat.ino);
+  assert.equal(afterStat.mtimeNs, beforeStat.mtimeNs);
+
+  await writeStaleCheckpointForLastAppend(output, fullCheckpoint, originalRaw.trimEnd().split("\n"), protocol);
+  await rm(runPath, { force: true });
+  const fromStale = await executeFixture019({ protocol, profile: "smoke", output: relative, resume: true });
+  assert.equal(fromStale.run.ledger.checkpoint_status, "current");
+  assert.equal(await readFile(rawPath, "utf8"), originalRaw);
+  assert.equal(await readFile(checkpointPath, "utf8"), fullCheckpointText);
+  assert.equal((await analyzeFixture019(relative)).decision, "diagnostic-pass");
+  assert.equal((await validateFixture019(relative)).valid, true);
+
+  await rm(checkpointPath, { force: true });
+  await rm(runPath, { force: true });
+  await rm(path.join(output, "analysis"), { recursive: true, force: true });
+  const fromMissing = await executeFixture019({ protocol, profile: "smoke", output: relative, resume: true });
+  assert.equal(fromMissing.run.ledger.checkpoint_status, "current");
+  assert.equal(await readFile(rawPath, "utf8"), originalRaw);
+  assert.equal(await readFile(checkpointPath, "utf8"), fullCheckpointText);
+  assert.equal((await analyzeFixture019(relative)).decision, "diagnostic-pass");
+  assert.equal((await validateFixture019(relative)).valid, true);
+}
+
+test("resume refreshes stale or missing checkpoint when no units remain and leaves current checkpoint untouched", async () => {
+  const parent = await mkdtemp(path.join(root, "tmp-f019-resume-stale-"));
+  try {
+    await assertTrackResumeRefreshesCheckpoint("fm-t02", parent);
+    await assertTrackResumeRefreshesCheckpoint("fm-t01", parent);
+  } finally {
+    await rm(parent, { recursive: true, force: true });
   }
 });

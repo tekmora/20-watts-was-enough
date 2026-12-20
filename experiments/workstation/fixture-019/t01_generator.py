@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from typing import Any
 
 import numpy as np
@@ -29,6 +30,7 @@ DEV_PARETO_ALPHA = 3.0
 DEV_PARETO_SCALE = 4.0
 WEIGHT_TOLERANCE = 1e-12
 UINT64_MAX = (1 << 64) - 1
+_ASCII_DECIMAL_SEED_RE = re.compile(r"0|[1-9][0-9]{0,19}", re.ASCII)
 GENERATED_ARRAYS_ORDER = (
     "channel_loadings",
     "weights_equal",
@@ -94,10 +96,10 @@ def protocol_seed(split: str, regime: str, replicate: int) -> int:
 
 
 def validate_seed(seed: str) -> int:
-    if not isinstance(seed, str) or not seed.isdigit() or (len(seed) > 1 and seed[0] == "0"):
+    if not isinstance(seed, str) or _ASCII_DECIMAL_SEED_RE.fullmatch(seed) is None:
         raise ValueError("FM-T01 seeds must be canonical unsigned decimal strings")
     parsed = int(seed)
-    if parsed < 0 or parsed > UINT64_MAX:
+    if parsed > UINT64_MAX:
         raise ValueError("FM-T01 seed exceeds uint64")
     return parsed
 

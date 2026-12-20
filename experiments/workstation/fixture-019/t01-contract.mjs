@@ -209,37 +209,73 @@ function assertHardGateArm(arm, terminalStatus) {
   }
 }
 
-function expectedArmDecision(arm) {
-  if (arm.abstained) return "unsafe";
-  return arm.upper_bound <= 5 ? "safe" : "unsafe";
+const SAFETY_LIMIT = 5;
+const L_MAX = 125;
+const ABSTENTION_CHARGE = 2;
+const TAIL_COUNT_FLOOR = 250;
+const RELATIVE_WIDTH_LIMIT = 0.25;
+const RELATIVE_TOLERANCE = 1e-12;
+
+function relClose(actual, expected) {
+  if (!finite(actual) || !finite(expected)) return false;
+  const scale = Math.max(Math.abs(expected), RELATIVE_TOLERANCE);
+  return Math.abs(actual - expected) <= RELATIVE_TOLERANCE * scale;
 }
 
-function validScoredAssignment(arm) {
-  if (arm.abstained) {
-    return arm.score_assignment === "abstain-unsafe-fallback-plus-charge" && arm.false_safe === false;
-  }
-  return arm.score_assignment === "ordinary";
+function requiredArmAbstention(arm) {
+  const widthLimit = RELATIVE_WIDTH_LIMIT * Math.max(Math.abs(arm.estimate), RELATIVE_TOLERANCE);
+  return arm.tail_count < TAIL_COUNT_FLOOR || arm.decision_width > widthLimit;
 }
 
-function assertOrdinaryOrAbstainedArm(arm) {
-  const checks = [
+function expectedArmDecision(arm, abstained) {
+  if (abstained) return "unsafe";
+  return arm.upper_bound <= SAFETY_LIMIT ? "safe" : "unsafe";
+}
+
+function expectedArmScalarLoss(absError, falseSafe, falseUnsafe, abstained) {
+  const penalty = Number(falseSafe) * 100 + Number(falseUnsafe) * 5;
+  const charge = Number(abstained) * ABSTENTION_CHARGE;
+  return Math.min(L_MAX, penalty + Math.min(20, absError) + charge);
+}
+
+function assertOrdinaryOrAbstainedArm(arm, truthEs099) {
+  const scalarChecks = [
+    finite(truthEs099),
     finite(arm.estimate),
     finite(arm.upper_bound),
     finite(arm.decision_width),
-    arm.decision_width >= -1e-12,
+    arm.decision_width >= -RELATIVE_TOLERANCE,
     nonnegative(arm.abs_error),
     finite(arm.scalar_loss),
     arm.scalar_loss >= 0,
-    arm.scalar_loss <= 125,
-    validScoredAssignment(arm),
-    arm.decision === expectedArmDecision(arm),
+    arm.scalar_loss <= L_MAX,
   ];
-  if (!checks.every(Boolean)) {
+  if (!scalarChecks.every(Boolean)) {
+    throw new Error("Fixture 019 FM-T01 deployable arm violates scoring or decision contract.");
+  }
+  const shouldAbstain = requiredArmAbstention(arm);
+  const decision = expectedArmDecision(arm, shouldAbstain);
+  const isSafe = decision === "safe";
+  const falseSafe = isSafe && truthEs099 > SAFETY_LIMIT;
+  const falseUnsafe = !isSafe && truthEs099 <= SAFETY_LIMIT;
+  const absError = Math.abs(arm.estimate - truthEs099);
+  const scalarLoss = expectedArmScalarLoss(absError, falseSafe, falseUnsafe, shouldAbstain);
+  const assignment = shouldAbstain ? "abstain-unsafe-fallback-plus-charge" : "ordinary";
+  const scoringChecks = [
+    arm.abstained === shouldAbstain,
+    arm.score_assignment === assignment,
+    arm.decision === decision,
+    arm.false_safe === falseSafe,
+    arm.false_unsafe === falseUnsafe,
+    relClose(arm.abs_error, absError),
+    relClose(arm.scalar_loss, scalarLoss),
+  ];
+  if (!scoringChecks.every(Boolean)) {
     throw new Error("Fixture 019 FM-T01 deployable arm violates scoring or decision contract.");
   }
 }
 
-function assertDeployableArm(arm, terminalStatus) {
+function assertDeployableArm(arm, truthEs099, terminalStatus) {
   if (!exactKeys(arm, ARM_KEYS)) throw new Error("Fixture 019 FM-T01 arm has missing or unknown fields.");
   const validFlags = Number.isInteger(arm.tail_count)
     && arm.tail_count >= 0
@@ -252,7 +288,7 @@ function assertDeployableArm(arm, terminalStatus) {
     assertHardGateArm(arm, terminalStatus);
     return;
   }
-  assertOrdinaryOrAbstainedArm(arm);
+  assertOrdinaryOrAbstainedArm(arm, truthEs099);
 }
 
 function assertT01Portfolios(portfolios, truth, terminalStatus) {
@@ -264,10 +300,11 @@ function assertT01Portfolios(portfolios, truth, terminalStatus) {
     if (!exactKeys(group, FIXTURE_019_T01_ARMS)) {
       throw new Error(`Fixture 019 FM-T01 arm registry for ${pname} is incomplete.`);
     }
+    const truthEs099 = truth[pname].es_099;
     for (const armName of FIXTURE_019_T01_DEPLOYABLE_ARMS) {
-      assertDeployableArm(group[armName], terminalStatus);
+      assertDeployableArm(group[armName], truthEs099, terminalStatus);
     }
-    assertOracleArm(group["oracle-es-099"], truth[pname].es_099);
+    assertOracleArm(group["oracle-es-099"], truthEs099);
   }
 }
 
@@ -352,7 +389,13 @@ function assertT01Integrity(record, { sequence, previousHash }) {
   if (previousHash !== null && integrity.previous_sha256 !== previousHash) {
     throw new Error("Fixture 019 FM-T01 previous hash is incorrect.");
   }
-  const expected = sha256Hex(`${integrity.previous_sha256}\n${canonicalize(fixture019T01ScientificPayload(record))}`);
+  let canonicalPayload;
+  try {
+    canonicalPayload = canonicalize(fixture019T01ScientificPayload(record));
+  } catch {
+    throw new Error("Fixture 019 FM-T01 record contains non-canonical JSON values.");
+  }
+  const expected = sha256Hex(`${integrity.previous_sha256}\n${canonicalPayload}`);
   if (integrity.record_sha256 !== expected) {
     throw new Error("Fixture 019 FM-T01 record hash is invalid.");
   }
@@ -372,12 +415,12 @@ export function assertFixture019T01Record(record, { sequence = null, previousHas
   if (!exactKeys(record, ROOT_KEYS)) {
     throw new Error("Fixture 019 FM-T01 record has missing or unknown fields.");
   }
+  assertT01Integrity(record, { sequence, previousHash });
   assertT01Identity(record);
   assertT01Parameters(record.parameters);
   assertT01Checks(record.checks, record.terminal_status);
   assertT01Truth(record.truth, record.terminal_status);
   assertT01Portfolios(record.portfolios, record.truth, record.terminal_status);
   assertT01ResourcesAndUnits(record);
-  assertT01Integrity(record, { sequence, previousHash });
   return record;
 }

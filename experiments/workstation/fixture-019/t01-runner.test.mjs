@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 
@@ -121,4 +122,74 @@ test("FM-T01 resume completes partial ledger and refuses altered raw records", a
   } finally {
     await rm(parent, { recursive: true, force: true });
   }
+});
+
+test("run source_hashes bind ../lib/exact-keys.mjs", async () => {
+  const parent = await mkdtemp(path.join(root, "tmp-f019-exact-keys-hash-"));
+  const output = path.join(parent, "run");
+  const relative = path.relative(root, output);
+  try {
+    const executed = await executeFixture019({
+      protocol: "fm-t01",
+      profile: "smoke",
+      output: relative,
+      resume: false,
+    });
+    const exactKeysPath = path.join(root, "experiments", "workstation", "lib", "exact-keys.mjs");
+    const expectedHash = createHash("sha256").update(await readFile(exactKeysPath)).digest("hex");
+    assert.equal(executed.run.source_hashes["../lib/exact-keys.mjs"], expectedHash);
+
+    const runPath = path.join(output, "run.json");
+    const run = JSON.parse(await readFile(runPath, "utf8"));
+    run.source_hashes["../lib/exact-keys.mjs"] = "0".repeat(64);
+    await writeFile(runPath, `${JSON.stringify(run, null, 2)}\n`);
+    await assert.rejects(() => analyzeFixture019(relative), /frozen run identity changed at source_hashes/);
+  } finally {
+    await rm(parent, { recursive: true, force: true });
+  }
+});
+
+async function assertValidateIsolatedResamplesForTrack(protocol) {
+  const parent = await mkdtemp(path.join(root, `tmp-f019-validate-${protocol}-`));
+  const output = path.join(parent, "run");
+  const relative = path.relative(root, output);
+  try {
+    await executeFixture019({ protocol, profile: "smoke", output: relative, resume: false });
+    await analyzeFixture019(relative);
+    const signPath = path.join(output, "analysis", "resamples", "primary-sign-vectors.i8");
+    const indexPath = path.join(output, "analysis", "resamples", "primary-bootstrap-indices.u32le");
+    const signBytes = await readFile(signPath);
+    const indexBytes = await readFile(indexPath);
+    const signStatBefore = await stat(signPath, { bigint: true });
+    const indexStatBefore = await stat(indexPath, { bigint: true });
+
+    assert.equal((await validateFixture019(relative)).valid, true);
+    const signStatAfter = await stat(signPath, { bigint: true });
+    const indexStatAfter = await stat(indexPath, { bigint: true });
+    assert.equal(signStatAfter.ino, signStatBefore.ino);
+    assert.equal(signStatAfter.mtimeNs, signStatBefore.mtimeNs);
+    assert.equal(indexStatAfter.ino, indexStatBefore.ino);
+    assert.equal(indexStatAfter.mtimeNs, indexStatBefore.mtimeNs);
+    assert.deepEqual(await readdir(parent), ["run"]);
+
+    await writeFile(signPath, signBytes.subarray(0, 3));
+    await assert.rejects(() => validateFixture019(relative), /resample|reproducible/i);
+    assert.equal((await readFile(signPath)).length, 3);
+    assert.deepEqual(await readdir(parent), ["run"]);
+
+    await writeFile(signPath, signBytes);
+    const alteredIndex = Buffer.from(indexBytes);
+    alteredIndex[0] ^= 0xff;
+    await writeFile(indexPath, alteredIndex);
+    await assert.rejects(() => validateFixture019(relative), /resample|reproducible/i);
+    assert.equal((await readFile(indexPath))[0], alteredIndex[0]);
+    assert.deepEqual(await readdir(parent), ["run"]);
+  } finally {
+    await rm(parent, { recursive: true, force: true });
+  }
+}
+
+test("validate recomputes resamples outside retained run and refuses truncated or altered resample files on both tracks", async () => {
+  await assertValidateIsolatedResamplesForTrack("fm-t01");
+  await assertValidateIsolatedResamplesForTrack("fm-t02");
 });

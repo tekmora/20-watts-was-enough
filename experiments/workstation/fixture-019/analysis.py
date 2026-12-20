@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import math
+import os
 from pathlib import Path
+import tempfile
 from typing import Any
 
 import numpy as np
@@ -38,14 +40,98 @@ def _exact_sign_chunk(start: int, count: int, n: int) -> np.ndarray:
     return (bits * 2 - 1).astype(np.int8, copy=False)
 
 
-def _open_persist_files(persist_directory: str | None) -> tuple[Any, Any]:
+def _open_temp_sibling(directory: Path, final_name: str) -> tuple[Any, Path]:
+    handle = tempfile.NamedTemporaryFile(
+        mode="wb",
+        dir=directory,
+        prefix=f".{final_name}.",
+        suffix=".tmp",
+        delete=False,
+    )
+    return handle, Path(handle.name)
+
+
+def _cleanup_temp_handle(handle: Any, temp_path: Path) -> None:
+    try:
+        handle.close()
+    except OSError:
+        pass
+    temp_path.unlink(missing_ok=True)
+
+
+def _create_hardlink_backup(target: Path) -> Path | None:
+    if not target.is_file() or target.is_symlink():
+        return None
+    for _ in range(16):
+        candidate = target.parent / f".{target.name}.{os.urandom(8).hex()}.bak"
+        try:
+            os.link(target, candidate)
+            return candidate
+        except FileExistsError:
+            continue
+    raise RuntimeError("unable to allocate temporary backup sibling")
+
+
+def _restore_replaced_first_file(
+    sign_final: Path,
+    backup: Path | None,
+    sign_existed: bool,
+) -> None:
+    if backup is not None:
+        os.replace(backup, sign_final)
+    elif not sign_existed:
+        sign_final.unlink(missing_ok=True)
+
+
+def _publish_persist_pair(
+    sign_pair: tuple[Path, Path],
+    index_pair: tuple[Path, Path],
+) -> None:
+    sign_temp, sign_final = sign_pair
+    index_temp, index_final = index_pair
+    backup = _create_hardlink_backup(sign_final)
+    sign_existed = os.path.lexists(sign_final)
+    sign_replaced = False
+    try:
+        os.replace(sign_temp, sign_final)
+        sign_replaced = True
+        os.replace(index_temp, index_final)
+    except BaseException:
+        if sign_replaced:
+            _restore_replaced_first_file(sign_final, backup, sign_existed)
+        raise
+    finally:
+        if backup is not None:
+            backup.unlink(missing_ok=True)
+
+
+def _open_persist_files(persist_directory: str | None) -> tuple[Any, Any, Any]:
     if persist_directory is None:
-        return None, None
+        return None, None, None
     directory = Path(persist_directory)
     directory.mkdir(parents=True, exist_ok=True)
-    sign_file = (directory / "primary-sign-vectors.i8").open("wb")
-    index_file = (directory / "primary-bootstrap-indices.u32le").open("wb")
-    return sign_file, index_file
+    sign_final = directory / "primary-sign-vectors.i8"
+    index_final = directory / "primary-bootstrap-indices.u32le"
+    sign_file, sign_temp = _open_temp_sibling(directory, sign_final.name)
+    try:
+        index_file, index_temp = _open_temp_sibling(directory, index_final.name)
+    except BaseException:
+        _cleanup_temp_handle(sign_file, sign_temp)
+        raise
+    staged = ((sign_file, sign_temp, sign_final), (index_file, index_temp, index_final))
+    return sign_file, index_file, staged
+
+
+def _commit_persist_files(staged: Any) -> None:
+    if staged is None:
+        return
+    sign_entry, index_entry = staged
+    sign_entry[0].close()
+    index_entry[0].close()
+    _publish_persist_pair(
+        (sign_entry[1], sign_entry[2]),
+        (index_entry[1], index_entry[2]),
+    )
 
 
 def _sign_exceedances(
@@ -151,6 +237,7 @@ def _resample_hashes_and_statistics(
     label: str,
     protocol: str,
     persist_directory: str | None,
+    standard_error: float | None = None,
 ) -> dict[str, Any]:
     n = int(values.size)
     exact_sign_test = n <= EXACT_SIGN_ENUMERATION_MAX_N
@@ -163,7 +250,7 @@ def _resample_hashes_and_statistics(
     )
     sign_hash = hashlib.sha256()
     index_hash = hashlib.sha256()
-    sign_file, index_file = _open_persist_files(persist_directory)
+    sign_file, index_file, staged = _open_persist_files(persist_directory)
     try:
         exceedances = _sign_exceedances(
             values, observed, assignment_count=sign_assignment_count,
@@ -173,11 +260,16 @@ def _resample_hashes_and_statistics(
             values, observed, resamples=resamples, bootstrap_rng=bootstrap_rng,
             index_hash=index_hash, index_file=index_file,
         )
-    finally:
-        if sign_file is not None:
-            sign_file.close()
-        if index_file is not None:
-            index_file.close()
+        if standard_error is not None:
+            bounds = _percentile_t_interval(t_values, observed, standard_error, resamples)
+            if not all(math.isfinite(bound) for bound in bounds):
+                raise ValueError("percentile-t interval is not finite")
+        _commit_persist_files(staged)
+    except BaseException:
+        if staged is not None:
+            for handle, temp_path, _ in staged:
+                _cleanup_temp_handle(handle, temp_path)
+        raise
     return {
         "exact_sign_test": exact_sign_test,
         "sign_assignment_count": sign_assignment_count,
@@ -203,10 +295,13 @@ def analyze_contrasts(
     run = _resample_hashes_and_statistics(
         values, observed, resamples=resamples, label=label,
         protocol=protocol, persist_directory=persist_directory,
+        standard_error=standard_error,
     )
     exact_sign_test = run["exact_sign_test"]
     sign_assignment_count = run["sign_assignment_count"]
     interval = _percentile_t_interval(run["t_values"], observed, standard_error, resamples)
+    if not all(math.isfinite(bound) for bound in interval):
+        raise ValueError("percentile-t interval is not finite")
     sign_randomization_p = (
         run["exceedances"] / sign_assignment_count
         if exact_sign_test

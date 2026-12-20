@@ -98,3 +98,58 @@ print(json.dumps({
   assert.equal(result.ordinary_disabled.funding_triggered, false);
   assert.equal(result.ordinary_enabled.funding_triggered, true);
 });
+
+test("FM-T01 and FM-T02 validate_seed reject non-ASCII digits while preserving valid ASCII seeds and FM-T02 outputs", () => {
+  const source = String.raw`
+import json
+from generator import validate_seed as validate_t02
+from t01_generator import validate_seed as validate_t01
+
+valid = ["0", "1", "18446744073709551615"]
+invalid = ["\u0661", "1\u0661", "\uff11", "01", "1\n", "18446744073709551616", "-1", ""]
+accepted = {s: [validate_t01(s), validate_t02(s)] for s in valid}
+rejected = {}
+for idx, bad in enumerate(invalid):
+    r01, r02 = False, False
+    try:
+        validate_t01(bad)
+    except ValueError:
+        r01 = True
+    try:
+        validate_t02(bad)
+    except ValueError:
+        r02 = True
+    rejected[str(idx)] = [r01, r02]
+print(json.dumps({"accepted": accepted, "rejected": rejected}))
+`;
+  const result = JSON.parse(runFixture019Python(["-B", "-c", source]));
+  assert.deepEqual(result.accepted["0"], [0, 0]);
+  assert.deepEqual(result.accepted["1"], [1, 1]);
+  assert.equal(Object.values(result.rejected).every(([left, right]) => left && right), true);
+  assert.throws(() => workerRequest({
+    action: "simulate-fm-t01",
+    seed: "\u0661",
+    split: "development",
+    regime: "base",
+    replicate: 0,
+  }));
+  assert.throws(() => workerRequest({
+    action: "simulate",
+    seed: "\u0661",
+    split: "development",
+    cell: "base",
+    replicate: 0,
+  }));
+  const validT02 = workerRequest({
+    action: "simulate",
+    seed: "1",
+    split: "development",
+    cell: "base",
+    replicate: 1,
+  });
+  validT02.resources = { ...validT02.resources, worker_cpu_ns: 0, worker_wall_ns: 0, worker_peak_rss_bytes: 0 };
+  assert.equal(
+    sha256Hex(canonicalize(validT02)),
+    "cc0a4117c8c049e62f76c0d92ada92567cb90d10ca1b1c432902376e57850c0d",
+  );
+});

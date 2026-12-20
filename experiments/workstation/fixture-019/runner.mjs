@@ -3,8 +3,10 @@ import {
   access,
   lstat,
   mkdir,
+  mkdtemp,
   readFile,
   realpath,
+  rm,
   stat,
   writeFile,
 } from "node:fs/promises";
@@ -357,6 +359,7 @@ export function provisionFixture019Python(
 
 const coreSources = [
   "../lib/checkpoint-ledger.mjs",
+  "../lib/exact-keys.mjs",
   "../lib/output-lock.mjs",
   "analysis.py",
   "contract.mjs",
@@ -870,7 +873,7 @@ async function prepareRunDirectory(directory, resume) {
 }
 
 // simulateRemainingUnits runs only unfinished work, refuses responses for another unit, and
-// checkpoints each appended event so subsequent resumes can identify completed work.
+// refreshes a stale or missing checkpoint even when no units remain.
 async function simulateRemainingUnits(worker, ledger, units, track) {
   const remaining = remainingWorkUnits(units, ledger.completedWorkKeys(), track.unitWorkKey);
   for (const unit of remaining) {
@@ -879,6 +882,9 @@ async function simulateRemainingUnits(worker, ledger, units, track) {
       throw new Error("Fixture 019 worker returned the wrong work unit.");
     }
     await ledger.append(event);
+    await ledger.saveCheckpoint();
+  }
+  if (ledger.summary().checkpoint_status !== "current") {
     await ledger.saveCheckpoint();
   }
 }
@@ -977,22 +983,23 @@ async function loadVerifiedRun(directory, executionIdentity = {}) {
   return { run, raw, inputs, track };
 }
 
+const RESAMPLE_FILENAMES = Object.freeze([
+  "primary-sign-vectors.i8",
+  "primary-bootstrap-indices.u32le",
+]);
+
 // analyzeContrasts runs the worker's resampling analysis on the primary contrasts after
 // checking that the worker environment still equals the frozen run environment.
-async function analyzeContrasts(worker, { directory, inputs, run, contrasts }) {
+async function analyzeContrasts(worker, { analysisDirectory, inputs, run, contrasts }) {
   const currentEnvironment = await verifyWorkerEnvironment(inputs, worker);
   if (canonicalize(currentEnvironment) !== canonicalize(run.environment)) {
     throw new Error("Fixture 019 current worker environment differs from the frozen run environment.");
   }
-  const analysisDirectory = path.join(directory, "analysis");
   const resampleDirectory = path.join(analysisDirectory, "resamples");
   await assertSafeOutputPath(analysisDirectory);
   await mkdir(resampleDirectory, { recursive: true });
   await assertSafeOutputPath(resampleDirectory, { requireExisting: true });
-  const resampleFiles = [
-    path.join(resampleDirectory, "primary-sign-vectors.i8"),
-    path.join(resampleDirectory, "primary-bootstrap-indices.u32le"),
-  ];
+  const resampleFiles = RESAMPLE_FILENAMES.map((name) => path.join(resampleDirectory, name));
   await Promise.all(resampleFiles.map((file) => assertRegularOutputFile(file, { allowMissing: true })));
   const statistical = await worker.request({
     action: "analyze",
@@ -1127,13 +1134,13 @@ function t01ScientificEligibility(contrasts, records) {
   };
 }
 
-async function computeT02AnalysisSummary(directory, run, raw, inputs) {
+async function computeT02AnalysisSummary(analysisDirectory, run, raw, inputs) {
   const base = raw.records.filter((record) => record.cell === "base");
   const contrasts = base.map((record) => (
     0.8 * record.arms["one-pass"].forecast_loss - record.arms["full-fixed-point"].forecast_loss
   ));
   const statistical = await withPythonWorker((worker) => analyzeContrasts(worker, {
-    directory,
+    analysisDirectory,
     inputs,
     run,
     contrasts,
@@ -1174,14 +1181,14 @@ async function computeT02AnalysisSummary(directory, run, raw, inputs) {
   };
 }
 
-async function computeT01AnalysisSummary(directory, run, raw, inputs) {
+async function computeT01AnalysisSummary(analysisDirectory, run, raw, inputs) {
   const ordered = [...raw.records].sort((left, right) => left.replicate - right.replicate);
   const contrasts = ordered.map((record) => (
     0.9 * record.portfolios.concentrated["mean-variance"].scalar_loss
     - record.portfolios.concentrated["acerbi-tasche-es-099"].scalar_loss
   ));
   const statistical = await withPythonWorker((worker) => analyzeContrasts(worker, {
-    directory,
+    analysisDirectory,
     inputs,
     run,
     contrasts,
@@ -1225,15 +1232,19 @@ async function computeT01AnalysisSummary(directory, run, raw, inputs) {
   };
 }
 
+async function recomputeAnalysisInDirectory(directory, analysisDirectory, executionIdentity = {}) {
+  const { run, raw, inputs, track } = await loadVerifiedRun(directory, executionIdentity);
+  if (track.cli === "fm-t01") {
+    return computeT01AnalysisSummary(analysisDirectory, run, raw, inputs);
+  }
+  return computeT02AnalysisSummary(analysisDirectory, run, raw, inputs);
+}
+
 // computeFixture019Analysis returns diagnostics recomputed from a verified complete run and
 // matching worker runtime, preserving the prohibition on scientific and energy claims.
 export async function computeFixture019Analysis(output, executionIdentity = {}) {
   const directory = outputDirectory(output);
-  const { run, raw, inputs, track } = await loadVerifiedRun(directory, executionIdentity);
-  if (track.cli === "fm-t01") {
-    return computeT01AnalysisSummary(directory, run, raw, inputs);
-  }
-  return computeT02AnalysisSummary(directory, run, raw, inputs);
+  return recomputeAnalysisInDirectory(directory, path.join(directory, "analysis"), executionIdentity);
 }
 
 export async function analyzeFixture019(output, executionIdentity = {}) {
@@ -1248,26 +1259,70 @@ export async function analyzeFixture019(output, executionIdentity = {}) {
   return summary;
 }
 
+async function assertStoredRunAndAnalysisFiles(directory) {
+  const analysisDirectory = path.join(directory, "analysis");
+  const resampleDirectory = path.join(analysisDirectory, "resamples");
+  await assertSafeOutputPath(analysisDirectory, { requireExisting: true });
+  await assertSafeOutputPath(resampleDirectory, { requireExisting: true });
+  const required = [
+    path.join(directory, "raw-events.jsonl"),
+    path.join(directory, "checkpoint.json"),
+    path.join(directory, "run.json"),
+    path.join(analysisDirectory, "summary.json"),
+    ...RESAMPLE_FILENAMES.map((name) => path.join(resampleDirectory, name)),
+  ];
+  const entries = await Promise.all(required.map((file) => stat(file)));
+  if (entries.some((entry) => !entry.isFile())) {
+    throw new Error("Fixture 019 output contains a missing required file.");
+  }
+  await Promise.all(required.map((file) => assertRegularOutputFile(file)));
+}
+
+async function assertResampleDigestsMatch(storedResampleDir, recomputedResampleDir, stored) {
+  const [storedSign, storedIndex, recomputedSign, recomputedIndex] = await Promise.all([
+    fileSha256(path.join(storedResampleDir, "primary-sign-vectors.i8")),
+    fileSha256(path.join(storedResampleDir, "primary-bootstrap-indices.u32le")),
+    fileSha256(path.join(recomputedResampleDir, "primary-sign-vectors.i8")),
+    fileSha256(path.join(recomputedResampleDir, "primary-bootstrap-indices.u32le")),
+  ]);
+  const statistical = stored?.diagnostic_primary?.statistical;
+  const checks = [
+    recomputedSign === storedSign,
+    recomputedSign === statistical?.sign_vectors_sha256,
+    recomputedIndex === storedIndex,
+    recomputedIndex === statistical?.bootstrap_indices_sha256,
+  ];
+  if (!checks.every(Boolean)) {
+    throw new Error("Fixture 019 stored resample files do not match recomputed analysis.");
+  }
+}
+
 export async function validateFixture019(output, executionIdentity = {}) {
   const directory = outputDirectory(output);
   await assertSafeOutputPath(directory, { requireExisting: true });
-  const expected = await computeFixture019Analysis(directory, executionIdentity);
-  const stored = await loadJson(path.join(directory, "analysis", "summary.json"));
-  if (canonicalize(expected) !== canonicalize(stored)) throw new Error("Fixture 019 stored analysis is not reproducible.");
-  const files = await Promise.all([
-    stat(path.join(directory, "raw-events.jsonl")),
-    stat(path.join(directory, "checkpoint.json")),
-    stat(path.join(directory, "run.json")),
-    stat(path.join(directory, "analysis", "summary.json")),
-  ]);
-  if (files.some((entry) => !entry.isFile())) throw new Error("Fixture 019 output contains a missing required file.");
-  await Promise.all([
-    "raw-events.jsonl",
-    "checkpoint.json",
-    "run.json",
-    path.join("analysis", "summary.json"),
-  ].map((name) => assertRegularOutputFile(path.join(directory, name))));
-  return { valid: true, decision: expected.decision, claim_eligible: false, scientific_result: false };
+  const parentDirectory = path.dirname(directory);
+  await assertSafeOutputPath(parentDirectory, { requireExisting: true });
+  const tempAnalysisDir = await mkdtemp(path.join(parentDirectory, "fixture-019-validate-"));
+  try {
+    await assertSafeOutputPath(tempAnalysisDir, { requireExisting: true });
+    if (isInside(directory, tempAnalysisDir)) {
+      throw new Error("Fixture 019 temporary validation directory must remain outside the run.");
+    }
+    const expected = await recomputeAnalysisInDirectory(directory, tempAnalysisDir, executionIdentity);
+    await assertStoredRunAndAnalysisFiles(directory);
+    const stored = await loadJson(path.join(directory, "analysis", "summary.json"));
+    if (canonicalize(expected) !== canonicalize(stored)) {
+      throw new Error("Fixture 019 stored analysis is not reproducible.");
+    }
+    await assertResampleDigestsMatch(
+      path.join(directory, "analysis", "resamples"),
+      path.join(tempAnalysisDir, "resamples"),
+      stored,
+    );
+    return { valid: true, decision: expected.decision, claim_eligible: false, scientific_result: false };
+  } finally {
+    await rm(tempAnalysisDir, { recursive: true, force: true });
+  }
 }
 
 // prepareFixture019 validates profile inputs and the worker runtime, returning environment

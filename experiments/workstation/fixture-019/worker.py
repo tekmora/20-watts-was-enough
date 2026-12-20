@@ -510,15 +510,15 @@ def main() -> int:
     for line in sys.stdin:
         try:
             request = json.loads(line)
-            response = {"ok": True, "result": handle(request)}
+            encoded = canonical_json({"ok": True, "result": handle(request)})
         except Exception as error:
-            response = {
+            encoded = canonical_json({
                 "ok": False,
                 "error": str(error),
                 "error_type": type(error).__name__,
                 "traceback_sha256": hashlib.sha256(traceback.format_exc().encode("utf-8")).hexdigest(),
-            }
-        sys.stdout.write(canonical_json(response) + "\n")
+            })
+        sys.stdout.write(encoded + "\n")
         sys.stdout.flush()
     return 0
 
