@@ -495,9 +495,12 @@ function protocolFromRecordProtocol(recordProtocol) {
   throw new Error(`Fixture 019 run has an unknown protocol ${String(recordProtocol)}.`);
 }
 
-function isInside(root, target) {
+export function isInside(root, target) {
   const relative = path.relative(root, target);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  const isOutside = relative === ".."
+    || relative.startsWith(`..${path.sep}`)
+    || path.isAbsolute(relative);
+  return !isOutside;
 }
 
 function parseOptionPairs(argv) {
@@ -715,25 +718,61 @@ async function raceDeadline(promise, timeoutMs) {
   }
 }
 
+const WORKER_SIGNALS = Object.freeze(["SIGINT", "SIGTERM"]);
+
+function defaultKillProcessTree(pid) {
+  killProvisionProcessGroup(pid);
+  killWindowsProcessTree(pid);
+}
+
+function defaultReRaiseSignal(signal) {
+  process.kill(process.pid, signal);
+}
+
+function assertWorkerHook(name, value) {
+  if (typeof value !== "function") {
+    throw new TypeError(`${name} must be a function.`);
+  }
+}
+
+function normalizeError(error) {
+  return error instanceof Error ? error : new Error(String(error));
+}
+
+function resolveWorkerTimeouts(options) {
+  const requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_WORKER_REQUEST_TIMEOUT_MS;
+  const closeTimeoutMs = options.closeTimeoutMs ?? DEFAULT_WORKER_CLOSE_TIMEOUT_MS;
+  const killExitTimeoutMs = options.killExitTimeoutMs ?? DEFAULT_WORKER_KILL_EXIT_TIMEOUT_MS;
+  const maxReplyBytes = options.maxReplyBytes ?? MAX_WORKER_REPLY_BYTES;
+  assertProvisionTimeout("requestTimeoutMs", requestTimeoutMs);
+  assertProvisionTimeout("closeTimeoutMs", closeTimeoutMs);
+  assertProvisionTimeout("killExitTimeoutMs", killExitTimeoutMs);
+  assertProvisionTimeout("maxReplyBytes", maxReplyBytes);
+  return { requestTimeoutMs, closeTimeoutMs, killExitTimeoutMs, maxReplyBytes };
+}
+
+function resolveWorkerExecution(options) {
+  const command = options.command ?? fixture019PythonCommand();
+  const args = options.args ?? ["-B", workerScriptPath];
+  const killTree = options.killTree ?? defaultKillProcessTree;
+  const reRaiseSignal = options.reRaiseSignal ?? defaultReRaiseSignal;
+  assertWorkerHook("killTree", killTree);
+  assertWorkerHook("reRaiseSignal", reRaiseSignal);
+  return { command, args, killTree, reRaiseSignal };
+}
+
 export class PythonWorker {
-  constructor({
-    command = fixture019PythonCommand(),
-    args = ["-B", workerScriptPath],
-    requestTimeoutMs = DEFAULT_WORKER_REQUEST_TIMEOUT_MS,
-    closeTimeoutMs = DEFAULT_WORKER_CLOSE_TIMEOUT_MS,
-    killExitTimeoutMs = DEFAULT_WORKER_KILL_EXIT_TIMEOUT_MS,
-    maxReplyBytes = MAX_WORKER_REPLY_BYTES,
-  } = {}) {
-    assertProvisionTimeout("requestTimeoutMs", requestTimeoutMs);
-    assertProvisionTimeout("closeTimeoutMs", closeTimeoutMs);
-    assertProvisionTimeout("killExitTimeoutMs", killExitTimeoutMs);
-    assertProvisionTimeout("maxReplyBytes", maxReplyBytes);
-    this.command = command;
-    this.requestTimeoutMs = requestTimeoutMs;
-    this.closeTimeoutMs = closeTimeoutMs;
-    this.killExitTimeoutMs = killExitTimeoutMs;
-    this.maxReplyBytes = maxReplyBytes;
-    this.child = spawn(this.command, args, {
+  constructor(options = {}) {
+    const timeouts = resolveWorkerTimeouts(options);
+    const execution = resolveWorkerExecution(options);
+    this.command = execution.command;
+    this.requestTimeoutMs = timeouts.requestTimeoutMs;
+    this.closeTimeoutMs = timeouts.closeTimeoutMs;
+    this.killExitTimeoutMs = timeouts.killExitTimeoutMs;
+    this.maxReplyBytes = timeouts.maxReplyBytes;
+    this.killTree = execution.killTree;
+    this.reRaiseSignal = execution.reRaiseSignal;
+    this.child = spawn(this.command, execution.args, {
       cwd: fixtureRoot,
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
@@ -742,13 +781,59 @@ export class PythonWorker {
     this.spawnError = null;
     this.stdinError = null;
     this.forceKilled = false;
+    this.killError = null;
     this.killTimeoutError = null;
     this.oversizeBytes = null;
     this.pendingReplyBytes = 0;
     this.stderr = "";
+    this.signalHandlers = null;
+    this.signalHandling = null;
     this.lines = createInterface({ input: this.child.stdout, crlfDelay: Infinity });
     this.iterator = this.lines[Symbol.asyncIterator]();
     this.completion = this.#bindLifecycle();
+    this.#installSignalHandlers();
+  }
+
+  #installSignalHandlers() {
+    if (this.spawnError) return;
+    this.signalHandlers = WORKER_SIGNALS.map((signal) => {
+      const handler = () => {
+        this.signalHandling ??= this.#handleSignal(signal);
+      };
+      process.once(signal, handler);
+      return [signal, handler];
+    });
+  }
+
+  #removeSignalHandlers() {
+    if (this.signalHandlers === null) return;
+    const handlers = this.signalHandlers;
+    this.signalHandlers = null;
+    for (const [signal, handler] of handlers) {
+      process.off(signal, handler);
+    }
+  }
+
+  #destroyStreams() {
+    this.lines.close();
+    this.child.stdin.destroy();
+    this.child.stdout.destroy();
+    this.child.stderr.destroy();
+  }
+
+  async #handleSignal(signal) {
+    this.#removeSignalHandlers();
+    this.forceKilled = true;
+    this.#destroyStreams();
+    this.#killProcessTree();
+    const exitOutcome = await raceDeadline(this.completion, this.killExitTimeoutMs);
+    if (exitOutcome.timedOut) {
+      this.killTimeoutError = new Error(
+        this.#protocolFailureMessage(`interrupted by ${signal}`, true),
+        this.killError ? { cause: this.killError } : undefined,
+      );
+    }
+    this.reRaiseSignal(signal);
   }
 
   #bindLifecycle() {
@@ -763,6 +848,7 @@ export class PythonWorker {
     return new Promise((resolve) => {
       this.child.once("error", (error) => {
         this.spawnError = error;
+        this.#removeSignalHandlers();
         resolve({ error, code: null, signal: null });
       });
       this.child.once("exit", (code, signal) => resolve({ error: null, code, signal }));
@@ -791,7 +877,10 @@ export class PythonWorker {
   }
 
   async #writeLine(line, timeoutMs) {
-    if (this.spawnError) throw this.spawnError;
+    if (this.spawnError) {
+      this.#removeSignalHandlers();
+      throw this.spawnError;
+    }
     if (this.child.stdin.destroyed || !this.child.stdin.writable) return;
     if (this.child.stdin.write(line)) return;
     const waitDrain = new Promise((resolve) => {
@@ -814,25 +903,63 @@ export class PythonWorker {
 
   #killProcessTree() {
     if (this.spawnError) return;
-    killProvisionProcessGroup(this.child.pid);
-    killWindowsProcessTree(this.child.pid);
+    try {
+      this.killTree(this.child.pid);
+    } catch (error) {
+      this.killError ??= normalizeError(error);
+    }
   }
 
-  async #failProtocol(detail, cause) {
-    this.forceKilled = true;
-    this.lines.close();
-    this.child.stdin.destroy();
-    this.child.stdout.destroy();
-    this.child.stderr.destroy();
-    this.#killProcessTree();
-    const exitOutcome = await raceDeadline(this.completion, this.killExitTimeoutMs);
-    const exitNote = exitOutcome.timedOut
+  #protocolFailureMessage(detail, timedOut) {
+    const killNote = this.killError ? `; tree kill failed (${this.killError.message})` : "";
+    const exitNote = timedOut
       ? `; pid ${String(this.child.pid)} did not exit within ${this.killExitTimeoutMs} ms after SIGKILL`
       : "";
     const stderrNote = this.stderr ? `: ${this.stderr.trim()}` : "";
-    const message = `Fixture 019 worker (${this.command}) ${detail}${exitNote}${stderrNote}`;
-    if (exitOutcome.timedOut) this.killTimeoutError = new Error(message);
-    throw cause !== undefined ? new Error(message, { cause }) : new Error(message);
+    return `Fixture 019 worker (${this.command}) ${detail}${killNote}${exitNote}${stderrNote}`;
+  }
+
+  #buildFailureError(message, fallbackCause) {
+    const effectiveCause = this.killError ?? fallbackCause;
+    return effectiveCause !== undefined ? new Error(message, { cause: effectiveCause }) : new Error(message);
+  }
+
+  async #failProtocol(detail, cause) {
+    this.#removeSignalHandlers();
+    this.forceKilled = true;
+    this.#destroyStreams();
+    this.#killProcessTree();
+    const exitOutcome = await raceDeadline(this.completion, this.killExitTimeoutMs);
+    const message = this.#protocolFailureMessage(detail, exitOutcome.timedOut);
+    const failure = this.#buildFailureError(message, cause);
+    if (exitOutcome.timedOut) this.killTimeoutError = failure;
+    throw failure;
+  }
+
+  #earlyExitReason() {
+    if (this.spawnError) return this.spawnError.message;
+    if (this.stderr) return this.stderr;
+    if (this.stdinError) return this.stdinError.message;
+    return "";
+  }
+
+  #earlyExitMessage(timedOut) {
+    const reason = this.#earlyExitReason();
+    const killNote = this.killError ? `; tree kill failed (${this.killError.message})` : "";
+    const exitNote = timedOut
+      ? `; pid ${String(this.child.pid)} did not exit within ${this.killExitTimeoutMs} ms after SIGKILL`
+      : "";
+    return `Fixture 019 worker exited early: ${reason}${killNote}${exitNote}`;
+  }
+
+  async #failEarlyExit() {
+    this.#removeSignalHandlers();
+    if (this.child.exitCode === null && this.child.signalCode === null) this.forceKilled = true;
+    this.#killProcessTree();
+    const exitOutcome = await raceDeadline(this.completion, this.killExitTimeoutMs);
+    const failure = this.#buildFailureError(this.#earlyExitMessage(exitOutcome.timedOut));
+    if (exitOutcome.timedOut) this.killTimeoutError = failure;
+    throw failure;
   }
 
   async #parseResponse(line, label) {
@@ -864,11 +991,7 @@ export class PythonWorker {
       );
     }
     const next = readOutcome.value;
-    if (next.done) {
-      await raceDeadline(this.completion, this.killExitTimeoutMs);
-      const reason = this.spawnError?.message || this.stderr || this.stdinError?.message || "";
-      throw new Error(`Fixture 019 worker exited early: ${reason}`);
-    }
+    if (next.done) await this.#failEarlyExit();
     const replyBytes = Buffer.byteLength(next.value, "utf8");
     if (next.value.length > this.maxReplyBytes || replyBytes > this.maxReplyBytes) {
       await this.#failProtocol(
@@ -876,25 +999,39 @@ export class PythonWorker {
       );
     }
     const response = await this.#parseResponse(next.value, label);
-    if (response.ok !== true) throw new Error(`Fixture 019 worker failure: ${response.error}`);
+    if (response.ok !== true) {
+      this.#removeSignalHandlers();
+      throw new Error(`Fixture 019 worker failure: ${response.error}`);
+    }
     return response.result;
   }
 
+  #throwRecordedKillFailure() {
+    if (this.killTimeoutError) throw this.killTimeoutError;
+    if (this.killError) throw this.killError;
+  }
+
   async close() {
-    if (this.forceKilled) {
-      if (this.killTimeoutError) throw this.killTimeoutError;
-      return;
-    }
-    this.child.stdin.end();
-    this.lines.close();
-    const outcome = await raceDeadline(this.completion, this.closeTimeoutMs);
-    if (outcome.timedOut) {
-      await this.#failProtocol(`close timed out after ${this.closeTimeoutMs} ms`);
-    }
-    const completion = outcome.value;
-    if (completion.error) throw completion.error;
-    if (completion.code !== 0) {
-      throw new Error(`Fixture 019 worker exited ${completion.code ?? completion.signal}: ${this.stderr}`);
+    try {
+      if (this.signalHandling !== null) await this.signalHandling;
+      if (this.forceKilled) {
+        this.#throwRecordedKillFailure();
+        return;
+      }
+      this.child.stdin.end();
+      this.lines.close();
+      const outcome = await raceDeadline(this.completion, this.closeTimeoutMs);
+      if (outcome.timedOut) {
+        await this.#failProtocol(`close timed out after ${this.closeTimeoutMs} ms`);
+      }
+      const completion = outcome.value;
+      if (completion.error) throw completion.error;
+      this.#throwRecordedKillFailure();
+      if (completion.code !== 0) {
+        throw new Error(`Fixture 019 worker exited ${completion.code ?? completion.signal}: ${this.stderr}`);
+      }
+    } finally {
+      this.#removeSignalHandlers();
     }
   }
 }

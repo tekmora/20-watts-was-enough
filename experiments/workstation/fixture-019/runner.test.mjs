@@ -1,5 +1,18 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  symlink,
+  unlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
@@ -297,6 +310,23 @@ function killPidIfAlive(pid) {
   }
 }
 
+function killGroupIfAlive(pid) {
+  if (process.platform === "win32" || !Number.isInteger(pid) || pid <= 1) return;
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch (error) {
+    if (error?.code !== "ESRCH") throw error;
+  }
+}
+
+async function unlinkIfPresent(target) {
+  try {
+    await unlink(target);
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+  }
+}
+
 function assertProcessGone(pid) {
   assert.ok(Number.isInteger(pid) && pid > 1, `expected valid child pid, got ${String(pid)}`);
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
@@ -577,9 +607,191 @@ test("PythonWorker kills wrapper command process group so sleeping descendant ex
     assertProcessGone(descendantPid);
     assertProcessGone(worker.child.pid);
   } finally {
+    killGroupIfAlive(worker.child.pid);
     killPidIfAlive(worker.child.pid);
     killPidIfAlive(descendantPid);
     await cleanup(fixture);
+  }
+});
+
+// emitSignalWithoutHarnessListeners invokes process.emit(signal) for listeners added
+// after preExistingRaw while keeping node:test's own SIGINT/SIGTERM harness listeners intact.
+function emitSignalWithoutHarnessListeners(signal, preExistingRaw) {
+  assert.ok(preExistingRaw.length <= 16, `expected at most 16 pre-existing ${signal} listeners`);
+  for (const raw of preExistingRaw) {
+    process.off(signal, raw.listener ?? raw);
+  }
+  try {
+    process.emit(signal);
+  } finally {
+    for (const raw of [...preExistingRaw].reverse()) {
+      if (raw.listener) process.prependOnceListener(signal, raw.listener);
+      else process.prependListener(signal, raw);
+    }
+  }
+}
+
+async function assertSignalKillsWorkerGroup(signal, directory) {
+  const pidFile = path.join(directory, `${signal}.pid`);
+  const pidTmpFile = path.join(directory, `${signal}.pid.tmp`);
+  const preExistingRaw = process.rawListeners(signal);
+  const sigintBefore = process.listenerCount("SIGINT");
+  const sigtermBefore = process.listenerCount("SIGTERM");
+  const reRaised = [];
+  let resolveReRaise;
+  const reRaisedOnce = new Promise((resolve) => { resolveReRaise = resolve; });
+  const worker = new runnerModule.PythonWorker({
+    command: "sh",
+    args: [
+      "-c",
+      'sleep 600 & printf "%s\\n" "$!" > "$1" && mv "$1" "$2" && wait',
+      `f019-sh-${signal}`,
+      pidTmpFile,
+      pidFile,
+    ],
+    reRaiseSignal: (received) => {
+      reRaised.push(received);
+      resolveReRaise(received);
+    },
+  });
+  let descendantPid = null;
+  try {
+    assert.equal(process.listenerCount("SIGINT"), sigintBefore + 1);
+    assert.equal(process.listenerCount("SIGTERM"), sigtermBefore + 1);
+    descendantPid = await readPidFromFileWithinDeadline(pidFile);
+    assert.doesNotThrow(() => process.kill(descendantPid, 0));
+    emitSignalWithoutHarnessListeners(signal, preExistingRaw);
+    await waitForProcessEsrch(descendantPid);
+    const outcome = await Promise.race([reRaisedOnce, delay(5_000).then(() => "timed-out")]);
+    assert.equal(outcome, signal);
+    assert.deepEqual(reRaised, [signal]);
+    await worker.close();
+    assertProcessGone(descendantPid);
+    assertProcessGone(worker.child.pid);
+    assert.equal(process.listenerCount("SIGINT"), sigintBefore);
+    assert.equal(process.listenerCount("SIGTERM"), sigtermBefore);
+  } finally {
+    killGroupIfAlive(worker.child.pid);
+    killPidIfAlive(worker.child.pid);
+    killPidIfAlive(descendantPid);
+  }
+}
+
+async function assertSignalListenersDoNotStack(sigintBefore, sigtermBefore) {
+  for (let round = 0; round < 3; round += 1) {
+    const cleanWorker = new runnerModule.PythonWorker({
+      command: process.execPath,
+      args: ["-e", "process.stdin.on('data', () => {});"],
+    });
+    assert.equal(process.listenerCount("SIGINT"), sigintBefore + 1);
+    assert.equal(process.listenerCount("SIGTERM"), sigtermBefore + 1);
+    await cleanWorker.close();
+    assert.equal(process.listenerCount("SIGINT"), sigintBefore);
+    assert.equal(process.listenerCount("SIGTERM"), sigtermBefore);
+  }
+  const failingWorker = new runnerModule.PythonWorker({
+    command: process.execPath,
+    args: ["-e", "process.stdin.resume(); setInterval(() => {}, 1000);"],
+    requestTimeoutMs: 60,
+  });
+  try {
+    await assert.rejects(() => failingWorker.request({ action: "environment" }), /timed out after 60 ms/u);
+    assert.equal(process.listenerCount("SIGINT"), sigintBefore);
+    assert.equal(process.listenerCount("SIGTERM"), sigtermBefore);
+  } finally {
+    killPidIfAlive(failingWorker.child.pid);
+  }
+}
+
+test("PythonWorker kills worker group on SIGINT and SIGTERM, re-raises once, and removes signal listeners on close and failure", {
+  skip: process.platform === "win32" ? "POSIX process-group signal test uses sh wrapper" : false,
+}, async () => {
+  const fixture = await temporaryOutput("f019-worker-signal-");
+  const sigintBefore = process.listenerCount("SIGINT");
+  const sigtermBefore = process.listenerCount("SIGTERM");
+  try {
+    await assertSignalKillsWorkerGroup("SIGINT", fixture.parent);
+    await assertSignalKillsWorkerGroup("SIGTERM", fixture.parent);
+    await assertSignalListenersDoNotStack(sigintBefore, sigtermBefore);
+  } finally {
+    await cleanup(fixture);
+  }
+});
+
+test("PythonWorker early worker exit kills detached process group before rejecting", {
+  skip: process.platform === "win32" ? "POSIX process-group early-exit test uses sh wrapper" : false,
+}, async () => {
+  const fixture = await temporaryOutput("f019-worker-early-exit-");
+  const pidFile = path.join(fixture.parent, "descendant.pid");
+  const pidTmpFile = path.join(fixture.parent, "descendant.pid.tmp");
+  const sigintBefore = process.listenerCount("SIGINT");
+  const sigtermBefore = process.listenerCount("SIGTERM");
+  const worker = new runnerModule.PythonWorker({
+    command: "sh",
+    args: [
+      "-c",
+      'sleep 600 >/dev/null & printf "%s\\n" "$!" > "$1" && mv "$1" "$2" && exit 0',
+      "f019-sh-early-exit",
+      pidTmpFile,
+      pidFile,
+    ],
+  });
+  let descendantPid = null;
+  try {
+    descendantPid = await readPidFromFileWithinDeadline(pidFile);
+    assert.doesNotThrow(() => process.kill(descendantPid, 0));
+    await assert.rejects(
+      () => worker.request({ action: "environment" }),
+      /Fixture 019 worker exited early/u,
+    );
+    await waitForProcessEsrch(descendantPid);
+    assertProcessGone(descendantPid);
+    assert.equal(process.listenerCount("SIGINT"), sigintBefore);
+    assert.equal(process.listenerCount("SIGTERM"), sigtermBefore);
+  } finally {
+    killGroupIfAlive(worker.child.pid);
+    killPidIfAlive(worker.child.pid);
+    killPidIfAlive(descendantPid);
+    await cleanup(fixture);
+  }
+});
+
+test("PythonWorker failProtocol records killTree failure, waits for exit, and surfaces error on request and close", async () => {
+  const killFailure = new Error("injected tree-kill failure");
+  const killCalls = [];
+  const worker = new runnerModule.PythonWorker({
+    command: process.execPath,
+    args: [
+      "-e",
+      "process.stdin.once('data', () => { process.stdout.write('not-valid-json\\n'); setTimeout(() => process.exit(0), 100); });",
+    ],
+    killExitTimeoutMs: 5_000,
+    killTree: (pid) => {
+      killCalls.push(pid);
+      throw killFailure;
+    },
+  });
+  const childPid = worker.child.pid;
+  try {
+    await assert.rejects(
+      () => worker.request({ action: "simulate" }),
+      (error) => {
+        assert.match(error.message, /returned malformed JSON for simulate/u);
+        assert.match(error.message, /injected tree-kill failure/u);
+        assert.doesNotMatch(error.message, /did not exit within/u);
+        assert.equal(error.cause, killFailure);
+        return true;
+      },
+    );
+    assert.deepEqual(killCalls, [childPid]);
+    assert.equal(worker.child.exitCode, 0);
+    assertProcessGone(childPid);
+    await assert.rejects(
+      () => worker.close(),
+      (closeError) => closeError === killFailure,
+    );
+  } finally {
+    killPidIfAlive(childPid);
   }
 });
 
@@ -639,33 +851,82 @@ async function assertScratchTargetRejections(fixture, relative) {
   const fileScratch = path.join(parent, "not-a-dir.txt");
   await mkdir(realScratch);
   await writeFile(fileScratch, "x", "utf8");
-  await symlink(realScratch, linkToScratch);
-  await symlink(output, linkToRun);
-  const insideCases = [
-    output,
-    path.join(output, "analysis"),
-    path.join(output, "uncreated-scratch"),
-    path.join(linkToRun, "analysis"),
-  ];
-  for (const inside of insideCases) {
+  await symlink(realScratch, linkToScratch, "junction");
+  await symlink(output, linkToRun, "junction");
+  try {
+    const insideCases = [
+      output,
+      path.join(output, "analysis"),
+      path.join(output, "uncreated-scratch"),
+      path.join(linkToRun, "analysis"),
+    ];
+    for (const inside of insideCases) {
+      await assert.rejects(
+        () => validateFixture019(relative, { scratchDirectory: inside }),
+        /remain outside the run/u,
+      );
+    }
+    await assert.rejects(() => validateFixture019(relative, { scratchDirectory: linkToScratch }), /symbolic-link/u);
+    await assert.rejects(() => validateFixture019(relative, { scratchDirectory: fileScratch }), /must be a directory/u);
+    await assert.rejects(() => validateFixture019(relative, { scratchDirectory: path.join(parent, "missing") }), /does not exist/u);
+    await assert.rejects(() => validateFixture019(relative, { scratchDirectory: "" }), /non-empty path/u);
     await assert.rejects(
-      () => validateFixture019(relative, { scratchDirectory: inside }),
+      () => main(["node", "runner.mjs", "analyze", "--output", relative, "--scratch", realScratch]),
+      /analyze does not accept --scratch/u,
+    );
+    await assert.rejects(
+      () => main(["node", "runner.mjs", "validate", "--output", relative, "--scratch", path.join(relative, "analysis")]),
       /remain outside the run/u,
     );
+  } finally {
+    await unlinkIfPresent(linkToScratch);
+    await unlinkIfPresent(linkToRun);
   }
-  await assert.rejects(() => validateFixture019(relative, { scratchDirectory: linkToScratch }), /symbolic-link/u);
-  await assert.rejects(() => validateFixture019(relative, { scratchDirectory: fileScratch }), /must be a directory/u);
-  await assert.rejects(() => validateFixture019(relative, { scratchDirectory: path.join(parent, "missing") }), /does not exist/u);
-  await assert.rejects(() => validateFixture019(relative, { scratchDirectory: "" }), /non-empty path/u);
-  await assert.rejects(
-    () => main(["node", "runner.mjs", "analyze", "--output", relative, "--scratch", realScratch]),
-    /analyze does not accept --scratch/u,
-  );
-  await assert.rejects(
-    () => main(["node", "runner.mjs", "validate", "--output", relative, "--scratch", path.join(relative, "analysis")]),
-    /remain outside the run/u,
-  );
 }
+
+function assertIsInsideDotDotPrefixBoundaries(parent, runDir) {
+  assert.equal(typeof runnerModule.isInside, "function");
+  assert.equal(runnerModule.isInside(runDir, runDir), true);
+  assert.equal(runnerModule.isInside(runDir, path.join(runDir, "..scratch")), true);
+  assert.equal(runnerModule.isInside(runDir, path.join(runDir, "..scratch", "nested")), true);
+  assert.equal(runnerModule.isInside(runDir, path.dirname(runDir)), false);
+  assert.equal(runnerModule.isInside(runDir, path.join(runDir, "..")), false);
+  assert.equal(runnerModule.isInside(runDir, path.join(parent, "scratch")), false);
+  assert.equal(runnerModule.isInside(runDir, path.join(parent, "..sibling")), false);
+}
+
+test("isInside and validateFixture019 refuse run/..scratch while accepting .. and sibling ../scratch", async () => {
+  const fixture = await temporaryOutput("f019-dotdot-scratch-");
+  const { parent, output } = fixture;
+  const relative = path.relative(root, output);
+  const insideDotDot = path.join(output, "..scratch");
+  const siblingScratch = path.join(output, "..", "scratch");
+  const parentScratch = path.join(output, "..");
+  try {
+    await executeFixture019({ protocol: "fm-t01", profile: "smoke", output: relative, resume: false });
+    await analyzeFixture019(relative);
+    await mkdir(insideDotDot);
+    await mkdir(siblingScratch);
+    await assert.rejects(
+      () => validateFixture019(relative, { scratchDirectory: insideDotDot }),
+      /remain outside the run/u,
+    );
+    await assert.rejects(
+      () => validateFixture019(relative, { scratchDirectory: path.join(output, "..uncreated") }),
+      /remain outside the run/u,
+    );
+    assert.equal((await validateFixture019(relative, { scratchDirectory: siblingScratch })).valid, true);
+    assert.deepEqual(await readdir(siblingScratch), []);
+    assert.equal((await validateFixture019(relative, { scratchDirectory: parentScratch })).valid, true);
+    await assert.rejects(
+      () => executeFixture019({ protocol: "fm-t01", profile: "smoke", output: "..", resume: false }),
+      /remain inside the repository/u,
+    );
+    assertIsInsideDotDotPrefixBoundaries(parent, output);
+  } finally {
+    await cleanup(fixture);
+  }
+});
 
 test("validateFixture019 checks stored files before scratch and refuses scratch inside run or invalid targets", async () => {
   const fixture = await temporaryOutput("f019-validate-scratch-refusal-");
