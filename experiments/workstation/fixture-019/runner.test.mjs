@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { readdirSync } from "node:fs";
 import {
   chmod,
@@ -797,6 +798,37 @@ test("PythonWorker failProtocol records killTree failure, waits for exit, and su
   }
 });
 
+function assertReadOnlyParentScratchError(code) {
+  return (error) => {
+    assert.equal(error instanceof Error, true);
+    assert.equal(error.code, code);
+    assert.match(error.message, /parent directory is not writable/u);
+    assert.match(error.message, /--scratch <dir>/u);
+    assert.equal(error.cause?.code, code);
+    return true;
+  };
+}
+
+async function assertSyntheticScratchCreateErrors(relative, explicitScratch) {
+  for (const code of ["EACCES", "EPERM", "EROFS"]) {
+    const original = Object.assign(new Error(`synthetic ${code}`), { code });
+    const createTempDir = async () => { throw original; };
+    await assert.rejects(
+      () => validateFixture019(relative, { createTempDir }),
+      (error) => assertReadOnlyParentScratchError(code)(error) && error.cause === original,
+    );
+    await assert.rejects(
+      () => validateFixture019(relative, { scratchDirectory: explicitScratch, createTempDir }),
+      (error) => error === original,
+    );
+  }
+  const enospc = Object.assign(new Error("synthetic ENOSPC"), { code: "ENOSPC" });
+  await assert.rejects(
+    () => validateFixture019(relative, { createTempDir: async () => { throw enospc; } }),
+    (error) => error === enospc,
+  );
+}
+
 test("validateFixture019 needs --scratch when the run parent directory is read-only", {
   skip: readOnlyParentSkipReason(),
 }, async () => {
@@ -807,7 +839,14 @@ test("validateFixture019 needs --scratch when the run parent directory is read-o
     await executeFixture019({ profile: "smoke", output: relative, resume: false });
     await analyzeFixture019(relative);
     await chmod(fixture.parent, 0o555);
-    await assert.rejects(() => validateFixture019(relative), { code: "EACCES" });
+    await assert.rejects(
+      () => validateFixture019(relative),
+      assertReadOnlyParentScratchError("EACCES"),
+    );
+    await assert.rejects(
+      () => main(["node", "runner.mjs", "validate", "--output", relative]),
+      assertReadOnlyParentScratchError("EACCES"),
+    );
     assert.deepEqual(await validateFixture019(relative, { scratchDirectory: scratchFixture.parent }), {
       valid: true,
       decision: "diagnostic-pass",
@@ -818,6 +857,8 @@ test("validateFixture019 needs --scratch when the run parent directory is read-o
       "node", "runner.mjs", "validate", "--output", relative, "--scratch", scratchFixture.parent,
     ]);
     assert.equal(cliValidated.valid, true);
+    await restoreWritable(fixture.parent);
+    await assertSyntheticScratchCreateErrors(relative, scratchFixture.parent);
   } finally {
     await restoreWritable(fixture.parent);
     await cleanup(fixture, scratchFixture);
@@ -1218,6 +1259,126 @@ test("PythonWorker keeps signal handlers after ok:false reply so SIGINT during c
   try {
     await assertCloseAfterErrorReplyHandlesSigint(fixture.parent);
     await assertMainCloseAfterErrorReplyReRaisesSigint(fixture.parent);
+  } finally {
+    await cleanup(fixture);
+  }
+});
+
+function createInjectedExecutionRuntime() {
+  return Object.assign(new EventEmitter(), {
+    version: process.version,
+    platform: process.platform,
+    arch: process.arch,
+  });
+}
+
+async function runMainSilently(argv, environment, runtime, hooks) {
+  const lines = [];
+  const previousLog = console.log;
+  console.log = (...values) => { lines.push(values.join(" ")); };
+  try {
+    await main(argv, environment, runtime, hooks);
+  } finally {
+    console.log = previousLog;
+  }
+  return JSON.parse(lines.join("\n"));
+}
+
+function makePostWorkerSignalReadHook({
+  executionRuntime,
+  scratchBase,
+  processSigintBefore,
+  processSigtermBefore,
+  firstSignal,
+  secondSignal,
+  windowState,
+}) {
+  return async (target, ...rest) => {
+    if (!windowState.called) {
+      windowState.called = true;
+      assert.equal(process.listenerCount("SIGINT"), processSigintBefore);
+      assert.equal(process.listenerCount("SIGTERM"), processSigtermBefore);
+      const entries = await readdir(scratchBase);
+      windowState.activeCount = entries.filter((name) => name.startsWith("fixture-019-validate-")).length;
+      windowState.firstHandled = executionRuntime.emit(firstSignal);
+      windowState.secondHandled = executionRuntime.emit(secondSignal);
+    }
+    return readFile(target, ...rest);
+  };
+}
+
+async function assertPostWorkerSignalCleansScratchAndReRaises(
+  relative,
+  scratchBase,
+  firstSignal,
+  secondSignal,
+) {
+  const executionRuntime = createInjectedExecutionRuntime();
+  const processSigintBefore = process.listenerCount("SIGINT");
+  const processSigtermBefore = process.listenerCount("SIGTERM");
+  const reRaised = [];
+  const windowState = { called: false, firstHandled: false, secondHandled: false, activeCount: 0 };
+  const reRaiseSignal = (signal) => {
+    const remainingValidateDirs = readdirSync(scratchBase)
+      .filter((entry) => entry.startsWith("fixture-019-validate-"));
+    reRaised.push({
+      signal,
+      remainingValidateDirs,
+      sigintListeners: executionRuntime.listenerCount("SIGINT"),
+      sigtermListeners: executionRuntime.listenerCount("SIGTERM"),
+    });
+  };
+  const readStoredFile = makePostWorkerSignalReadHook({
+    executionRuntime,
+    scratchBase,
+    processSigintBefore,
+    processSigtermBefore,
+    firstSignal,
+    secondSignal,
+    windowState,
+  });
+  const output = await runMainSilently(
+    ["node", "runner.mjs", "validate", "--output", relative, "--scratch", scratchBase],
+    process.env,
+    executionRuntime,
+    { reRaiseSignal, readStoredFile },
+  );
+  assert.equal(output.valid, true);
+  assert.deepEqual(windowState, { called: true, firstHandled: true, secondHandled: true, activeCount: 1 });
+  assert.deepEqual(await readdir(scratchBase), []);
+  assert.deepEqual(reRaised, [{
+    signal: firstSignal,
+    remainingValidateDirs: [],
+    sigintListeners: 0,
+    sigtermListeners: 0,
+  }]);
+  assert.equal(executionRuntime.listenerCount("SIGINT"), 0);
+  assert.equal(executionRuntime.listenerCount("SIGTERM"), 0);
+}
+
+test("main validate covers post-worker read and cleanup window for SIGINT and SIGTERM before re-raising", async () => {
+  const fixture = await temporaryOutput("f019-main-post-worker-signal-");
+  const relative = path.relative(root, fixture.output);
+  const scratchBase = path.join(fixture.parent, "scratch-base");
+  try {
+    await executeFixture019({ profile: "smoke", output: relative, resume: false });
+    await analyzeFixture019(relative);
+    await mkdir(scratchBase);
+    await assertPostWorkerSignalCleansScratchAndReRaises(relative, scratchBase, "SIGINT", "SIGTERM");
+    await assertPostWorkerSignalCleansScratchAndReRaises(relative, scratchBase, "SIGTERM", "SIGINT");
+    await assertPostWorkerSignalCleansScratchAndReRaises(relative, scratchBase, "SIGINT", "SIGINT");
+    const cleanRuntime = createInjectedExecutionRuntime();
+    const cleanReRaised = [];
+    const cleanOutput = await runMainSilently(
+      ["node", "runner.mjs", "validate", "--output", relative, "--scratch", scratchBase],
+      process.env,
+      cleanRuntime,
+      { reRaiseSignal: (signal) => { cleanReRaised.push(signal); } },
+    );
+    assert.equal(cleanOutput.valid, true);
+    assert.deepEqual(cleanReRaised, []);
+    assert.equal(cleanRuntime.listenerCount("SIGINT"), 0);
+    assert.equal(cleanRuntime.listenerCount("SIGTERM"), 0);
   } finally {
     await cleanup(fixture);
   }

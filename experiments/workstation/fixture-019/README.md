@@ -53,8 +53,8 @@ npm run workstation:fixture-019 -- validate --output experiments/workstation/run
 
 Validation recomputes the analysis in a temporary directory created beside the
 run directory, so it needs write access to the run's parent. When that parent is
-read-only, pass `--scratch <dir>` to `validate` to use another existing
-non-symlink directory outside the run.
+read-only (`EACCES`, `EPERM`, or `EROFS`), `validate` fails and names
+`--scratch <dir>`; pass another existing non-symlink directory outside the run.
 
 The runner and the fixture tests spawn `python` from `PATH`. Set
 `TWENTYW_FIXTURE_019_PYTHON` to an absolute interpreter path to use another

@@ -568,8 +568,8 @@ function parseOptions(argv) {
   return { action, options };
 }
 
-async function loadJson(file) {
-  return JSON.parse(await readFile(file, "utf8"));
+async function loadJson(file, read = readFile) {
+  return JSON.parse(await read(file, "utf8"));
 }
 
 function outputDirectory(value) {
@@ -627,8 +627,8 @@ async function assertRegularOutputFile(file, { allowMissing = false } = {}) {
   }
 }
 
-async function fileSha256(file) {
-  return createHash("sha256").update(await readFile(file)).digest("hex");
+async function fileSha256(file, read = readFile) {
+  return createHash("sha256").update(await read(file)).digest("hex");
 }
 
 function seedCommitment(seeds) {
@@ -1806,10 +1806,15 @@ async function assertStoredRunAndAnalysisFiles(directory) {
   await Promise.all(required.map((file) => assertRegularOutputFile(file)));
 }
 
-async function assertResampleDigestsMatch(storedResampleDir, recomputedResampleDir, stored) {
+async function assertResampleDigestsMatch(
+  storedResampleDir,
+  recomputedResampleDir,
+  stored,
+  readStoredFile = readFile,
+) {
   const [storedSign, storedIndex, recomputedSign, recomputedIndex] = await Promise.all([
-    fileSha256(path.join(storedResampleDir, "primary-sign-vectors.i8")),
-    fileSha256(path.join(storedResampleDir, "primary-bootstrap-indices.u32le")),
+    fileSha256(path.join(storedResampleDir, "primary-sign-vectors.i8"), readStoredFile),
+    fileSha256(path.join(storedResampleDir, "primary-bootstrap-indices.u32le"), readStoredFile),
     fileSha256(path.join(recomputedResampleDir, "primary-sign-vectors.i8")),
     fileSha256(path.join(recomputedResampleDir, "primary-bootstrap-indices.u32le")),
   ]);
@@ -1841,9 +1846,33 @@ async function resolveValidationScratchBase(runDirectory, scratchDirectory) {
   return resolvedScratch;
 }
 
-async function createValidationScratchDirectory(runDirectory, scratchDirectory) {
+const READ_ONLY_SCRATCH_CODES = new Set(["EACCES", "EPERM", "EROFS"]);
+
+function wrapDefaultScratchCreateError(error, baseDirectory, scratchDirectory) {
+  if (scratchDirectory !== undefined || !READ_ONLY_SCRATCH_CODES.has(error?.code)) {
+    return error;
+  }
+  const wrapped = new Error(
+    `Fixture 019 cannot create a temporary validation directory in ${baseDirectory}: `
+    + `the run's parent directory is not writable (${error.code}); pass --scratch <dir>.`,
+    { cause: error },
+  );
+  wrapped.code = error.code;
+  return wrapped;
+}
+
+async function createValidationScratchDirectory(
+  runDirectory,
+  scratchDirectory,
+  createTempDir = mkdtemp,
+) {
   const baseDirectory = await resolveValidationScratchBase(runDirectory, scratchDirectory);
-  const created = await mkdtemp(path.join(baseDirectory, "fixture-019-validate-"));
+  let created;
+  try {
+    created = await createTempDir(path.join(baseDirectory, "fixture-019-validate-"));
+  } catch (error) {
+    throw wrapDefaultScratchCreateError(error, baseDirectory, scratchDirectory);
+  }
   try {
     await assertSafeScratchDirectory(created, runDirectory);
     return created;
@@ -1854,16 +1883,27 @@ async function createValidationScratchDirectory(runDirectory, scratchDirectory) 
 }
 
 export async function validateFixture019(output, options = {}) {
-  const { scratchDirectory, ...executionIdentity } = options;
+  const {
+    scratchDirectory,
+    readStoredFile = readFile,
+    createTempDir = mkdtemp,
+    ...executionIdentity
+  } = options;
+  assertWorkerHook("readStoredFile", readStoredFile);
+  assertWorkerHook("createTempDir", createTempDir);
   const directory = outputDirectory(output);
   await assertSafeOutputPath(directory, { requireExisting: true });
   await assertStoredRunAndAnalysisFiles(directory);
-  const tempAnalysisDir = await createValidationScratchDirectory(directory, scratchDirectory);
+  const tempAnalysisDir = await createValidationScratchDirectory(
+    directory,
+    scratchDirectory,
+    createTempDir,
+  );
   try {
     const expected = await recomputeAnalysisInDirectory(directory, tempAnalysisDir, executionIdentity, {
       scratchRunDirectory: directory,
     });
-    const stored = await loadJson(path.join(directory, "analysis", "summary.json"));
+    const stored = await loadJson(path.join(directory, "analysis", "summary.json"), readStoredFile);
     if (canonicalize(expected) !== canonicalize(stored)) {
       throw new Error("Fixture 019 stored analysis is not reproducible.");
     }
@@ -1871,6 +1911,7 @@ export async function validateFixture019(output, options = {}) {
       path.join(directory, "analysis", "resamples"),
       path.join(tempAnalysisDir, "resamples"),
       stored,
+      readStoredFile,
     );
     return { valid: true, decision: expected.decision, claim_eligible: false, scientific_result: false };
   } finally {
@@ -1897,7 +1938,13 @@ export async function prepareFixture019(profile, { protocol = "fm-t02" } = {}) {
   };
 }
 
-async function runMainAction(action, options, executionEnvironment, executionRuntime) {
+async function runMainAction(
+  action,
+  options,
+  executionEnvironment,
+  executionRuntime,
+  readStoredFile,
+) {
   const executionIdentity = {
     executionEnvironment,
     executionRuntime,
@@ -1924,19 +1971,63 @@ async function runMainAction(action, options, executionEnvironment, executionRun
     console.log(JSON.stringify(await analyzeFixture019(options.output, executionIdentity), null, 2));
     return;
   }
-  const validateOptions = options.scratch === undefined
-    ? executionIdentity
-    : { ...executionIdentity, scratchDirectory: options.scratch };
+  const validateOptions = {
+    ...executionIdentity,
+    readStoredFile,
+    ...(options.scratch === undefined ? {} : { scratchDirectory: options.scratch }),
+  };
   console.log(JSON.stringify(await validateFixture019(options.output, validateOptions), null, 2));
+}
+
+function assertSignalRuntime(executionRuntime) {
+  if (
+    typeof executionRuntime?.on !== "function"
+    || typeof executionRuntime?.off !== "function"
+  ) {
+    throw new TypeError("executionRuntime must provide on and off signal listener methods.");
+  }
+}
+
+function removeCliSignalListeners(executionRuntime, listeners) {
+  for (const [signal, handler] of listeners) {
+    executionRuntime.off(signal, handler);
+  }
+}
+
+function installCliSignalListeners(executionRuntime, recordSignal) {
+  assertSignalRuntime(executionRuntime);
+  const listeners = [];
+  try {
+    for (const signal of WORKER_SIGNALS) {
+      const handler = () => {
+        recordSignal(signal);
+      };
+      executionRuntime.on(signal, handler);
+      listeners.push([signal, handler]);
+    }
+    return listeners;
+  } catch (error) {
+    removeCliSignalListeners(executionRuntime, listeners);
+    throw error;
+  }
+}
+
+function resolveMainHooks({
+  reRaiseSignal = defaultReRaiseSignal,
+  readStoredFile = readFile,
+} = {}) {
+  assertWorkerHook("reRaiseSignal", reRaiseSignal);
+  assertWorkerHook("readStoredFile", readStoredFile);
+  return { reRaiseSignal, readStoredFile };
 }
 
 export async function main(
   argv = process.argv,
   executionEnvironment = process.env,
   executionRuntime = process,
-  { reRaiseSignal = defaultReRaiseSignal } = {},
+  hooks = {},
 ) {
-  assertWorkerHook("reRaiseSignal", reRaiseSignal);
+  const { reRaiseSignal, readStoredFile } = resolveMainHooks(hooks);
   const { action, options } = parseOptions(argv);
   assertExperimentExecutionEnvironment({
     artifact: "fixture-019",
@@ -1946,12 +2037,14 @@ export async function main(
   const recordSignal = (signal) => {
     recordedSignal ??= signal;
   };
+  const signalListeners = installCliSignalListeners(executionRuntime, recordSignal);
   try {
     await cliSignalStorage.run(
       recordSignal,
-      () => runMainAction(action, options, executionEnvironment, executionRuntime),
+      () => runMainAction(action, options, executionEnvironment, executionRuntime, readStoredFile),
     );
   } finally {
+    removeCliSignalListeners(executionRuntime, signalListeners);
     if (recordedSignal !== null) {
       reRaiseSignal(recordedSignal);
     }
