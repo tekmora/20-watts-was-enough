@@ -24,7 +24,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { canonicalize, openCheckpointLedger, sha256Hex } from "../lib/checkpoint-ledger.mjs";
-import { acquireLock } from "../lib/output-lock.mjs";
+import { acquireLock, OUTPUT_LOCK_IO_TIMEOUT_MS } from "../lib/output-lock.mjs";
 import { fixture019ScientificPayload, fixture019WorkKey } from "./contract.mjs";
 import * as runnerModule from "./runner.mjs";
 import { fixture019T01ScientificPayload, fixture019T01WorkKey } from "./t01-contract.mjs";
@@ -234,7 +234,7 @@ test("analysis refuses a truncated summary.json without replacing it", async () 
   }
 });
 
-test("resume ignores a stranded sibling and preserves identical or conflicting metadata", async () => {
+test("resume ignores a stranded sibling and compares existing metadata without staging", async (t) => {
   const fixture = await temporaryOutput("f019-stray-run-");
   const output = path.relative(root, fixture.output);
   const options = { profile: "smoke", output, resume: true };
@@ -250,55 +250,98 @@ test("resume ignores a stranded sibling and preserves identical or conflicting m
     const compact = canonicalize(run);
     await writeFile(runPath, compact);
     const before = await fileIdentity(runPath);
+    const realOpen = fsPromises.open;
+    let stagingAttempts = 0;
+    t.mock.method(fsPromises, "open", async (file, ...args) => {
+      if (path.dirname(file) === fixture.output && /^\.run\.json\..+\.tmp$/u.test(path.basename(file))) {
+        stagingAttempts += 1;
+        throw Object.assign(new Error("injected staging failure"), { code: "EACCES" });
+      }
+      return realOpen(file, ...args);
+    });
+    syncBuiltinESMExports();
     await executeFixture019(options);
     assert.deepEqual(await fileIdentity(runPath), before);
     assert.equal(await readFile(runPath, "utf8"), compact);
     await writeFile(runPath, "{}");
     await assert.rejects(() => executeFixture019(options), /Refusing to replace non-identical run\.json/u);
+    assert.equal(stagingAttempts, 0);
     assert.equal(await readFile(runPath, "utf8"), "{}");
     assert.equal(await readFile(stray, "utf8"), '{"schema":');
     const siblings = (await readdir(fixture.output)).filter((name) => name.endsWith(".tmp"));
     assert.deepEqual(siblings, [path.basename(stray)]);
   } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
     await cleanup(fixture);
   }
 });
 
-test("metadata publication cleans up failed links and falls back only for unsupported links", async (t) => {
+async function stagedMetadataBytes(temporary) {
+  if (process.platform === "win32") return readFile(temporary);
+  const { mode, bytes } = await readFileModeAndBytes(temporary);
+  assert.equal(mode, 0o600);
+  return bytes;
+}
+
+for (const code of ["EPERM", "ENOTSUP", "EXDEV", "EIO"]) {
+  test(`metadata publication leaves no final or temporary file on ${code}`, async (t) => {
+    const fixture = await temporaryOutput("f019-link-");
+    const output = path.relative(root, fixture.output);
+    const runPath = path.join(fixture.output, "run.json");
+    const realLink = fsPromises.link;
+    const failure = Object.assign(new Error("injected link failure"), { code });
+    t.mock.method(fsPromises, "link", async (temporary, final) => {
+      if (final !== runPath) return realLink(temporary, final);
+      assert.equal(path.dirname(temporary), fixture.output);
+      assert.match(path.basename(temporary), /^\.run\.json\..+\.tmp$/u);
+      assert.equal(JSON.parse(await stagedMetadataBytes(temporary)).artifact, "fixture-019");
+      throw failure;
+    });
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(() => executeFixture019({ profile: "smoke", output }), (error) => {
+        if (code === "EIO") return error === failure;
+        assert.equal(error.cause, failure);
+        assert.equal(error.message, "Fixture 019 cannot publish run.json atomically: "
+          + `the output directory does not support hard links (${code}). `
+          + "Use an output directory on a filesystem with hard-link support.");
+        return true;
+      });
+      await assert.rejects(() => stat(runPath), { code: "ENOENT" });
+      assert.deepEqual((await readdir(fixture.output)).filter((name) => name.endsWith(".tmp")), []);
+    } finally {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+      await cleanup(fixture);
+    }
+  });
+}
+
+test("metadata publication awaits a delayed link and compares a racing run.json", async (t) => {
   const fixture = await temporaryOutput("f019-link-");
   const output = path.relative(root, fixture.output);
-  const options = { profile: "smoke", output };
   const runPath = path.join(fixture.output, "run.json");
   const realLink = fsPromises.link;
-  let code = "EIO";
-  let staged;
+  let winner;
   t.mock.method(fsPromises, "link", async (temporary, final) => {
     if (final !== runPath) return realLink(temporary, final);
-    assert.equal(path.dirname(temporary), fixture.output);
-    assert.match(path.basename(temporary), /^\.run\.json\..+\.tmp$/u);
-    staged = await readFileModeAndBytes(temporary);
-    throw Object.assign(new Error("injected link failure"), { code });
+    t.mock.timers.tick(OUTPUT_LOCK_IO_TIMEOUT_MS + 1);
+    t.mock.timers.reset();
+    winner = canonicalize(JSON.parse(await readFile(temporary, "utf8")));
+    await writeFile(final, winner, { flag: "wx" });
+    await assert.rejects(() => acquireLock(fixture.output, "fixture-019"), { code: "EEXIST" });
+    return realLink(temporary, final);
   });
   syncBuiltinESMExports();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   try {
-    await assert.rejects(() => executeFixture019(options), { code: "EIO" });
-    await assert.rejects(() => stat(runPath), { code: "ENOENT" });
-    assert.equal(staged.mode, 0o600);
-    assert.equal(JSON.parse(staged.bytes).artifact, "fixture-019");
-    code = "ENOTSUP";
-    await executeFixture019({ ...options, resume: true });
-    assert.deepEqual(await readFile(runPath), staged.bytes);
-    code = "EXDEV";
-    const before = await fileIdentity(runPath);
-    await executeFixture019({ ...options, resume: true });
-    assert.deepEqual(await fileIdentity(runPath), before);
-    code = "EPERM";
-    await writeFile(runPath, "{}");
-    await assert.rejects(() => executeFixture019({ ...options, resume: true }), /non-identical run\.json/u);
-    assert.equal(await readFile(runPath, "utf8"), "{}");
+    const { run } = await executeFixture019({ profile: "smoke", output });
+    assert.equal(winner, canonicalize(run));
+    assert.equal(await readFile(runPath, "utf8"), winner);
     assert.deepEqual((await readdir(fixture.output)).filter((name) => name.endsWith(".tmp")), []);
   } finally {
-    t.mock.restoreAll();
+    t.mock.reset();
     syncBuiltinESMExports();
     await cleanup(fixture);
   }

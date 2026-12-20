@@ -12,7 +12,6 @@ import {
   rm,
   stat,
   unlink,
-  writeFile,
 } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,7 +21,7 @@ import { createInterface } from "node:readline";
 import { homedir } from "node:os";
 import { performance } from "node:perf_hooks";
 import { exactKeys } from "../lib/exact-keys.mjs";
-import { acquireLock, OUTPUT_LOCK_IO_TIMEOUT_MS } from "../lib/output-lock.mjs";
+import { acquireLock } from "../lib/output-lock.mjs";
 
 import {
   canonicalize,
@@ -1281,14 +1280,26 @@ function workUnits(inputs) {
   return inputs.track.makeUnits(inputs);
 }
 
-async function publishMetadata(temporary, file, body, signal) {
-  signal.throwIfAborted();
+async function assertMatchingMetadata(file, value, cause) {
+  await assertRegularOutputFile(file);
+  const existing = await loadJson(file);
+  if (canonicalize(existing) !== canonicalize(value)) {
+    throw new Error(`Refusing to replace non-identical ${path.basename(file)}.`, { cause });
+  }
+}
+
+async function publishMetadata(temporary, file, value) {
   try {
     await link(temporary, file);
-  } catch (error) {
-    if (!["EPERM", "ENOTSUP", "EXDEV"].includes(error.code)) throw error;
-    // Without hard links, wx still refuses replacement but a crash can interrupt the write.
-    await writeFile(file, body, { flag: "wx", mode: 0o600, signal });
+  } catch (cause) {
+    if (cause.code === "EEXIST") return assertMatchingMetadata(file, value, cause);
+    if (!["EPERM", "ENOTSUP", "EXDEV"].includes(cause.code)) throw cause;
+    throw new Error(
+      `Fixture 019 cannot publish ${path.basename(file)} atomically: `
+      + `the output directory does not support hard links (${cause.code}). `
+      + "Use an output directory on a filesystem with hard-link support.",
+      { cause },
+    );
   }
 }
 
@@ -1300,39 +1311,30 @@ async function removeMetadataTemp(temporary) {
   }
 }
 
-async function stageStableJson(file, value, signal) {
+async function stageStableJson(file, value) {
   const body = `${JSON.stringify(value, null, 2)}\n`;
   const temporary = path.join(path.dirname(file), `.${path.basename(file)}.${randomUUID()}.tmp`);
   const handle = await open(temporary, "wx", 0o600);
   try {
     try {
-      await handle.writeFile(body, { signal });
+      await handle.writeFile(body);
       await handle.sync();
     } finally {
       await handle.close();
     }
-    try {
-      await publishMetadata(temporary, file, body, signal);
-    } catch (error) {
-      if (error.code !== "EEXIST") throw error;
-      await assertRegularOutputFile(file);
-      const existing = await loadJson(file);
-      if (canonicalize(existing) !== canonicalize(value)) {
-        throw new Error(`Refusing to replace non-identical ${path.basename(file)}.`, { cause: error });
-      }
-    }
+    await publishMetadata(temporary, file, value);
   } finally {
     await removeMetadataTemp(temporary);
   }
 }
 
 async function writeStableJson(file, value) {
-  const controller = new AbortController();
-  const outcome = await raceDeadline(stageStableJson(file, value, controller.signal), OUTPUT_LOCK_IO_TIMEOUT_MS);
-  if (outcome.timedOut) {
-    const error = new Error(`Fixture 019 timed out writing ${path.basename(file)}.`);
-    controller.abort(error);
-    throw error;
+  try {
+    await assertMatchingMetadata(file, value);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    // Publication must settle while the caller still holds the output lock.
+    await stageStableJson(file, value);
   }
 }
 

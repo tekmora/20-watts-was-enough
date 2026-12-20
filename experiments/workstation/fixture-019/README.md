@@ -72,8 +72,9 @@ can be incomplete. The runner rejects this torn tail on `--resume true`.
 Rename the damaged run directory to preserve it as evidence. Do not edit its
 contents. Start a fresh run in a new output directory with `--resume false`.
 
-When the runner can create hard links, `run.json` and `analysis/summary.json`
-appear only after each file is complete and synced. A crash can leave a
+`run.json` and `analysis/summary.json` appear only after each file is complete
+and synced. The runner refuses to publish metadata in output directories
+without hard-link support. A crash can leave a
 `.run.json.*.tmp` or `.summary.json.*.tmp` file in the same directory.
 You can delete these temporary files after confirming that no runner is
 active for this run.
