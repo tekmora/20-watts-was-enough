@@ -1,7 +1,9 @@
-import { execFileSync } from "node:child_process";
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -98,4 +100,43 @@ export async function fileIdentity(file) {
   } finally {
     await handle.close();
   }
+}
+
+// processPsState queries procps or BSD ps (`ps -o stat= -p <pid>`) under the test process's
+// environment, returning null when pid is gone (status 1).
+export function processPsState(pid) {
+  const result = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], {
+    encoding: "utf8",
+    timeout: 5_000,
+    killSignal: "SIGKILL",
+    windowsHide: true,
+  });
+  if (result.error) throw result.error;
+  if (result.status === 1) return null;
+  assert.equal(result.status, 0, `ps -p ${pid} failed (${result.status ?? result.signal}): ${result.stderr}`);
+  return result.stdout.trim();
+}
+
+// processHasExited returns true when pid is gone (ESRCH or ps exit 1) or when procps or
+// BSD ps reports an unreaped zombie state starting with Z.
+export function processHasExited(pid) {
+  try {
+    process.kill(pid, 0);
+  } catch (error) {
+    if (error?.code === "ESRCH") return true;
+    throw error;
+  }
+  const state = processPsState(pid);
+  return state === null || state.startsWith("Z");
+}
+
+// waitForProcessExit polls up to 2 s in 50 ms steps until pid is gone (ESRCH) or an
+// unreaped zombie.
+export async function waitForProcessExit(pid) {
+  const maxSteps = 40;
+  for (let step = 0; step < maxSteps; step += 1) {
+    if (processHasExited(pid)) break;
+    await delay(50);
+  }
+  assert.ok(processHasExited(pid), `${pid} still runs after 2 s`);
 }

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readdirSync } from "node:fs";
 import {
   chmod,
   mkdir,
@@ -33,7 +34,12 @@ import {
   temporaryOutput,
   writeRehashedCheckpoint,
 } from "../lib/runner-test-helpers.mjs";
-import { fileIdentity, verifiedFixture019Python } from "./test-helpers.mjs";
+import {
+  fileIdentity,
+  processHasExited,
+  verifiedFixture019Python,
+  waitForProcessExit,
+} from "./test-helpers.mjs";
 
 const {
   FIXTURE_019_PYTHON_VARIABLE,
@@ -551,20 +557,6 @@ async function readPidFromFileWithinDeadline(pidFile) {
   throw new Error(`timed out waiting for pid file ${pidFile}`);
 }
 
-async function waitForProcessEsrch(pid) {
-  const maxSteps = 100;
-  for (let step = 0; step < maxSteps; step += 1) {
-    try {
-      process.kill(pid, 0);
-    } catch (error) {
-      if (error?.code === "ESRCH") return;
-      throw error;
-    }
-    await delay(50);
-  }
-  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
-}
-
 async function runMainCapturingJson(argv) {
   const lines = [];
   const previousLog = console.log;
@@ -603,8 +595,7 @@ test("PythonWorker kills wrapper command process group so sleeping descendant ex
       () => worker.request({ action: "environment" }),
       /timed out after 150 ms/u,
     );
-    await waitForProcessEsrch(descendantPid);
-    assertProcessGone(descendantPid);
+    await waitForProcessExit(descendantPid);
     assertProcessGone(worker.child.pid);
   } finally {
     killGroupIfAlive(worker.child.pid);
@@ -631,15 +622,22 @@ function emitSignalWithoutHarnessListeners(signal, preExistingRaw) {
   }
 }
 
+function assertCancelledBySignal(signal) {
+  return (error) => (
+    typeof runnerModule.Fixture019CancelledError === "function"
+    && error instanceof runnerModule.Fixture019CancelledError
+    && error.code === "FIXTURE_019_CANCELLED"
+    && error.signal === signal
+  );
+}
+
 async function assertSignalKillsWorkerGroup(signal, directory) {
   const pidFile = path.join(directory, `${signal}.pid`);
   const pidTmpFile = path.join(directory, `${signal}.pid.tmp`);
   const preExistingRaw = process.rawListeners(signal);
   const sigintBefore = process.listenerCount("SIGINT");
   const sigtermBefore = process.listenerCount("SIGTERM");
-  const reRaised = [];
-  let resolveReRaise;
-  const reRaisedOnce = new Promise((resolve) => { resolveReRaise = resolve; });
+  const recorded = [];
   const worker = new runnerModule.PythonWorker({
     command: "sh",
     args: [
@@ -649,9 +647,8 @@ async function assertSignalKillsWorkerGroup(signal, directory) {
       pidTmpFile,
       pidFile,
     ],
-    reRaiseSignal: (received) => {
-      reRaised.push(received);
-      resolveReRaise(received);
+    onSignal: (received) => {
+      recorded.push(received);
     },
   });
   let descendantPid = null;
@@ -660,13 +657,18 @@ async function assertSignalKillsWorkerGroup(signal, directory) {
     assert.equal(process.listenerCount("SIGTERM"), sigtermBefore + 1);
     descendantPid = await readPidFromFileWithinDeadline(pidFile);
     assert.doesNotThrow(() => process.kill(descendantPid, 0));
+    const pendingRequest = worker.request({ action: "environment" });
     emitSignalWithoutHarnessListeners(signal, preExistingRaw);
-    await waitForProcessEsrch(descendantPid);
-    const outcome = await Promise.race([reRaisedOnce, delay(5_000).then(() => "timed-out")]);
-    assert.equal(outcome, signal);
-    assert.deepEqual(reRaised, [signal]);
+    await assert.rejects(() => pendingRequest, assertCancelledBySignal(signal));
+    await waitForProcessExit(descendantPid);
+    assert.equal(worker.cancelledSignal, signal);
+    assert.deepEqual(recorded, [signal]);
+    await assert.rejects(
+      () => worker.request({ action: "environment" }),
+      assertCancelledBySignal(signal),
+    );
     await worker.close();
-    assertProcessGone(descendantPid);
+    assert.equal(processHasExited(descendantPid), true);
     assertProcessGone(worker.child.pid);
     assert.equal(process.listenerCount("SIGINT"), sigintBefore);
     assert.equal(process.listenerCount("SIGTERM"), sigtermBefore);
@@ -703,7 +705,7 @@ async function assertSignalListenersDoNotStack(sigintBefore, sigtermBefore) {
   }
 }
 
-test("PythonWorker kills worker group on SIGINT and SIGTERM, re-raises once, and removes signal listeners on close and failure", {
+test("PythonWorker kills worker group on SIGINT and SIGTERM, rejects pending and next requests, and removes signal listeners on close and failure", {
   skip: process.platform === "win32" ? "POSIX process-group signal test uses sh wrapper" : false,
 }, async () => {
   const fixture = await temporaryOutput("f019-worker-signal-");
@@ -744,8 +746,8 @@ test("PythonWorker early worker exit kills detached process group before rejecti
       () => worker.request({ action: "environment" }),
       /Fixture 019 worker exited early/u,
     );
-    await waitForProcessEsrch(descendantPid);
-    assertProcessGone(descendantPid);
+    await waitForProcessExit(descendantPid);
+    assertProcessGone(worker.child.pid);
     assert.equal(process.listenerCount("SIGINT"), sigintBefore);
     assert.equal(process.listenerCount("SIGTERM"), sigtermBefore);
   } finally {
@@ -987,6 +989,112 @@ test("validateFixture019 uses explicit scratch elsewhere via option and CLI --sc
     assert.deepEqual(await readdir(explicitScratch), []);
   } finally {
     await restoreWritable(explicitScratch);
+    await cleanup(fixture);
+  }
+});
+
+async function writeHangingValidateWrapper(directory, name, environmentRecord, pidFile) {
+  const wrapperPath = path.join(directory, name);
+  const pidTmpFile = `${pidFile}.tmp`;
+  const envReply = JSON.stringify({ ok: true, result: environmentRecord });
+  const script = [
+    "#!/bin/sh",
+    "IFS= read -r _ || exit 1",
+    `printf '%s\\n' '${envReply}'`,
+    "IFS= read -r _ || exit 1",
+    "sleep 600 &",
+    `printf '%s\\n' "$!" > "${pidTmpFile}"`,
+    `mv "${pidTmpFile}" "${pidFile}"`,
+    "wait",
+    "",
+  ].join("\n");
+  await writeFile(wrapperPath, script, "utf8");
+  await chmod(wrapperPath, 0o755);
+  return wrapperPath;
+}
+
+async function assertValidateSigintViaMain(relative, scratchBase, environmentRecord, directory) {
+  const pidFile = path.join(directory, "main-validate.pid");
+  const wrapper = await writeHangingValidateWrapper(directory, "main-validate.sh", environmentRecord, pidFile);
+  const preExistingRaw = process.rawListeners("SIGINT");
+  const sigintBefore = process.listenerCount("SIGINT");
+  const sigtermBefore = process.listenerCount("SIGTERM");
+  const reRaised = [];
+  const reRaiseSignal = (signal) => {
+    const remainingValidateDirs = readdirSync(scratchBase)
+      .filter((entry) => entry.startsWith("fixture-019-validate-"));
+    reRaised.push({ signal, remainingValidateDirs });
+  };
+  let descendantPid = null;
+  try {
+    await withPythonOverride(wrapper, async () => {
+      const mainPromise = main(
+        ["node", "runner.mjs", "validate", "--output", relative, "--scratch", scratchBase],
+        process.env,
+        process,
+        { reRaiseSignal },
+      );
+      descendantPid = await readPidFromFileWithinDeadline(pidFile);
+      const activeValidateDirs = (await readdir(scratchBase))
+        .filter((entry) => entry.startsWith("fixture-019-validate-"));
+      assert.equal(activeValidateDirs.length, 1);
+      emitSignalWithoutHarnessListeners("SIGINT", preExistingRaw);
+      await assert.rejects(() => mainPromise, assertCancelledBySignal("SIGINT"));
+    });
+    assert.deepEqual(reRaised, [{ signal: "SIGINT", remainingValidateDirs: [] }]);
+    assert.deepEqual(await readdir(scratchBase), []);
+    await waitForProcessExit(descendantPid);
+    assert.equal(process.listenerCount("SIGINT"), sigintBefore);
+    assert.equal(process.listenerCount("SIGTERM"), sigtermBefore);
+  } finally {
+    killPidIfAlive(descendantPid);
+  }
+}
+
+async function assertValidateSigintDirectLibrary(relative, scratchBase, environmentRecord, directory) {
+  const pidFile = path.join(directory, "direct-validate.pid");
+  const wrapper = await writeHangingValidateWrapper(directory, "direct-validate.sh", environmentRecord, pidFile);
+  const preExistingRaw = process.rawListeners("SIGINT");
+  const sigintBefore = process.listenerCount("SIGINT");
+  const sigtermBefore = process.listenerCount("SIGTERM");
+  let descendantPid = null;
+  try {
+    await withPythonOverride(wrapper, async () => {
+      const directPromise = validateFixture019(relative, { scratchDirectory: scratchBase });
+      descendantPid = await readPidFromFileWithinDeadline(pidFile);
+      const activeValidateDirs = (await readdir(scratchBase))
+        .filter((entry) => entry.startsWith("fixture-019-validate-"));
+      assert.equal(activeValidateDirs.length, 1);
+      emitSignalWithoutHarnessListeners("SIGINT", preExistingRaw);
+      await assert.rejects(() => directPromise, assertCancelledBySignal("SIGINT"));
+    });
+    assert.deepEqual(await readdir(scratchBase), []);
+    await waitForProcessExit(descendantPid);
+    assert.equal(process.listenerCount("SIGINT"), sigintBefore);
+    assert.equal(process.listenerCount("SIGTERM"), sigtermBefore);
+  } finally {
+    killPidIfAlive(descendantPid);
+  }
+}
+
+test("main validate cleans up scratch directory before re-raising SIGINT and direct validateFixture019 does not re-raise", {
+  skip: process.platform === "win32" ? "POSIX shell wrapper and SIGINT process-group test" : false,
+}, async () => {
+  const fixture = await temporaryOutput("f019-main-sigint-validate-");
+  const relative = path.relative(root, fixture.output);
+  const scratchBase = path.join(fixture.parent, "scratch-base");
+  try {
+    const executed = await executeFixture019({
+      protocol: "fm-t01",
+      profile: "smoke",
+      output: relative,
+      resume: false,
+    });
+    await analyzeFixture019(relative);
+    await mkdir(scratchBase);
+    await assertValidateSigintViaMain(relative, scratchBase, executed.run.environment, fixture.parent);
+    await assertValidateSigintDirectLibrary(relative, scratchBase, executed.run.environment, fixture.parent);
+  } finally {
     await cleanup(fixture);
   }
 });

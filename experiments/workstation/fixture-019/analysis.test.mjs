@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 
@@ -352,3 +352,169 @@ print(out.getvalue().strip())
   assert.equal(serialized.ok, false);
   assert.equal(serialized.error_type, "ValueError");
 });
+
+const posixPermissionTestOptions = {
+  skip: process.platform === "win32"
+    ? "POSIX file permission bits and os.fchmod are unavailable on win32"
+    : false,
+};
+
+test(
+  "resample persistence preserves existing 0o640 file permissions across re-analysis",
+  posixPermissionTestOptions,
+  async () => {
+    const fixture = await temporaryOutput("f019-persist-mode-existing-");
+    const temporary = fixture.parent;
+    const signPath = path.join(temporary, "primary-sign-vectors.i8");
+    const indexPath = path.join(temporary, "primary-bootstrap-indices.u32le");
+    const request = {
+      action: "analyze",
+      contrasts: [1, 2, 3, 4, 5, 6, 7, 8],
+      resamples: 100,
+      label: "mode-preserve",
+      persist_directory: temporary,
+    };
+    try {
+      const first = workerRequest(request);
+      const firstSignBytes = await readFile(signPath);
+      const firstIndexBytes = await readFile(indexPath);
+      await chmod(signPath, 0o640);
+      await chmod(indexPath, 0o640);
+
+      const second = workerRequest(request);
+      assert.deepEqual(second, first);
+      assert.deepEqual(await readFile(signPath), firstSignBytes);
+      assert.deepEqual(await readFile(indexPath), firstIndexBytes);
+      assert.equal((await lstat(signPath)).mode & 0o7777, 0o640);
+      assert.equal((await lstat(indexPath)).mode & 0o7777, 0o640);
+    } finally {
+      await cleanup(fixture);
+    }
+  },
+);
+
+function runUmask022PublishProbe(directory) {
+  const source = String.raw`
+import json, os, pathlib, sys
+import analysis
+
+target = sys.argv[1]
+has_proc_umask = False
+try:
+    has_proc_umask = any(
+        line.startswith(b"Umask:")
+        for line in pathlib.Path("/proc/self/status").read_bytes().splitlines()
+    )
+except OSError:
+    has_proc_umask = False
+real_umask = os.umask
+previous = real_umask(0o022)
+calls = 0
+def count_umask(mask):
+    global calls
+    calls += 1
+    return real_umask(mask)
+
+os.umask = count_umask
+try:
+    result = analysis.analyze_contrasts([1, 2, 3, 4, 5, 6, 7, 8], resamples=100, label="umask-022", persist_directory=target)
+finally:
+    os.umask = real_umask
+    real_umask(previous)
+print(json.dumps({"result": result, "has_proc_umask": has_proc_umask, "umask_calls": calls}))
+`;
+  return JSON.parse(runFixture019Python(["-B", "-c", source, directory]));
+}
+
+test(
+  "resample persistence applies process umask 0o022 when publishing new files",
+  posixPermissionTestOptions,
+  async () => {
+    const fixture = await temporaryOutput("f019-persist-mode-umask-");
+    const temporary = fixture.parent;
+    const signPath = path.join(temporary, "primary-sign-vectors.i8");
+    const indexPath = path.join(temporary, "primary-bootstrap-indices.u32le");
+    try {
+      const outcome = runUmask022PublishProbe(temporary);
+      assert.equal((await lstat(signPath)).mode & 0o7777, 0o644);
+      assert.equal((await lstat(indexPath)).mode & 0o7777, 0o644);
+      if (outcome.has_proc_umask) assert.equal(outcome.umask_calls, 0);
+      assert.equal(
+        createHash("sha256").update(await readFile(signPath)).digest("hex"),
+        outcome.result.sign_vectors_sha256,
+      );
+      assert.equal(
+        createHash("sha256").update(await readFile(indexPath)).digest("hex"),
+        outcome.result.bootstrap_indices_sha256,
+      );
+    } finally {
+      await cleanup(fixture);
+    }
+  },
+);
+
+function runUmaskFallbackAndNoFchmodProbes(fallbackDir, symlinkDir, noFchmodDir) {
+  const source = String.raw`
+import json, os, pathlib, sys
+import analysis
+
+fallback_dir, symlink_dir, no_fchmod_dir = sys.argv[1], sys.argv[2], sys.argv[3]
+real_umask = os.umask
+previous = real_umask(0o027)
+calls = 0
+def tracked_umask(mask):
+    global calls
+    calls += 1
+    return real_umask(mask)
+
+try:
+    analysis._PROC_STATUS_PATH = pathlib.Path(fallback_dir) / "missing-proc-status"
+    os.umask = tracked_umask
+    analysis.analyze_contrasts([1, 2, 3, 4, 5, 6, 7, 8], resamples=100, label="umask-fallback", persist_directory=fallback_dir)
+    os.umask = real_umask
+    after_fallback = real_umask(0o022)
+    analysis.analyze_contrasts([1, 2, 3, 4, 5, 6, 7, 8], resamples=100, label="symlink-replace", persist_directory=symlink_dir)
+    delattr(os, "fchmod")
+    analysis.analyze_contrasts([1, 2, 3, 4, 5, 6, 7, 8], resamples=100, label="no-fchmod", persist_directory=no_fchmod_dir)
+finally:
+    os.umask = real_umask
+    real_umask(previous)
+print(json.dumps({"umask_calls": calls, "after_fallback": after_fallback}))
+`;
+  return JSON.parse(runFixture019Python(["-B", "-c", source, fallbackDir, symlinkDir, noFchmodDir]));
+}
+
+test(
+  "resample persistence handles umask fallback, symlink replacement, and platforms without os.fchmod",
+  posixPermissionTestOptions,
+  async () => {
+    const fixture = await temporaryOutput("f019-persist-mode-seams-");
+    const root = fixture.parent;
+    const fallbackDir = path.join(root, "fallback");
+    const symlinkDir = path.join(root, "symlink");
+    const noFchmodDir = path.join(root, "no-fchmod");
+    const externalTarget = path.join(root, "external-target.bin");
+    try {
+      await mkdir(fallbackDir);
+      await mkdir(symlinkDir);
+      await mkdir(noFchmodDir);
+      await writeFile(externalTarget, "external-sentinel", "utf8");
+      await chmod(externalTarget, 0o600);
+      await symlink(externalTarget, path.join(symlinkDir, "primary-sign-vectors.i8"));
+
+      const outcome = runUmaskFallbackAndNoFchmodProbes(fallbackDir, symlinkDir, noFchmodDir);
+      assert.equal(outcome.umask_calls, 2);
+      assert.equal(outcome.after_fallback, 0o027);
+      assert.equal((await lstat(path.join(fallbackDir, "primary-sign-vectors.i8"))).mode & 0o7777, 0o640);
+      assert.equal((await lstat(path.join(fallbackDir, "primary-bootstrap-indices.u32le"))).mode & 0o7777, 0o640);
+
+      const replacedSignStat = await lstat(path.join(symlinkDir, "primary-sign-vectors.i8"));
+      assert.equal(replacedSignStat.isSymbolicLink(), false);
+      assert.equal(replacedSignStat.mode & 0o7777, 0o644);
+      assert.equal(await readFile(externalTarget, "utf8"), "external-sentinel");
+      assert.equal((await lstat(path.join(noFchmodDir, "primary-sign-vectors.i8"))).mode & 0o7777, 0o600);
+    } finally {
+      await cleanup(fixture);
+    }
+  },
+);

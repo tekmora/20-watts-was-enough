@@ -7,6 +7,7 @@ import math
 import os
 from pathlib import Path
 import shutil
+import stat
 import tempfile
 from typing import Any
 
@@ -14,6 +15,7 @@ import numpy as np
 
 ANALYSIS_VERSION = "fixture-019.fm-t02-analysis.v2"
 EXACT_SIGN_ENUMERATION_MAX_N = 20
+_PROC_STATUS_PATH = Path("/proc/self/status")
 
 
 def _low64(label: str) -> int:
@@ -180,8 +182,68 @@ def _open_persist_files(persist_directory: str | None) -> tuple[Any, Any, Any]:
     return sign_file, index_file, staged
 
 
-def _sync_and_close_temp(handle: Any) -> None:
+def _parse_umask_token(token: bytes) -> int | None:
+    try:
+        mask = int(token, 8)
+    except ValueError:
+        return None
+    return mask if 0 <= mask <= 0o777 else None
+
+
+def _proc_status_umask() -> int | None:
+    try:
+        raw_status = _PROC_STATUS_PATH.read_bytes()
+    except OSError:
+        return None
+    for line in raw_status.splitlines():
+        if line.startswith(b"Umask:"):
+            return _parse_umask_token(line.partition(b":")[2].strip())
+    return None
+
+
+def _current_umask() -> int:
+    proc_mask = _proc_status_umask()
+    if proc_mask is not None:
+        return proc_mask
+    previous = os.umask(0o077)
+    try:
+        return previous
+    finally:
+        os.umask(previous)
+
+
+def _existing_regular_file_mode(path: Path) -> int | None:
+    try:
+        info = os.stat(path, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        return None
+    return stat.S_IMODE(info.st_mode)
+
+
+def _resolve_publish_modes(
+    sign_final: Path,
+    index_final: Path,
+) -> tuple[int | None, int | None]:
+    # Windows lacks os.fchmod; skip mode synchronization on platforms without os.fchmod.
+    if not hasattr(os, "fchmod"):
+        return None, None
+    sign_mode = _existing_regular_file_mode(sign_final)
+    index_mode = _existing_regular_file_mode(index_final)
+    if sign_mode is None or index_mode is None:
+        default_mode = 0o666 & ~_current_umask()
+        if sign_mode is None:
+            sign_mode = default_mode
+        if index_mode is None:
+            index_mode = default_mode
+    return sign_mode, index_mode
+
+
+def _sync_and_close_temp(handle: Any, mode: int | None) -> None:
     handle.flush()
+    if mode is not None:
+        os.fchmod(handle.fileno(), mode)
     os.fsync(handle.fileno())
     handle.close()
 
@@ -190,8 +252,9 @@ def _commit_persist_files(staged: Any) -> None:
     if staged is None:
         return
     sign_entry, index_entry = staged
-    _sync_and_close_temp(sign_entry[0])
-    _sync_and_close_temp(index_entry[0])
+    sign_mode, index_mode = _resolve_publish_modes(sign_entry[2], index_entry[2])
+    _sync_and_close_temp(sign_entry[0], sign_mode)
+    _sync_and_close_temp(index_entry[0], index_mode)
     _publish_persist_pair(
         (sign_entry[1], sign_entry[2]),
         (index_entry[1], index_entry[2]),

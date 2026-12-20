@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import {
   access,
@@ -718,7 +719,19 @@ async function raceDeadline(promise, timeoutMs) {
   }
 }
 
+export const FIXTURE_019_CANCELLED_CODE = "FIXTURE_019_CANCELLED";
+
+export class Fixture019CancelledError extends Error {
+  constructor(signal) {
+    super(`Fixture 019 worker cancelled by ${signal}.`);
+    this.name = "Fixture019CancelledError";
+    this.code = FIXTURE_019_CANCELLED_CODE;
+    this.signal = signal;
+  }
+}
+
 const WORKER_SIGNALS = Object.freeze(["SIGINT", "SIGTERM"]);
+const cliSignalStorage = new AsyncLocalStorage();
 
 function defaultKillProcessTree(pid) {
   killProvisionProcessGroup(pid);
@@ -755,13 +768,16 @@ function resolveWorkerExecution(options) {
   const command = options.command ?? fixture019PythonCommand();
   const args = options.args ?? ["-B", workerScriptPath];
   const killTree = options.killTree ?? defaultKillProcessTree;
-  const reRaiseSignal = options.reRaiseSignal ?? defaultReRaiseSignal;
+  const onSignal = options.onSignal ?? cliSignalStorage.getStore() ?? null;
   assertWorkerHook("killTree", killTree);
-  assertWorkerHook("reRaiseSignal", reRaiseSignal);
-  return { command, args, killTree, reRaiseSignal };
+  if (onSignal !== null) assertWorkerHook("onSignal", onSignal);
+  return { command, args, killTree, onSignal };
 }
 
 export class PythonWorker {
+  #resolveCancelled = null;
+  #cancelPromise = null;
+
   constructor(options = {}) {
     const timeouts = resolveWorkerTimeouts(options);
     const execution = resolveWorkerExecution(options);
@@ -771,7 +787,7 @@ export class PythonWorker {
     this.killExitTimeoutMs = timeouts.killExitTimeoutMs;
     this.maxReplyBytes = timeouts.maxReplyBytes;
     this.killTree = execution.killTree;
-    this.reRaiseSignal = execution.reRaiseSignal;
+    this.onSignal = execution.onSignal;
     this.child = spawn(this.command, execution.args, {
       cwd: fixtureRoot,
       stdio: ["pipe", "pipe", "pipe"],
@@ -781,6 +797,7 @@ export class PythonWorker {
     this.spawnError = null;
     this.stdinError = null;
     this.forceKilled = false;
+    this.cancelledSignal = null;
     this.killError = null;
     this.killTimeoutError = null;
     this.oversizeBytes = null;
@@ -788,6 +805,9 @@ export class PythonWorker {
     this.stderr = "";
     this.signalHandlers = null;
     this.signalHandling = null;
+    this.#cancelPromise = new Promise((resolve) => {
+      this.#resolveCancelled = resolve;
+    });
     this.lines = createInterface({ input: this.child.stdout, crlfDelay: Infinity });
     this.iterator = this.lines[Symbol.asyncIterator]();
     this.completion = this.#bindLifecycle();
@@ -821,11 +841,23 @@ export class PythonWorker {
     this.child.stderr.destroy();
   }
 
+  cancellationError() {
+    return new Fixture019CancelledError(this.cancelledSignal);
+  }
+
+  async #throwCancelled() {
+    if (this.signalHandling !== null) await this.signalHandling;
+    throw this.cancellationError();
+  }
+
   async #handleSignal(signal) {
     this.#removeSignalHandlers();
+    this.cancelledSignal = signal;
     this.forceKilled = true;
+    this.#resolveCancelled();
     this.#destroyStreams();
     this.#killProcessTree();
+    this.onSignal?.(signal);
     const exitOutcome = await raceDeadline(this.completion, this.killExitTimeoutMs);
     if (exitOutcome.timedOut) {
       this.killTimeoutError = new Error(
@@ -833,7 +865,6 @@ export class PythonWorker {
         this.killError ? { cause: this.killError } : undefined,
       );
     }
-    this.reRaiseSignal(signal);
   }
 
   #bindLifecycle() {
@@ -877,6 +908,7 @@ export class PythonWorker {
   }
 
   async #writeLine(line, timeoutMs) {
+    if (this.cancelledSignal !== null) await this.#throwCancelled();
     if (this.spawnError) {
       this.#removeSignalHandlers();
       throw this.spawnError;
@@ -894,8 +926,10 @@ export class PythonWorker {
       this.child.stdin.on("close", settle);
       this.child.stdin.on("error", settle);
       this.completion.then(settle);
+      this.#cancelPromise.then(settle);
     });
     const outcome = await raceDeadline(waitDrain, timeoutMs);
+    if (this.cancelledSignal !== null) await this.#throwCancelled();
     if (outcome.timedOut) {
       await this.#failProtocol(`request stdin write timed out after ${this.requestTimeoutMs} ms`);
     }
@@ -975,13 +1009,21 @@ export class PythonWorker {
     return parsed;
   }
 
-  async request(value) {
-    const label = typeof value?.action === "string" ? value.action : "unknown";
-    const startedAt = performance.now();
-    await this.#writeLine(`${JSON.stringify(value)}\n`, this.requestTimeoutMs);
-    const elapsedMs = Math.floor(performance.now() - startedAt);
-    const remainingMs = Math.max(1, this.requestTimeoutMs - elapsedMs);
-    const readOutcome = await raceDeadline(this.iterator.next(), remainingMs);
+  async #assertReplyWithinCap(line, label) {
+    const replyBytes = Buffer.byteLength(line, "utf8");
+    if (line.length > this.maxReplyBytes || replyBytes > this.maxReplyBytes) {
+      await this.#failProtocol(
+        `reply for ${label} exceeded ${this.maxReplyBytes}-byte cap (${replyBytes} bytes)`,
+      );
+    }
+  }
+
+  async #readReplyLine(label, remainingMs) {
+    const readOutcome = await raceDeadline(
+      Promise.race([this.iterator.next(), this.#cancelPromise]),
+      remainingMs,
+    );
+    if (this.cancelledSignal !== null) await this.#throwCancelled();
     if (readOutcome.timedOut) {
       await this.#failProtocol(`request ${label} timed out after ${this.requestTimeoutMs} ms`);
     }
@@ -992,13 +1034,18 @@ export class PythonWorker {
     }
     const next = readOutcome.value;
     if (next.done) await this.#failEarlyExit();
-    const replyBytes = Buffer.byteLength(next.value, "utf8");
-    if (next.value.length > this.maxReplyBytes || replyBytes > this.maxReplyBytes) {
-      await this.#failProtocol(
-        `reply for ${label} exceeded ${this.maxReplyBytes}-byte cap (${replyBytes} bytes)`,
-      );
-    }
-    const response = await this.#parseResponse(next.value, label);
+    await this.#assertReplyWithinCap(next.value, label);
+    return next.value;
+  }
+
+  async request(value) {
+    const label = typeof value?.action === "string" ? value.action : "unknown";
+    const startedAt = performance.now();
+    await this.#writeLine(`${JSON.stringify(value)}\n`, this.requestTimeoutMs);
+    const elapsedMs = Math.floor(performance.now() - startedAt);
+    const remainingMs = Math.max(1, this.requestTimeoutMs - elapsedMs);
+    const rawLine = await this.#readReplyLine(label, remainingMs);
+    const response = await this.#parseResponse(rawLine, label);
     if (response.ok !== true) {
       this.#removeSignalHandlers();
       throw new Error(`Fixture 019 worker failure: ${response.error}`);
@@ -1037,8 +1084,8 @@ export class PythonWorker {
 }
 
 // withPythonWorker runs action against a fresh worker and then closes it. A close failure
-// after a successful action is raised; after a failed action both errors are raised
-// together, the action's error first and as the cause.
+// or signal cancellation after an otherwise completed action is raised; after a failed
+// action a close failure is combined with it, the action's error first and as the cause.
 async function withPythonWorker(action, workerOptions) {
   const worker = new PythonWorker(workerOptions);
   let result;
@@ -1048,6 +1095,9 @@ async function withPythonWorker(action, workerOptions) {
     throw await failureAfterClosing(worker, error);
   }
   await worker.close();
+  if (worker.cancelledSignal !== null) {
+    throw worker.cancellationError();
+  }
   return result;
 }
 
@@ -1834,16 +1884,7 @@ export async function prepareFixture019(profile, { protocol = "fm-t02" } = {}) {
   };
 }
 
-export async function main(
-  argv = process.argv,
-  executionEnvironment = process.env,
-  executionRuntime = process,
-) {
-  const { action, options } = parseOptions(argv);
-  assertExperimentExecutionEnvironment({
-    artifact: "fixture-019",
-    environment: executionEnvironment,
-  });
+async function runMainAction(action, options, executionEnvironment, executionRuntime) {
   const executionIdentity = {
     executionEnvironment,
     executionRuntime,
@@ -1862,7 +1903,8 @@ export async function main(
       executionEnvironment,
       executionRuntime,
     });
-    console.log(JSON.stringify({ output: path.relative(repositoryRoot, result.directory).replaceAll("\\", "/"), run: result.run }, null, 2));
+    const relativeOutput = path.relative(repositoryRoot, result.directory).replaceAll("\\", "/");
+    console.log(JSON.stringify({ output: relativeOutput, run: result.run }, null, 2));
     return;
   }
   if (action === "analyze") {
@@ -1873,6 +1915,34 @@ export async function main(
     ? executionIdentity
     : { ...executionIdentity, scratchDirectory: options.scratch };
   console.log(JSON.stringify(await validateFixture019(options.output, validateOptions), null, 2));
+}
+
+export async function main(
+  argv = process.argv,
+  executionEnvironment = process.env,
+  executionRuntime = process,
+  { reRaiseSignal = defaultReRaiseSignal } = {},
+) {
+  assertWorkerHook("reRaiseSignal", reRaiseSignal);
+  const { action, options } = parseOptions(argv);
+  assertExperimentExecutionEnvironment({
+    artifact: "fixture-019",
+    environment: executionEnvironment,
+  });
+  let recordedSignal = null;
+  const recordSignal = (signal) => {
+    recordedSignal ??= signal;
+  };
+  try {
+    await cliSignalStorage.run(
+      recordSignal,
+      () => runMainAction(action, options, executionEnvironment, executionRuntime),
+    );
+  } finally {
+    if (recordedSignal !== null) {
+      reRaiseSignal(recordedSignal);
+    }
+  }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
