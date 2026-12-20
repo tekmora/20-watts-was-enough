@@ -583,26 +583,51 @@ test("PythonWorker kills wrapper command process group so sleeping descendant ex
   }
 });
 
-test("validateFixture019 passes with default scratch when run parent directory is read-only", {
+test("validateFixture019 needs --scratch when the run parent directory is read-only", {
   skip: readOnlyParentSkipReason(),
 }, async () => {
   const fixture = await temporaryOutput("f019-validate-ro-parent-");
+  const scratchFixture = await temporaryOutput("f019-validate-ro-scratch-");
   const relative = path.relative(root, fixture.output);
   try {
     await executeFixture019({ profile: "smoke", output: relative, resume: false });
     await analyzeFixture019(relative);
     await chmod(fixture.parent, 0o555);
-    assert.deepEqual(await validateFixture019(relative), {
+    await assert.rejects(() => validateFixture019(relative), { code: "EACCES" });
+    assert.deepEqual(await validateFixture019(relative, { scratchDirectory: scratchFixture.parent }), {
       valid: true,
       decision: "diagnostic-pass",
       claim_eligible: false,
       scientific_result: false,
     });
-    const cliValidated = await runMainCapturingJson(["node", "runner.mjs", "validate", "--output", relative]);
+    const cliValidated = await runMainCapturingJson([
+      "node", "runner.mjs", "validate", "--output", relative, "--scratch", scratchFixture.parent,
+    ]);
     assert.equal(cliValidated.valid, true);
   } finally {
     await restoreWritable(fixture.parent);
-    await cleanup(fixture);
+    await cleanup(fixture, scratchFixture);
+  }
+});
+
+test("validateFixture019 default scratch needs no writable system temporary directory", {
+  skip: readOnlyParentSkipReason(),
+}, async () => {
+  const fixture = await temporaryOutput("f019-validate-ro-tmpdir-");
+  const readOnlyTmp = await temporaryOutput("f019-validate-ro-tmpdir-root-");
+  const relative = path.relative(root, fixture.output);
+  const previousTmp = process.env.TMPDIR;
+  try {
+    await executeFixture019({ profile: "smoke", output: relative, resume: false });
+    await analyzeFixture019(relative);
+    await chmod(readOnlyTmp.parent, 0o555);
+    process.env.TMPDIR = readOnlyTmp.parent;
+    assert.equal((await validateFixture019(relative)).valid, true);
+  } finally {
+    if (previousTmp === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previousTmp;
+    await restoreWritable(readOnlyTmp.parent);
+    await cleanup(fixture, readOnlyTmp);
   }
 });
 

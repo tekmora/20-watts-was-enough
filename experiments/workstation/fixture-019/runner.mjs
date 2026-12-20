@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { spawn, spawnSync } from "node:child_process";
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { performance } from "node:perf_hooks";
 import { exactKeys } from "../lib/exact-keys.mjs";
 import { acquireLock } from "../lib/output-lock.mjs";
@@ -1627,13 +1627,11 @@ async function assertResampleDigestsMatch(storedResampleDir, recomputedResampleD
 
 async function resolveValidationScratchBase(runDirectory, scratchDirectory) {
   if (scratchDirectory === undefined) {
-    const systemTmp = path.resolve(tmpdir());
-    if (isInside(runDirectory, systemTmp)) {
-      throw new Error("Fixture 019 temporary validation directory must remain outside the run.");
-    }
-    const resolvedTmp = await realpath(systemTmp);
-    await assertSafeScratchDirectory(resolvedTmp, runDirectory);
-    return resolvedTmp;
+    // The default sits beside the run: read-only images mount only the results volume
+    // writable, so the system temporary directory is not a safe default there.
+    const runParent = path.dirname(runDirectory);
+    await assertSafeScratchDirectory(runParent, runDirectory);
+    return runParent;
   }
   if (typeof scratchDirectory !== "string" || scratchDirectory === "") {
     throw new Error("Fixture 019 scratch directory must be a non-empty path.");
