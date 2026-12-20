@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -20,6 +20,7 @@ import {
   releaseEnvironment,
   releaseIdentityMismatches,
 } from "../lib/runner-test-helpers.mjs";
+import { fileIdentity } from "./test-helpers.mjs";
 
 const root = process.cwd();
 
@@ -231,9 +232,9 @@ async function assertTrackResumeRefreshesCheckpoint(protocol, parent) {
   const fullCheckpointText = await readFile(checkpointPath, "utf8");
   const fullCheckpoint = JSON.parse(fullCheckpointText);
 
-  const beforeStat = await stat(checkpointPath, { bigint: true });
+  const beforeStat = await fileIdentity(checkpointPath);
   await executeFixture019({ protocol, profile: "smoke", output: relative, resume: true });
-  const afterStat = await stat(checkpointPath, { bigint: true });
+  const afterStat = await fileIdentity(checkpointPath);
   assert.equal(afterStat.ino, beforeStat.ino);
   assert.equal(afterStat.mtimeNs, beforeStat.mtimeNs);
 

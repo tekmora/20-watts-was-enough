@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { open } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -86,3 +87,15 @@ export function workerRequest(request) {
 }
 
 export const firstDevelopmentSeed = "6050310934014137086";
+
+// fileIdentity reads a file's inode and nanosecond mtime through one open handle, so tests
+// can prove a file was left untouched without a path-based check-then-use race.
+export async function fileIdentity(file) {
+  const handle = await open(file, "r");
+  try {
+    const { ino, mtimeNs } = await handle.stat({ bigint: true });
+    return { ino, mtimeNs };
+  } finally {
+    await handle.close();
+  }
+}

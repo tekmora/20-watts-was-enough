@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 
@@ -11,6 +11,7 @@ import {
   validateFixture019,
 } from "./runner.mjs";
 import { releaseEnvironment } from "../lib/runner-test-helpers.mjs";
+import { fileIdentity } from "./test-helpers.mjs";
 
 const root = process.cwd();
 
@@ -160,12 +161,12 @@ async function assertValidateIsolatedResamplesForTrack(protocol) {
     const indexPath = path.join(output, "analysis", "resamples", "primary-bootstrap-indices.u32le");
     const signBytes = await readFile(signPath);
     const indexBytes = await readFile(indexPath);
-    const signStatBefore = await stat(signPath, { bigint: true });
-    const indexStatBefore = await stat(indexPath, { bigint: true });
+    const signStatBefore = await fileIdentity(signPath);
+    const indexStatBefore = await fileIdentity(indexPath);
 
     assert.equal((await validateFixture019(relative)).valid, true);
-    const signStatAfter = await stat(signPath, { bigint: true });
-    const indexStatAfter = await stat(indexPath, { bigint: true });
+    const signStatAfter = await fileIdentity(signPath);
+    const indexStatAfter = await fileIdentity(indexPath);
     assert.equal(signStatAfter.ino, signStatBefore.ino);
     assert.equal(signStatAfter.mtimeNs, signStatBefore.mtimeNs);
     assert.equal(indexStatAfter.ino, indexStatBefore.ino);
