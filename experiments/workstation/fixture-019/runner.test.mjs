@@ -46,6 +46,7 @@ import {
 const {
   FIXTURE_019_PYTHON_VARIABLE,
   analyzeFixture019,
+  computeFixture019Analysis,
   executeFixture019,
   main,
   prepareFixture019,
@@ -1707,6 +1708,38 @@ async function snapshotAnalysisIdentities(analysisDir) {
 function isOutputLockHeldError(error) {
   return error?.code === "EEXIST" && /\.fixture-019\.lock/u.test(error.message ?? "");
 }
+
+test("computeFixture019Analysis preserves locked resamples and releases the output lock", async () => {
+  const fixture = await temporaryOutput("f019-compute-lock-");
+  const relative = path.relative(root, fixture.output);
+  const lockPath = `${fixture.output}.fixture-019.lock`;
+  const analysisDir = path.join(fixture.output, "analysis");
+  const resamples = path.join(analysisDir, "resamples");
+  try {
+    await executeFixture019({ profile: "smoke", output: relative, resume: false });
+    const expected = await analyzeFixture019(relative);
+    const before = await snapshotAnalysisIdentities(analysisDir);
+    const names = (await readdir(resamples)).sort();
+    const heldLock = await acquireLock(fixture.output, "fixture-019");
+    try {
+      await assert.rejects(() => computeFixture019Analysis(relative), isOutputLockHeldError);
+      assert.deepEqual(await snapshotAnalysisIdentities(analysisDir), before);
+      assert.deepEqual((await readdir(resamples)).sort(), names);
+    } finally {
+      await heldLock.release();
+    }
+
+    assert.deepEqual(await computeFixture019Analysis(relative), expected);
+    await assert.rejects(() => stat(lockPath), { code: "ENOENT" });
+    await assert.rejects(
+      () => computeFixture019Analysis(relative, { protocol: "fm-t01" }),
+      /disagrees with --protocol fm-t01/u,
+    );
+    await assert.rejects(() => stat(lockPath), { code: "ENOENT" });
+  } finally {
+    await cleanup(fixture);
+  }
+});
 
 test("analyzeFixture019 acquires the output lock, fails fast when locked leaving analysis unchanged, and releases afterwards", async () => {
   const fixture = await temporaryOutput("f019-analyze-lock-");

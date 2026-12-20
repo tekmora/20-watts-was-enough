@@ -59,8 +59,13 @@ resample files (`primary-sign-vectors.i8` and
 `analysis/summary.json`, so they are not a crash-atomic pair. A `SIGKILL` of the
 worker process group (cancellation kills the group) or a crash between the
 renames can leave one replaced file and no summary, and `validate` rejects such
-a run. Recover by rerunning `analyze` and then `validate` before handing the run
-on.
+a run.
+
+If the Node runner crashes or receives `SIGKILL` during `run` or `analyze`, it
+can leave `<run-dir>.fixture-019.lock` beside the run directory. The next lock
+attempt fails with `EEXIST`. Confirm that no fixture-019 runner or worker is
+still active for this run. Only then delete the lock file. Resume any
+unfinished run with `--resume true`, then rerun `analyze` followed by `validate`.
 
 Validation recomputes the analysis in a temporary directory created beside the
 run directory, so it needs write access to the run's parent. When that parent is

@@ -1929,15 +1929,26 @@ async function recomputeAnalysisInDirectory(
   return computeT02AnalysisSummary(analysisDirectory, run, raw, inputs, computeOptions);
 }
 
+// Both callers hold the output lock while the worker publishes resamples.
+function computeFixture019AnalysisUnlocked(directory, executionIdentity, stderrSink) {
+  return recomputeAnalysisInDirectory(directory, path.join(directory, "analysis"), executionIdentity, {
+    stderrSink,
+  });
+}
+
 // computeFixture019Analysis returns diagnostics recomputed from a verified complete run and
 // matching worker runtime, preserving the prohibition on scientific and energy claims.
 export async function computeFixture019Analysis(output, options = {}) {
   const { stderrSink = process.stderr, ...executionIdentity } = options;
   assertStderrSink(stderrSink);
   const directory = outputDirectory(output);
-  return recomputeAnalysisInDirectory(directory, path.join(directory, "analysis"), executionIdentity, {
-    stderrSink,
-  });
+  await assertSafeOutputPath(directory, { requireExisting: true });
+  const lock = await acquireLock(directory, "fixture-019");
+  try {
+    return await computeFixture019AnalysisUnlocked(directory, executionIdentity, stderrSink);
+  } finally {
+    await lock.release();
+  }
 }
 
 export async function analyzeFixture019(output, options = {}) {
@@ -1947,10 +1958,7 @@ export async function analyzeFixture019(output, options = {}) {
   await assertSafeOutputPath(directory, { requireExisting: true });
   const lock = await acquireLock(directory, "fixture-019");
   try {
-    const summary = await computeFixture019Analysis(directory, {
-      ...executionIdentity,
-      stderrSink,
-    });
+    const summary = await computeFixture019AnalysisUnlocked(directory, executionIdentity, stderrSink);
     const analysisDirectory = path.join(directory, "analysis");
     await assertSafeOutputPath(analysisDirectory);
     await mkdir(analysisDirectory, { recursive: true });
