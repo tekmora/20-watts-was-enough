@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { readdirSync } from "node:fs";
-import {
+import fsPromises, {
   chmod,
   mkdir,
   mkdtemp,
@@ -15,6 +15,7 @@ import {
   utimes,
   writeFile,
 } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
@@ -39,6 +40,7 @@ import {
 import {
   fileIdentity,
   processHasExited,
+  readFileModeAndBytes,
   verifiedFixture019Python,
   waitForProcessExit,
 } from "./test-helpers.mjs";
@@ -184,6 +186,120 @@ test("analysis refuses run metadata not bound to the current source identity", a
     await writeFile(runPath, `${JSON.stringify(run, null, 2)}\n`);
     await assert.rejects(() => analyzeFixture019(relative), /frozen run identity changed at source_hashes/);
   } finally {
+    await cleanup(fixture);
+  }
+});
+
+function namesParseFailure(basename) {
+  return (error) => {
+    assert.equal(error.name, "Error");
+    assert.ok(error.cause instanceof SyntaxError);
+    assert.equal(error.message, `Fixture 019 cannot parse ${basename}: ${error.cause.message}`);
+    return true;
+  };
+}
+
+test("resume and analysis name truncated run.json and preserve the parse error", async () => {
+  const fixture = await temporaryOutput("f019-torn-run-");
+  const output = path.relative(root, fixture.output);
+  const options = { profile: "smoke", output };
+  const runPath = path.join(fixture.output, "run.json");
+  const truncated = '{"schema": 1,';
+  const expected = namesParseFailure("run.json");
+  try {
+    await executeFixture019(options);
+    await writeFile(runPath, truncated);
+    await assert.rejects(() => executeFixture019({ ...options, resume: true }), expected);
+    await assert.rejects(() => analyzeFixture019(output), expected);
+    assert.equal(await readFile(runPath, "utf8"), truncated);
+  } finally {
+    await cleanup(fixture);
+  }
+});
+
+test("analysis refuses a truncated summary.json without replacing it", async () => {
+  const fixture = await temporaryOutput("f019-torn-summary-");
+  const output = path.relative(root, fixture.output);
+  const directory = path.join(fixture.output, "analysis");
+  const summary = path.join(directory, "summary.json");
+  try {
+    await executeFixture019({ profile: "smoke", output });
+    await mkdir(directory);
+    await writeFile(summary, "{");
+    await assert.rejects(() => analyzeFixture019(output), namesParseFailure("summary.json"));
+    assert.equal(await readFile(summary, "utf8"), "{");
+    assert.deepEqual((await readdir(directory)).filter((name) => name.endsWith(".tmp")), []);
+  } finally {
+    await cleanup(fixture);
+  }
+});
+
+test("resume ignores a stranded sibling and preserves identical or conflicting metadata", async () => {
+  const fixture = await temporaryOutput("f019-stray-run-");
+  const output = path.relative(root, fixture.output);
+  const options = { profile: "smoke", output, resume: true };
+  const runPath = path.join(fixture.output, "run.json");
+  const stray = path.join(fixture.output, ".run.json.interrupted.tmp");
+  try {
+    await mkdir(fixture.output);
+    await writeFile(stray, '{"schema":');
+    const { run } = await executeFixture019(options);
+    const body = await readFile(runPath, "utf8");
+    assert.deepEqual(JSON.parse(body), run);
+    assert.equal(body, `${JSON.stringify(run, null, 2)}\n`);
+    const compact = canonicalize(run);
+    await writeFile(runPath, compact);
+    const before = await fileIdentity(runPath);
+    await executeFixture019(options);
+    assert.deepEqual(await fileIdentity(runPath), before);
+    assert.equal(await readFile(runPath, "utf8"), compact);
+    await writeFile(runPath, "{}");
+    await assert.rejects(() => executeFixture019(options), /Refusing to replace non-identical run\.json/u);
+    assert.equal(await readFile(runPath, "utf8"), "{}");
+    assert.equal(await readFile(stray, "utf8"), '{"schema":');
+    const siblings = (await readdir(fixture.output)).filter((name) => name.endsWith(".tmp"));
+    assert.deepEqual(siblings, [path.basename(stray)]);
+  } finally {
+    await cleanup(fixture);
+  }
+});
+
+test("metadata publication cleans up failed links and falls back only for unsupported links", async (t) => {
+  const fixture = await temporaryOutput("f019-link-");
+  const output = path.relative(root, fixture.output);
+  const options = { profile: "smoke", output };
+  const runPath = path.join(fixture.output, "run.json");
+  const realLink = fsPromises.link;
+  let code = "EIO";
+  let staged;
+  t.mock.method(fsPromises, "link", async (temporary, final) => {
+    if (final !== runPath) return realLink(temporary, final);
+    assert.equal(path.dirname(temporary), fixture.output);
+    assert.match(path.basename(temporary), /^\.run\.json\..+\.tmp$/u);
+    staged = await readFileModeAndBytes(temporary);
+    throw Object.assign(new Error("injected link failure"), { code });
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(() => executeFixture019(options), { code: "EIO" });
+    await assert.rejects(() => stat(runPath), { code: "ENOENT" });
+    assert.equal(staged.mode, 0o600);
+    assert.equal(JSON.parse(staged.bytes).artifact, "fixture-019");
+    code = "ENOTSUP";
+    await executeFixture019({ ...options, resume: true });
+    assert.deepEqual(await readFile(runPath), staged.bytes);
+    code = "EXDEV";
+    const before = await fileIdentity(runPath);
+    await executeFixture019({ ...options, resume: true });
+    assert.deepEqual(await fileIdentity(runPath), before);
+    code = "EPERM";
+    await writeFile(runPath, "{}");
+    await assert.rejects(() => executeFixture019({ ...options, resume: true }), /non-identical run\.json/u);
+    assert.equal(await readFile(runPath, "utf8"), "{}");
+    assert.deepEqual((await readdir(fixture.output)).filter((name) => name.endsWith(".tmp")), []);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
     await cleanup(fixture);
   }
 });

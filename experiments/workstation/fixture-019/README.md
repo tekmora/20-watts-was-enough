@@ -64,8 +64,19 @@ a run.
 If the Node runner crashes or receives `SIGKILL` during `run` or `analyze`, it
 can leave `<run-dir>.fixture-019.lock` beside the run directory. The next lock
 attempt fails with `EEXIST`. Confirm that no fixture-019 runner or worker is
-still active for this run. Only then delete the lock file. Resume any
+still active for this run. Only then delete the lock file. Resume an
 unfinished run with `--resume true`, then rerun `analyze` followed by `validate`.
+
+If `SIGKILL` interrupts a ledger append, the last record in `raw-events.jsonl`
+can be incomplete. The runner rejects this torn tail on `--resume true`.
+Rename the damaged run directory to preserve it as evidence. Do not edit its
+contents. Start a fresh run in a new output directory with `--resume false`.
+
+When the runner can create hard links, `run.json` and `analysis/summary.json`
+appear only after each file is complete and synced. A crash can leave a
+`.run.json.*.tmp` or `.summary.json.*.tmp` file in the same directory.
+You can delete these temporary files after confirming that no runner is
+active for this run.
 
 Validation recomputes the analysis in a temporary directory created beside the
 run directory, so it needs write access to the run's parent. When that parent is
