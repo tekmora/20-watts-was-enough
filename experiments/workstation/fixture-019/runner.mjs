@@ -21,7 +21,7 @@ import { createInterface } from "node:readline";
 import { homedir } from "node:os";
 import { performance } from "node:perf_hooks";
 import { exactKeys } from "../lib/exact-keys.mjs";
-import { acquireLock } from "../lib/output-lock.mjs";
+import { acquireLock, OUTPUT_LOCK_IO_TIMEOUT_MS } from "../lib/output-lock.mjs";
 
 import {
   canonicalize,
@@ -706,11 +706,11 @@ export const DEFAULT_WORKER_KILL_EXIT_TIMEOUT_MS = 10 * 1000;
 export const MAX_WORKER_REPLY_BYTES = 64 * 1024 * 1024;
 export const MAX_WORKER_STDERR_BYTES = 8192;
 
-async function raceDeadline(promise, timeoutMs) {
+async function raceDeadline(promise, timeoutMs, { keepAlive = false } = {}) {
   let timer;
   const timeout = new Promise((resolve) => {
     timer = setTimeout(() => resolve({ timedOut: true, rejected: false }), timeoutMs);
-    timer.unref();
+    if (!keepAlive) timer.unref();
   });
   try {
     const outcome = await Promise.race([
@@ -1288,11 +1288,10 @@ async function assertMatchingMetadata(file, value, cause) {
   }
 }
 
-async function publishMetadata(temporary, file, value) {
+async function linkMetadata(temporary, destination, file = destination) {
   try {
-    await link(temporary, file);
+    await link(temporary, destination);
   } catch (cause) {
-    if (cause.code === "EEXIST") return assertMatchingMetadata(file, value, cause);
     if (!["EPERM", "ENOTSUP", "EXDEV"].includes(cause.code)) throw cause;
     throw new Error(
       `Fixture 019 cannot publish ${path.basename(file)} atomically: `
@@ -1303,12 +1302,55 @@ async function publishMetadata(temporary, file, value) {
   }
 }
 
+async function publishMetadata(temporary, file, value) {
+  try {
+    await linkMetadata(temporary, file);
+  } catch (cause) {
+    if (cause.code !== "EEXIST") throw cause;
+    await assertMatchingMetadata(file, value, cause);
+  }
+}
+
 async function removeMetadataTemp(temporary) {
   try {
     await unlink(temporary);
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
   }
+}
+
+async function probeHardLinks(directory, file) {
+  const probePath = () => path.join(directory, `.fixture-019-link-probe.${randomUUID()}.tmp`);
+  const source = probePath();
+  const destination = probePath();
+  const handle = await open(source, "wx", 0o600);
+  let linked = false;
+  try {
+    await handle.close();
+    await linkMetadata(source, destination, file);
+    linked = true;
+  } finally {
+    // A failed link may have collided with a name we do not own.
+    try {
+      if (linked) await removeMetadataTemp(destination);
+    } finally {
+      await removeMetadataTemp(source);
+    }
+  }
+}
+
+async function withMetadataDeadline(pending, timeoutMs, timeoutError) {
+  const outcome = await raceDeadline(pending, timeoutMs, { keepAlive: true });
+  if (!outcome.timedOut) return;
+  // Neither staging nor the probe can be cancelled. Consume any late rejection.
+  void pending.catch(() => undefined);
+  throw timeoutError();
+}
+
+function requireHardLinks(directory, file, timeoutMs) {
+  // A late probe can only affect its own unique temporary names.
+  return withMetadataDeadline(probeHardLinks(directory, file), timeoutMs,
+    () => new Error(`Fixture 019 hard-link preflight timed out in ${directory}.`));
 }
 
 async function stageStableJson(file, value) {
@@ -1328,13 +1370,57 @@ async function stageStableJson(file, value) {
   }
 }
 
-async function writeStableJson(file, value) {
+export class Fixture019PublicationPendingError extends Error {
+  constructor(file, directory) {
+    super(
+      `Fixture 019 publication of ${file} timed out. The runner kept the lock ${directory}.fixture-019.lock. `
+      + "Confirm no runner or worker is active, then delete the lock and rerun.",
+    );
+    this.name = "Fixture019PublicationPendingError";
+    this.code = "FIXTURE_019_PUBLICATION_PENDING";
+  }
+}
+
+async function writeStableJson(file, value, directory, timeoutMs) {
   try {
     await assertMatchingMetadata(file, value);
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
-    // Publication must settle while the caller still holds the output lock.
-    await stageStableJson(file, value);
+    await withMetadataDeadline(stageStableJson(file, value), timeoutMs,
+      () => new Fixture019PublicationPendingError(file, directory));
+  }
+}
+
+function publicationPending(error) {
+  // Worker shutdown can wrap the publication failure in an AggregateError.
+  let current = error;
+  for (let depth = 0; current && depth < 16; depth += 1) {
+    if (current instanceof Fixture019PublicationPendingError) return true;
+    current = current.cause;
+  }
+  return false;
+}
+
+async function withMetadataLock(directory, file, timeoutMs, action) {
+  assertProvisionTimeout("publicationTimeoutMs", timeoutMs);
+  const lock = await acquireLock(directory, "fixture-019");
+  let retain = false;
+  try {
+    await requireHardLinks(directory, file, timeoutMs);
+    const destination = path.dirname(file);
+    if (destination !== directory) {
+      await assertSafeOutputPath(destination);
+      await mkdir(destination, { recursive: true });
+      await assertSafeOutputPath(destination, { requireExisting: true });
+      await requireHardLinks(destination, file, timeoutMs);
+    }
+    return await action((value) => writeStableJson(file, value, directory, timeoutMs));
+  } catch (error) {
+    retain = publicationPending(error);
+    throw error;
+  } finally {
+    if (retain) await lock.retain();
+    else await lock.release();
   }
 }
 
@@ -1390,6 +1476,7 @@ export async function executeFixture019({
   profile,
   output,
   resume = false,
+  publicationTimeoutMs = OUTPUT_LOCK_IO_TIMEOUT_MS,
   executionEnvironment = process.env,
   executionRuntime = process,
   stderrSink = process.stderr,
@@ -1406,12 +1493,12 @@ export async function executeFixture019({
   });
   const directory = outputDirectory(output);
   await prepareRunDirectory(directory, resume);
-  const lock = await acquireLock(directory, "fixture-019");
-  const identity = runIdentity(inputs);
-  const rawPath = path.join(directory, "raw-events.jsonl");
-  const checkpointPath = path.join(directory, "checkpoint.json");
-  try {
-    return await withPythonWorker(async (worker) => {
+  const file = path.join(directory, "run.json");
+  return withMetadataLock(directory, file, publicationTimeoutMs, (publish) => {
+    const identity = runIdentity(inputs);
+    const rawPath = path.join(directory, "raw-events.jsonl");
+    const checkpointPath = path.join(directory, "checkpoint.json");
+    return withPythonWorker(async (worker) => {
       const environment = await verifyWorkerEnvironment(inputs, worker);
       const ledger = await openRunLedger(rawPath, checkpointPath, identity, track);
       const units = workUnits(inputs);
@@ -1427,12 +1514,10 @@ export async function executeFixture019({
         checkpointPath,
       });
       if (run.ledger.completed_work_units !== units.length) throw new Error("Fixture 019 run is incomplete.");
-      await writeStableJson(path.join(directory, "run.json"), run);
+      await publish(run);
       return { directory, run };
     }, { stderrSink });
-  } finally {
-    await lock.release();
-  }
+  });
 }
 
 async function isNonemptyRawWithoutCheckpoint(rawPath, checkpointPath) {
@@ -2003,23 +2088,23 @@ export async function computeFixture019Analysis(output, options = {}) {
 }
 
 export async function analyzeFixture019(output, options = {}) {
-  const { stderrSink = process.stderr, ...executionIdentity } = options;
+  const {
+    stderrSink = process.stderr,
+    publicationTimeoutMs = OUTPUT_LOCK_IO_TIMEOUT_MS,
+    ...executionIdentity
+  } = options;
   assertStderrSink(stderrSink);
   const directory = outputDirectory(output);
   await assertSafeOutputPath(directory, { requireExisting: true });
-  const lock = await acquireLock(directory, "fixture-019");
-  try {
+  const analysisDirectory = path.join(directory, "analysis");
+  const file = path.join(analysisDirectory, "summary.json");
+  return withMetadataLock(directory, file, publicationTimeoutMs, async (publish) => {
     const summary = await computeFixture019AnalysisUnlocked(directory, executionIdentity, stderrSink);
-    const analysisDirectory = path.join(directory, "analysis");
-    await assertSafeOutputPath(analysisDirectory);
-    await mkdir(analysisDirectory, { recursive: true });
     await assertSafeOutputPath(analysisDirectory, { requireExisting: true });
-    await writeStableJson(path.join(analysisDirectory, "summary.json"), summary);
+    await publish(summary);
     if (summary.decision !== "diagnostic-pass") throw new Error("Fixture 019 diagnostic checks failed.");
     return summary;
-  } finally {
-    await lock.release();
-  }
+  });
 }
 
 async function assertStoredRunAndAnalysisFiles(directory) {

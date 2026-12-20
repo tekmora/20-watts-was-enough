@@ -309,6 +309,7 @@ for (const code of ["EPERM", "ENOTSUP", "EXDEV", "EIO"]) {
         return true;
       });
       await assert.rejects(() => stat(runPath), { code: "ENOENT" });
+      await assert.rejects(() => stat(`${fixture.output}.fixture-019.lock`), { code: "ENOENT" });
       assert.deepEqual((await readdir(fixture.output)).filter((name) => name.endsWith(".tmp")), []);
     } finally {
       t.mock.restoreAll();
@@ -326,7 +327,7 @@ test("metadata publication awaits a delayed link and compares a racing run.json"
   let winner;
   t.mock.method(fsPromises, "link", async (temporary, final) => {
     if (final !== runPath) return realLink(temporary, final);
-    t.mock.timers.tick(OUTPUT_LOCK_IO_TIMEOUT_MS + 1);
+    t.mock.timers.tick(OUTPUT_LOCK_IO_TIMEOUT_MS - 1);
     t.mock.timers.reset();
     winner = canonicalize(JSON.parse(await readFile(temporary, "utf8")));
     await writeFile(final, winner, { flag: "wx" });
@@ -342,6 +343,127 @@ test("metadata publication awaits a delayed link and compares a racing run.json"
     assert.deepEqual((await readdir(fixture.output)).filter((name) => name.endsWith(".tmp")), []);
   } finally {
     t.mock.reset();
+    syncBuiltinESMExports();
+    await cleanup(fixture);
+  }
+});
+
+for (const { target, closeFailure } of [
+  { target: "run.json" },
+  { target: "summary.json" },
+  { target: "run.json", closeFailure: true },
+]) {
+  const label = closeFailure ? `${target} with close failure` : target;
+  test(`metadata publication retains the lock on timeout for ${label}`, async (t) => {
+    const fixture = await temporaryOutput("f019-pending-");
+    const output = path.relative(root, fixture.output);
+    const lockPath = `${fixture.output}.fixture-019.lock`;
+    const analyze = target === "summary.json";
+    const file = analyze ? path.join(fixture.output, "analysis", target) : path.join(fixture.output, target);
+    const realLink = fsPromises.link;
+    let watchdog;
+    try {
+      if (analyze) await executeFixture019({ profile: "smoke", output });
+      if (closeFailure) {
+        const close = runnerModule.PythonWorker.prototype.close;
+        t.mock.method(runnerModule.PythonWorker.prototype, "close", async function () {
+          await close.call(this);
+          throw new Error("injected close failure");
+        });
+      }
+      t.mock.method(fsPromises, "link", (temporary, final) => {
+        if (final !== file) return realLink(temporary, final);
+        // Only a missing deadline should trip this guard and unblock the worker.
+        return new Promise((_, reject) => {
+          watchdog = setTimeout(() => reject(new Error("publication deadline missing")), 1500);
+        });
+      });
+      syncBuiltinESMExports();
+      const options = { publicationTimeoutMs: 200 };
+      await assert.rejects(() => analyze
+        ? analyzeFixture019(output, options)
+        : executeFixture019({ profile: "smoke", output, ...options }), (error) => {
+        if (closeFailure) assert.ok(error instanceof AggregateError);
+        const pending = closeFailure ? error.cause : error;
+        assert.equal(pending.code, "FIXTURE_019_PUBLICATION_PENDING");
+        assert.ok(pending.message.includes(target));
+        assert.ok(pending.message.includes(lockPath));
+        assert.match(pending.message, /kept.*no runner.*delete.*rerun/iu);
+        return true;
+      });
+      assert.ok(watchdog);
+      assert.ok((await stat(lockPath)).isFile());
+      await assert.rejects(() => acquireLock(fixture.output, "fixture-019"), { code: "EEXIST" });
+    } finally {
+      clearTimeout(watchdog);
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+      await cleanup(fixture);
+    }
+  });
+}
+
+for (const target of ["run.json", "summary.json"]) {
+  test(`hard-link preflight rejects EPERM before work for ${target}`, async (t) => {
+    const fixture = await temporaryOutput("f019-preflight-");
+    const output = path.relative(root, fixture.output);
+    const analyze = target === "summary.json";
+    const directory = analyze ? path.join(fixture.output, "analysis") : fixture.output;
+    const lockPath = `${fixture.output}.fixture-019.lock`;
+    const realLink = fsPromises.link;
+    const failure = Object.assign(new Error("injected link failure"), { code: "EPERM" });
+    try {
+      if (analyze) await executeFixture019({ profile: "smoke", output });
+      t.mock.method(fsPromises, "link", async (temporary, final) => {
+        if (path.dirname(final) !== directory) return realLink(temporary, final);
+        assert.ok((await stat(lockPath)).isFile());
+        assert.equal(path.dirname(temporary), directory);
+        assert.notEqual(temporary, final);
+        throw failure;
+      });
+      syncBuiltinESMExports();
+      await assert.rejects(() => analyze
+        ? analyzeFixture019(output)
+        : executeFixture019({ profile: "smoke", output }), (error) => {
+        assert.equal(error.cause, failure);
+        assert.ok(error.message.includes(`cannot publish ${target} atomically`));
+        assert.match(error.message, /does not support hard links \(EPERM\)/u);
+        return true;
+      });
+      assert.deepEqual(await readdir(directory), []);
+      await assert.rejects(() => stat(lockPath), { code: "ENOENT" });
+    } finally {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+      await cleanup(fixture);
+    }
+  });
+}
+
+test("hard-link preflight times out before opening the ledger", async (t) => {
+  const fixture = await temporaryOutput("f019-preflight-");
+  const output = path.relative(root, fixture.output);
+  const realLink = fsPromises.link;
+  let watchdog;
+  t.mock.method(fsPromises, "link", (temporary, final) => {
+    if (!path.basename(temporary).startsWith(".fixture-019-link-probe.")) return realLink(temporary, final);
+    return new Promise((_, reject) => {
+      watchdog = setTimeout(() => reject(new Error("preflight deadline missing")), 1500);
+    });
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(
+      () => executeFixture019({ profile: "smoke", output, publicationTimeoutMs: 200 }),
+      /hard-link preflight timed out/u,
+    );
+    assert.ok(watchdog);
+    const files = await readdir(fixture.output);
+    assert.deepEqual(files.filter((name) => !name.startsWith(".fixture-019-link-probe.")), []);
+    await assert.rejects(() => stat(`${fixture.output}.fixture-019.lock`), { code: "ENOENT" });
+  } finally {
+    clearTimeout(watchdog);
+    t.mock.restoreAll();
     syncBuiltinESMExports();
     await cleanup(fixture);
   }
