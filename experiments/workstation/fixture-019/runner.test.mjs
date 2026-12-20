@@ -1383,3 +1383,165 @@ test("main validate covers post-worker read and cleanup window for SIGINT and SI
     await cleanup(fixture);
   }
 });
+
+async function writeMarkerPythonWrapper(directory, name, markerFile, realPython) {
+  const wrapperPath = path.join(directory, name);
+  const script = [
+    "#!/bin/sh",
+    `printf 'spawned\\n' >> "${markerFile}"`,
+    `exec "${realPython}" "$@"`,
+    "",
+  ].join("\n");
+  await writeFile(wrapperPath, script, "utf8");
+  await chmod(wrapperPath, 0o755);
+  return wrapperPath;
+}
+
+function createRuntimeReRaiseRecorder(executionRuntime, scratchBase = null) {
+  const reRaised = [];
+  const reRaiseSignal = (signal) => {
+    const remainingValidateDirs = scratchBase === null
+      ? []
+      : readdirSync(scratchBase).filter((entry) => entry.startsWith("fixture-019-validate-"));
+    reRaised.push({
+      signal,
+      remainingValidateDirs,
+      sigintListeners: executionRuntime.listenerCount("SIGINT"),
+      sigtermListeners: executionRuntime.listenerCount("SIGTERM"),
+    });
+  };
+  return { reRaised, reRaiseSignal };
+}
+
+async function assertPreWorkerCliSignalSkipsSpawn({
+  argv,
+  wrapper,
+  markerFile,
+  absentFiles,
+  firstSignal = "SIGINT",
+  secondSignal = "SIGTERM",
+  scratchBase = null,
+}) {
+  const executionRuntime = createInjectedExecutionRuntime();
+  const { reRaised, reRaiseSignal } = createRuntimeReRaiseRecorder(executionRuntime, scratchBase);
+  const logged = [];
+  const previousLog = console.log;
+  console.log = (...values) => { logged.push(values.join(" ")); };
+  try {
+    await withPythonOverride(wrapper, async () => {
+      const mainPromise = main(argv, process.env, executionRuntime, { reRaiseSignal });
+      assert.equal(executionRuntime.listenerCount("SIGINT"), 1);
+      assert.equal(executionRuntime.listenerCount("SIGTERM"), 1);
+      assert.equal(executionRuntime.emit(firstSignal), true);
+      assert.equal(executionRuntime.emit(secondSignal), true);
+      await assert.rejects(() => mainPromise, assertCancelledBySignal(firstSignal));
+    });
+  } finally {
+    console.log = previousLog;
+  }
+  assert.deepEqual(logged, []);
+  await assert.rejects(() => stat(markerFile), { code: "ENOENT" });
+  for (const absentFile of absentFiles) {
+    await assert.rejects(() => stat(absentFile), { code: "ENOENT" });
+  }
+  assert.deepEqual(reRaised, [{
+    signal: firstSignal,
+    remainingValidateDirs: [],
+    sigintListeners: 0,
+    sigtermListeners: 0,
+  }]);
+}
+
+async function assertInjectedRuntimeSignalCancelsOpenWorker(
+  relative,
+  scratchBase,
+  environmentRecord,
+  directory,
+) {
+  const pidFile = path.join(directory, "injected-runtime-validate.pid");
+  const wrapper = await writeHangingValidateWrapper(
+    directory,
+    "injected-runtime-validate.sh",
+    environmentRecord,
+    pidFile,
+  );
+  const executionRuntime = createInjectedExecutionRuntime();
+  const { reRaised, reRaiseSignal } = createRuntimeReRaiseRecorder(executionRuntime, scratchBase);
+  let descendantPid = null;
+  try {
+    await withPythonOverride(wrapper, async () => {
+      const mainPromise = main(
+        ["node", "runner.mjs", "validate", "--output", relative, "--scratch", scratchBase],
+        process.env,
+        executionRuntime,
+        { reRaiseSignal },
+      );
+      descendantPid = await readPidFromFileWithinDeadline(pidFile);
+      assert.equal(executionRuntime.emit("SIGINT"), true);
+      assert.equal(executionRuntime.emit("SIGTERM"), true);
+      const bounded = Promise.race([
+        mainPromise,
+        delay(1_500).then(() => {
+          throw new Error("timed out waiting for CLI runtime signal to cancel open worker");
+        }),
+      ]);
+      await assert.rejects(() => bounded, assertCancelledBySignal("SIGINT"));
+    });
+    await waitForProcessExit(descendantPid);
+    assert.deepEqual(await readdir(scratchBase), []);
+    assert.deepEqual(reRaised, [{
+      signal: "SIGINT",
+      remainingValidateDirs: [],
+      sigintListeners: 0,
+      sigtermListeners: 0,
+    }]);
+  } finally {
+    killPidIfAlive(descendantPid);
+  }
+}
+
+test("main pending CLI signal stops worker startup without spawning and cancels open worker via injected runtime", {
+  skip: process.platform === "win32" ? "POSIX shell wrapper marker and process-group test" : false,
+}, async () => {
+  const fixture = await temporaryOutput("f019-main-pending-cli-signal-");
+  const relative = path.relative(root, fixture.output);
+  const cancelledSmokeOutput = path.join(fixture.parent, "cancelled-smoke");
+  const scratchBase = path.join(fixture.parent, "scratch-base");
+  const markerFile = path.join(fixture.parent, "worker-spawned.marker");
+  const markerWrapper = await writeMarkerPythonWrapper(
+    fixture.parent, "marker-python.sh", markerFile, verifiedFixture019Python(),
+  );
+  try {
+    const executed = await executeFixture019({
+      protocol: "fm-t01", profile: "smoke", output: relative, resume: false,
+    });
+    await assertPreWorkerCliSignalSkipsSpawn({
+      argv: ["node", "runner.mjs", "analyze", "--output", relative],
+      wrapper: markerWrapper,
+      markerFile,
+      absentFiles: [path.join(fixture.output, "analysis", "summary.json")],
+    });
+    await assertPreWorkerCliSignalSkipsSpawn({
+      argv: ["node", "runner.mjs", "smoke", "--protocol", "fm-t01", "--profile", "smoke", "--output", path.relative(root, cancelledSmokeOutput)],
+      wrapper: markerWrapper,
+      markerFile,
+      absentFiles: [
+        path.join(cancelledSmokeOutput, "run.json"),
+        path.join(cancelledSmokeOutput, "checkpoint.json"),
+        path.join(cancelledSmokeOutput, ".fixture-019.lock"),
+      ],
+    });
+    await analyzeFixture019(relative);
+    await mkdir(scratchBase);
+    await assertPreWorkerCliSignalSkipsSpawn({
+      argv: ["node", "runner.mjs", "validate", "--output", relative, "--scratch", scratchBase],
+      wrapper: markerWrapper, markerFile, absentFiles: [], firstSignal: "SIGTERM", secondSignal: "SIGINT", scratchBase,
+    });
+    assert.deepEqual(await readdir(scratchBase), []);
+    await assertInjectedRuntimeSignalCancelsOpenWorker(
+      relative, scratchBase, executed.run.environment, fixture.parent,
+    );
+  } finally {
+    await cleanup(fixture);
+  }
+});

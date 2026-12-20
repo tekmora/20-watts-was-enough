@@ -733,6 +733,36 @@ export class Fixture019CancelledError extends Error {
 const WORKER_SIGNALS = Object.freeze(["SIGINT", "SIGTERM"]);
 const cliSignalStorage = new AsyncLocalStorage();
 
+function createCliSignalStore() {
+  let pendingSignal = null;
+  const listeners = new Set();
+  return {
+    record(signal) {
+      if (pendingSignal !== null) return;
+      pendingSignal = signal;
+      for (const listener of [...listeners]) {
+        listener(signal);
+      }
+    },
+    pending() {
+      return pendingSignal;
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+function throwIfCliSignalPending() {
+  const pendingSignal = cliSignalStorage.getStore()?.pending() ?? null;
+  if (pendingSignal !== null) {
+    throw new Fixture019CancelledError(pendingSignal);
+  }
+}
+
 function defaultKillProcessTree(pid) {
   killProvisionProcessGroup(pid);
   killWindowsProcessTree(pid);
@@ -768,16 +798,19 @@ function resolveWorkerExecution(options) {
   const command = options.command ?? fixture019PythonCommand();
   const args = options.args ?? ["-B", workerScriptPath];
   const killTree = options.killTree ?? defaultKillProcessTree;
-  const onSignal = options.onSignal ?? cliSignalStorage.getStore() ?? null;
+  const cliSignalStore = cliSignalStorage.getStore() ?? null;
+  const onSignal = options.onSignal ?? null;
   assertWorkerHook("killTree", killTree);
   if (onSignal !== null) assertWorkerHook("onSignal", onSignal);
-  return { command, args, killTree, onSignal };
+  return { command, args, killTree, onSignal, cliSignalStore };
 }
 
 export class PythonWorker {
   #resolveCancelled = null;
   #cancelPromise = null;
   #cancellationReported = false;
+  #cliSignalStore = null;
+  #unsubscribeCliSignal = null;
 
   constructor(options = {}) {
     const timeouts = resolveWorkerTimeouts(options);
@@ -789,6 +822,7 @@ export class PythonWorker {
     this.maxReplyBytes = timeouts.maxReplyBytes;
     this.killTree = execution.killTree;
     this.onSignal = execution.onSignal;
+    this.#cliSignalStore = execution.cliSignalStore;
     this.child = spawn(this.command, execution.args, {
       cwd: fixtureRoot,
       stdio: ["pipe", "pipe", "pipe"],
@@ -817,16 +851,27 @@ export class PythonWorker {
 
   #installSignalHandlers() {
     if (this.spawnError) return;
+    const cancel = (signal) => {
+      this.signalHandling ??= this.#handleSignal(signal);
+    };
     this.signalHandlers = WORKER_SIGNALS.map((signal) => {
-      const handler = () => {
-        this.signalHandling ??= this.#handleSignal(signal);
-      };
+      const handler = () => cancel(signal);
       process.once(signal, handler);
       return [signal, handler];
     });
+    if (this.#cliSignalStore !== null) {
+      this.#unsubscribeCliSignal = this.#cliSignalStore.subscribe(cancel);
+      const pendingSignal = this.#cliSignalStore.pending();
+      if (pendingSignal !== null) cancel(pendingSignal);
+    }
   }
 
   #removeSignalHandlers() {
+    if (this.#unsubscribeCliSignal !== null) {
+      const unsubscribe = this.#unsubscribeCliSignal;
+      this.#unsubscribeCliSignal = null;
+      unsubscribe();
+    }
     if (this.signalHandlers === null) return;
     const handlers = this.signalHandlers;
     this.signalHandlers = null;
@@ -859,6 +904,7 @@ export class PythonWorker {
     this.#resolveCancelled();
     this.#destroyStreams();
     this.#killProcessTree();
+    this.#cliSignalStore?.record(signal);
     this.onSignal?.(signal);
     const exitOutcome = await raceDeadline(this.completion, this.killExitTimeoutMs);
     if (exitOutcome.timedOut) {
@@ -1096,10 +1142,12 @@ export class PythonWorker {
   }
 }
 
-// withPythonWorker runs action against a fresh worker and then closes it. A close failure
-// or signal cancellation after an otherwise completed action is raised; after a failed
-// action a close failure is combined with it, the action's error first and as the cause.
+// withPythonWorker aborts without spawning when a CLI signal is already pending; otherwise it
+// runs action against a fresh worker and then closes it. A close failure or signal cancellation
+// after an otherwise completed action is raised; after a failed action a close failure is
+// combined with it, the action's error first and as the cause.
 async function withPythonWorker(action, workerOptions) {
+  throwIfCliSignalPending();
   const worker = new PythonWorker(workerOptions);
   let result;
   try {
@@ -2033,18 +2081,16 @@ export async function main(
     artifact: "fixture-019",
     environment: executionEnvironment,
   });
-  let recordedSignal = null;
-  const recordSignal = (signal) => {
-    recordedSignal ??= signal;
-  };
-  const signalListeners = installCliSignalListeners(executionRuntime, recordSignal);
+  const cliSignalStore = createCliSignalStore();
+  const signalListeners = installCliSignalListeners(executionRuntime, cliSignalStore.record);
   try {
     await cliSignalStorage.run(
-      recordSignal,
+      cliSignalStore,
       () => runMainAction(action, options, executionEnvironment, executionRuntime, readStoredFile),
     );
   } finally {
     removeCliSignalListeners(executionRuntime, signalListeners);
+    const recordedSignal = cliSignalStore.pending();
     if (recordedSignal !== null) {
       reRaiseSignal(recordedSignal);
     }

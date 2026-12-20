@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { cleanup, temporaryOutput } from "../lib/runner-test-helpers.mjs";
-import { readFileModeAndBytes, runFixture019Python, workerRequest } from "./test-helpers.mjs";
+import { fileIdentity, readFileModeAndBytes, runFixture019Python, workerRequest } from "./test-helpers.mjs";
 
 test("exact sign and PCG64DXSM bootstrap diagnostics are deterministic and persist their arrays", async () => {
   const fixture = await temporaryOutput("f019-analysis-");
@@ -204,7 +204,7 @@ result = analysis.analyze_contrasts([1, 2, 3, 4, 5, 6, 7, 8], resamples=100, lab
 print(json.dumps({"link_calls": link_calls, "persisted": result["sign_vectors_persisted"]}))
 `;
     const outcome = JSON.parse(runFixture019Python(["-B", "-c", source, temporary]));
-    assert.equal(outcome.link_calls, 1);
+    assert.equal(outcome.link_calls, 2);
     assert.equal(outcome.persisted, true);
     assert.equal((await readFile(signPath)).byteLength, 2048);
     assert.equal((await readFile(indexPath)).byteLength, 3200);
@@ -303,7 +303,7 @@ print(json.dumps({"has_o_directory": hasattr(os, "O_DIRECTORY"), "events": event
     if (outcome.has_o_directory) {
       assert.equal(outcome.events[2].is_dir, true);
       assert.equal(outcome.events[2].same_dir, true);
-      assert.equal(outcome.events[2].backups_present, 1);
+      assert.equal(outcome.events[2].backups_present, 2);
     }
     assert.deepEqual(outcome.after_backups, []);
   } finally {
@@ -538,6 +538,201 @@ test(
       await assert.rejects(() => readFileModeAndBytes(linkPath), { code: "ELOOP" });
       await assert.rejects(() => readFileModeAndBytes(directoryPath), /is not a regular file/);
     } finally {
+      await cleanup(fixture);
+    }
+  },
+);
+
+function runDirectoryFsyncFailureProbe(directory) {
+  const source = String.raw`
+import errno, json, os, stat, sys
+import analysis
+
+target = sys.argv[1]
+sign_path = os.path.join(target, "primary-sign-vectors.i8")
+index_path = os.path.join(target, "primary-bootstrap-indices.u32le")
+real_fsync = os.fsync
+reg_fsyncs = 0
+dir_fsyncs = 0
+saw_sizes = []
+
+def fail_dir_fsync(fd):
+    global reg_fsyncs, dir_fsyncs
+    info = os.fstat(fd)
+    if stat.S_ISDIR(info.st_mode):
+        dir_fsyncs += 1
+        saw_sizes.extend([os.path.getsize(sign_path), os.path.getsize(index_path)])
+        raise OSError(errno.EIO, "simulated directory fsync failure")
+    reg_fsyncs += 1
+    return real_fsync(fd)
+
+os.fsync = fail_dir_fsync
+try:
+    analysis.analyze_contrasts([1, 2, 3, 4, 5, 6, 7, 8], resamples=100, label="dir-fsync-fail", persist_directory=target)
+    print(json.dumps({"raised": False}))
+except OSError as err:
+    print(json.dumps({
+        "raised": True,
+        "errno": err.errno,
+        "error": str(err),
+        "reg_fsyncs": reg_fsyncs,
+        "dir_fsyncs": dir_fsyncs,
+        "saw_sizes": saw_sizes,
+    }))
+`;
+  return JSON.parse(runFixture019Python(["-B", "-c", source, directory]));
+}
+
+test(
+  "resample persistence rolls back both final files and cleans backups when directory fsync fails after renames",
+  posixPermissionTestOptions,
+  async () => {
+    const fixture = await temporaryOutput("f019-persist-dir-fsync-fail-");
+    const existingDir = path.join(fixture.parent, "existing");
+    const freshDir = path.join(fixture.parent, "fresh");
+    const signPath = path.join(existingDir, "primary-sign-vectors.i8");
+    const indexPath = path.join(existingDir, "primary-bootstrap-indices.u32le");
+    const initialSign = Buffer.from("sentinel-sign-before-dir-fsync-fail\0\xff", "binary");
+    const initialIndex = Buffer.from("sentinel-index-before-dir-fsync-fail\0\xfe", "binary");
+    try {
+      await mkdir(existingDir);
+      await mkdir(freshDir);
+      await writeFile(signPath, initialSign);
+      await writeFile(indexPath, initialIndex);
+      await chmod(signPath, 0o640);
+      await chmod(indexPath, 0o600);
+
+      const existingOutcome = runDirectoryFsyncFailureProbe(existingDir);
+      assert.equal(existingOutcome.raised, true);
+      assert.match(existingOutcome.error, /simulated directory fsync failure/);
+      assert.equal(existingOutcome.reg_fsyncs, 2);
+      assert.equal(existingOutcome.dir_fsyncs, 1);
+      assert.deepEqual(existingOutcome.saw_sizes, [2048, 3200]);
+
+      const afterSign = await readFileModeAndBytes(signPath);
+      const afterIndex = await readFileModeAndBytes(indexPath);
+      assert.deepEqual(afterSign.bytes, initialSign);
+      assert.equal(afterSign.mode, 0o640);
+      assert.deepEqual(afterIndex.bytes, initialIndex);
+      assert.equal(afterIndex.mode, 0o600);
+      assert.deepEqual((await readdir(existingDir)).sort(), [
+        "primary-bootstrap-indices.u32le",
+        "primary-sign-vectors.i8",
+      ]);
+
+      const freshOutcome = runDirectoryFsyncFailureProbe(freshDir);
+      assert.equal(freshOutcome.raised, true);
+      assert.deepEqual(freshOutcome.saw_sizes, [2048, 3200]);
+      assert.deepEqual(await readdir(freshDir), []);
+
+      await assertDualRestoreFailureRetainsBothBackups(fixture.parent);
+    } finally {
+      await cleanup(fixture);
+    }
+  },
+);
+
+function runDirFsyncAndRestoreFailureProbe(directory) {
+  const source = String.raw`
+import errno, json, os, stat, sys
+import analysis
+
+target = sys.argv[1]
+real_fsync = os.fsync
+real_replace = os.replace
+replace_calls = 0
+
+def fail_dir_fsync(fd):
+    if stat.S_ISDIR(os.fstat(fd).st_mode):
+        raise OSError(errno.EIO, "simulated directory fsync failure")
+    return real_fsync(fd)
+
+def fail_restore_replaces(src, dst):
+    global replace_calls
+    replace_calls += 1
+    if replace_calls <= 2:
+        return real_replace(src, dst)
+    raise OSError(errno.EIO, f"simulated restore failure #{replace_calls}")
+
+os.fsync = fail_dir_fsync
+os.replace = fail_restore_replaces
+try:
+    analysis.analyze_contrasts([1, 2, 3, 4, 5, 6, 7, 8], resamples=100, label="dual-restore-fail", persist_directory=target)
+    print(json.dumps({"raised": False}))
+except RuntimeError as err:
+    print(json.dumps({"raised": True, "replace_calls": replace_calls, "error": str(err)}))
+`;
+  return JSON.parse(runFixture019Python(["-B", "-c", source, directory]));
+}
+
+async function assertDualRestoreFailureRetainsBothBackups(rootDir) {
+  const dualFailDir = path.join(rootDir, "dual-restore-fail");
+  await mkdir(dualFailDir);
+  await writeFile(path.join(dualFailDir, "primary-sign-vectors.i8"), "sign-keep", "utf8");
+  await writeFile(path.join(dualFailDir, "primary-bootstrap-indices.u32le"), "index-keep", "utf8");
+  const outcome = runDirFsyncAndRestoreFailureProbe(dualFailDir);
+  assert.equal(outcome.raised, true);
+  assert.equal(outcome.replace_calls, 4);
+  const backups = (await readdir(dualFailDir)).filter((name) => name.endsWith(".bak")).sort();
+  assert.equal(backups.length, 2);
+  for (const backupName of backups) {
+    const backupPath = path.join(dualFailDir, backupName);
+    assert.ok(outcome.error.includes(backupPath), `expected error to name ${backupPath}, got: ${outcome.error}`);
+  }
+}
+
+function writeSearchOnlyDirectorySkipReason() {
+  if (process.platform === "win32") {
+    return "POSIX directory mode 0o300 and directory-fd os.open are unavailable on win32";
+  }
+  if (typeof process.geteuid === "function" && process.geteuid() === 0) {
+    return "root bypasses POSIX 0o300 directory read permission";
+  }
+  return false;
+}
+
+test(
+  "resample persistence fails before modifying finals or leaving siblings when directory lacks read permission",
+  { skip: writeSearchOnlyDirectorySkipReason() },
+  async () => {
+    const fixture = await temporaryOutput("f019-persist-dir-noread-");
+    const targetDir = path.join(fixture.parent, "wx-only");
+    const signPath = path.join(targetDir, "primary-sign-vectors.i8");
+    const indexPath = path.join(targetDir, "primary-bootstrap-indices.u32le");
+    const initialSign = Buffer.from("sentinel-sign-wx-only", "utf8");
+    const initialIndex = Buffer.from("sentinel-index-wx-only", "utf8");
+    try {
+      await mkdir(targetDir);
+      await writeFile(signPath, initialSign);
+      await writeFile(indexPath, initialIndex);
+      const beforeSignId = await fileIdentity(signPath);
+      const beforeIndexId = await fileIdentity(indexPath);
+      await chmod(targetDir, 0o300);
+
+      assert.throws(
+        () => workerRequest({
+          action: "analyze",
+          contrasts: [1, 2, 3, 4, 5, 6, 7, 8],
+          resamples: 100,
+          label: "wx-only-dir",
+          persist_directory: targetDir,
+        }),
+        /Permission denied/i,
+      );
+
+      assert.deepEqual(await fileIdentity(signPath), beforeSignId);
+      assert.deepEqual(await fileIdentity(indexPath), beforeIndexId);
+      await chmod(targetDir, 0o700);
+      assert.deepEqual(await readFile(signPath), initialSign);
+      assert.deepEqual(await readFile(indexPath), initialIndex);
+      assert.deepEqual((await readdir(targetDir)).sort(), [
+        "primary-bootstrap-indices.u32le",
+        "primary-sign-vectors.i8",
+      ]);
+    } finally {
+      await chmod(targetDir, 0o700).catch((error) => {
+        if (error?.code !== "ENOENT") throw error;
+      });
       await cleanup(fixture);
     }
   },

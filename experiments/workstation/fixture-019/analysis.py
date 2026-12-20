@@ -93,76 +93,142 @@ def _create_hardlink_backup(target: Path) -> Path | None:
     raise RuntimeError("unable to allocate temporary backup sibling")
 
 
-def _restore_replaced_first_file(
-    sign_final: Path,
-    backup: Path | None,
-    sign_existed: bool,
-) -> None:
-    if backup is not None:
-        os.replace(backup, sign_final)
-    elif not sign_existed:
-        sign_final.unlink(missing_ok=True)
+def _open_directory_for_fsync(directory: Path) -> int | None:
+    # Windows lacks os.O_DIRECTORY and does not expose POSIX directory-fd fsync.
+    if not hasattr(os, "O_DIRECTORY"):
+        return None
+    flags = os.O_RDONLY | os.O_DIRECTORY
+    if hasattr(os, "O_CLOEXEC"):
+        flags |= os.O_CLOEXEC
+    return os.open(directory, flags)
 
 
-def _restore_or_raise_with_backup(
+def _prepare_backup_pair(
     sign_final: Path,
     index_final: Path,
-    backup: Path | None,
-    sign_existed: bool,
-    publish_error: BaseException,
-) -> None:
+) -> tuple[tuple[Path | None, bool], tuple[Path | None, bool]]:
+    sign_existed = os.path.lexists(sign_final)
+    index_existed = os.path.lexists(index_final)
+    sign_backup = _create_hardlink_backup(sign_final)
     try:
-        _restore_replaced_first_file(sign_final, backup, sign_existed)
+        index_backup = _create_hardlink_backup(index_final)
+    except BaseException:
+        if sign_backup is not None:
+            sign_backup.unlink(missing_ok=True)
+        raise
+    return (sign_backup, sign_existed), (index_backup, index_existed)
+
+
+def _cleanup_unused_backup(backup: Path | None) -> tuple[str, BaseException] | None:
+    if backup is None:
+        return None
+    try:
+        backup.unlink(missing_ok=True)
+    except OSError as cleanup_error:
+        return (
+            f"failed to remove unused backup {backup} ({cleanup_error}); "
+            f"backup retained at {backup}",
+            cleanup_error,
+        )
+    return None
+
+
+def _restore_one_or_describe_failure(
+    final_path: Path,
+    backup: Path | None,
+    existed: bool,
+    replaced: bool,
+) -> tuple[str, BaseException] | None:
+    if not replaced:
+        return _cleanup_unused_backup(backup)
+    try:
+        if backup is not None:
+            os.replace(backup, final_path)
+        elif not existed:
+            final_path.unlink(missing_ok=True)
     except BaseException as restore_error:
         backup_note = (
             f"backup retained at {backup}"
             if backup is not None
-            else f"unrestored file at {sign_final}"
+            else f"unrestored file at {final_path}"
         )
+        return f"failed to restore {final_path} ({restore_error}); {backup_note}", restore_error
+    return None
+
+
+def _rollback_persist_pair(
+    entries: tuple[
+        tuple[Path, Path | None, bool, bool],
+        tuple[Path, Path | None, bool, bool],
+    ],
+    publish_target: Path,
+    publish_error: BaseException,
+) -> None:
+    failures: list[tuple[str, BaseException]] = []
+    for final_path, backup, existed, replaced in entries:
+        failure = _restore_one_or_describe_failure(final_path, backup, existed, replaced)
+        if failure is not None:
+            failures.append(failure)
+    if failures:
+        details = "; and ".join(text for text, _ in failures)
         raise RuntimeError(
-            f"failed to publish {index_final} ({publish_error}) and failed to restore "
-            f"{sign_final} ({restore_error}); {backup_note}"
-        ) from restore_error
+            f"failed to publish {publish_target} ({publish_error}) and {details}"
+        ) from failures[0][1]
 
 
-def _fsync_directory(directory: Path) -> None:
-    # Windows lacks os.O_DIRECTORY and does not expose POSIX directory-fd fsync.
-    if not hasattr(os, "O_DIRECTORY"):
-        return
-    flags = os.O_RDONLY | os.O_DIRECTORY
-    if hasattr(os, "O_CLOEXEC"):
-        flags |= os.O_CLOEXEC
-    dir_fd = os.open(directory, flags)
+def _unlink_backups(*backups: Path | None) -> None:
+    for backup in backups:
+        if backup is not None:
+            backup.unlink(missing_ok=True)
+
+
+def _replace_and_sync_pair(
+    sign_pair: tuple[Path, Path],
+    index_pair: tuple[Path, Path],
+    backups: tuple[tuple[Path | None, bool], tuple[Path | None, bool]],
+    dir_fd: int | None,
+) -> None:
+    sign_temp, sign_final = sign_pair
+    index_temp, index_final = index_pair
+    (sign_backup, sign_existed), (index_backup, index_existed) = backups
+    sign_replaced = False
+    index_replaced = False
+    publish_target = sign_final
     try:
-        os.fsync(dir_fd)
-    finally:
-        os.close(dir_fd)
+        os.replace(sign_temp, sign_final)
+        sign_replaced = True
+        publish_target = index_final
+        os.replace(index_temp, index_final)
+        index_replaced = True
+        publish_target = sign_final.parent
+        if dir_fd is not None:
+            os.fsync(dir_fd)
+    except BaseException as publish_error:
+        _rollback_persist_pair(
+            (
+                (sign_final, sign_backup, sign_existed, sign_replaced),
+                (index_final, index_backup, index_existed, index_replaced),
+            ),
+            publish_target,
+            publish_error,
+        )
+        raise
 
 
 def _publish_persist_pair(
     sign_pair: tuple[Path, Path],
     index_pair: tuple[Path, Path],
 ) -> None:
-    sign_temp, sign_final = sign_pair
-    index_temp, index_final = index_pair
-    backup = _create_hardlink_backup(sign_final)
-    sign_existed = os.path.lexists(sign_final)
-    sign_replaced = False
+    _, sign_final = sign_pair
+    _, index_final = index_pair
+    dir_fd = _open_directory_for_fsync(sign_final.parent)
     try:
-        os.replace(sign_temp, sign_final)
-        sign_replaced = True
-        os.replace(index_temp, index_final)
-    except BaseException as publish_error:
-        if sign_replaced:
-            _restore_or_raise_with_backup(
-                sign_final, index_final, backup, sign_existed, publish_error,
-            )
-        if backup is not None:
-            backup.unlink(missing_ok=True)
-        raise
-    _fsync_directory(sign_final.parent)
-    if backup is not None:
-        backup.unlink(missing_ok=True)
+        backups = _prepare_backup_pair(sign_final, index_final)
+        _replace_and_sync_pair(sign_pair, index_pair, backups, dir_fd)
+    finally:
+        if dir_fd is not None:
+            os.close(dir_fd)
+    _unlink_backups(backups[0][0], backups[1][0])
 
 
 def _open_persist_files(persist_directory: str | None) -> tuple[Any, Any, Any]:
