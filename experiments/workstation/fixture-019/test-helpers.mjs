@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { constants, readFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -97,6 +97,21 @@ export async function fileIdentity(file) {
   try {
     const { ino, mtimeNs } = await handle.stat({ bigint: true });
     return { ino, mtimeNs };
+  } finally {
+    await handle.close();
+  }
+}
+
+// readFileModeAndBytes reads a regular file's POSIX permission bits and bytes through
+// one O_NOFOLLOW handle, so tests can check mode and content without a path-based race.
+export async function readFileModeAndBytes(file) {
+  assert.equal(typeof constants.O_NOFOLLOW, "number", "readFileModeAndBytes requires O_NOFOLLOW");
+  const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const info = await handle.stat();
+    assert.equal(info.isFile(), true, `${file} is not a regular file`);
+    const bytes = await handle.readFile();
+    return { mode: info.mode & 0o7777, bytes };
   } finally {
     await handle.close();
   }

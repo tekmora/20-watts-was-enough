@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { cleanup, temporaryOutput } from "../lib/runner-test-helpers.mjs";
-import { runFixture019Python, workerRequest } from "./test-helpers.mjs";
+import { readFileModeAndBytes, runFixture019Python, workerRequest } from "./test-helpers.mjs";
 
 test("exact sign and PCG64DXSM bootstrap diagnostics are deterministic and persist their arrays", async () => {
   const fixture = await temporaryOutput("f019-analysis-");
@@ -382,11 +382,13 @@ test(
       await chmod(indexPath, 0o640);
 
       const second = workerRequest(request);
+      const secondSign = await readFileModeAndBytes(signPath);
+      const secondIndex = await readFileModeAndBytes(indexPath);
       assert.deepEqual(second, first);
-      assert.deepEqual(await readFile(signPath), firstSignBytes);
-      assert.deepEqual(await readFile(indexPath), firstIndexBytes);
-      assert.equal((await lstat(signPath)).mode & 0o7777, 0o640);
-      assert.equal((await lstat(indexPath)).mode & 0o7777, 0o640);
+      assert.deepEqual(secondSign.bytes, firstSignBytes);
+      assert.deepEqual(secondIndex.bytes, firstIndexBytes);
+      assert.equal(secondSign.mode, 0o640);
+      assert.equal(secondIndex.mode, 0o640);
     } finally {
       await cleanup(fixture);
     }
@@ -436,15 +438,17 @@ test(
     const indexPath = path.join(temporary, "primary-bootstrap-indices.u32le");
     try {
       const outcome = runUmask022PublishProbe(temporary);
-      assert.equal((await lstat(signPath)).mode & 0o7777, 0o644);
-      assert.equal((await lstat(indexPath)).mode & 0o7777, 0o644);
+      const sign = await readFileModeAndBytes(signPath);
+      const index = await readFileModeAndBytes(indexPath);
+      assert.equal(sign.mode, 0o644);
+      assert.equal(index.mode, 0o644);
       if (outcome.has_proc_umask) assert.equal(outcome.umask_calls, 0);
       assert.equal(
-        createHash("sha256").update(await readFile(signPath)).digest("hex"),
+        createHash("sha256").update(sign.bytes).digest("hex"),
         outcome.result.sign_vectors_sha256,
       );
       assert.equal(
-        createHash("sha256").update(await readFile(indexPath)).digest("hex"),
+        createHash("sha256").update(index.bytes).digest("hex"),
         outcome.result.bootstrap_indices_sha256,
       );
     } finally {
@@ -513,6 +517,26 @@ test(
       assert.equal(replacedSignStat.mode & 0o7777, 0o644);
       assert.equal(await readFile(externalTarget, "utf8"), "external-sentinel");
       assert.equal((await lstat(path.join(noFchmodDir, "primary-sign-vectors.i8"))).mode & 0o7777, 0o600);
+    } finally {
+      await cleanup(fixture);
+    }
+  },
+);
+
+test(
+  "readFileModeAndBytes refuses symbolic links and directories",
+  posixPermissionTestOptions,
+  async () => {
+    const fixture = await temporaryOutput("f019-read-nofollow-");
+    const targetPath = path.join(fixture.parent, "target.bin");
+    const linkPath = path.join(fixture.parent, "target.link");
+    const directoryPath = path.join(fixture.parent, "subdir");
+    try {
+      await writeFile(targetPath, "payload", "utf8");
+      await symlink(targetPath, linkPath);
+      await mkdir(directoryPath);
+      await assert.rejects(() => readFileModeAndBytes(linkPath), { code: "ELOOP" });
+      await assert.rejects(() => readFileModeAndBytes(directoryPath), /is not a regular file/);
     } finally {
       await cleanup(fixture);
     }
