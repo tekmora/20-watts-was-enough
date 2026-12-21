@@ -963,6 +963,27 @@ test("workflow validation rejects ambient writes, unbounded concurrency, and cre
   ]);
 });
 
+test("pull_request workflows must explicitly run when a draft becomes ready for review", () => {
+  const valid = workflow("codeql");
+  const validate = (on) => validateWorkflowObject({ ...valid, on }, "custom.yml");
+  const finding = "custom.yml: pull_request trigger must list ready_for_review so the merge train can restart a draft-held run";
+  assert.deepEqual(validate(valid.on), []);
+  for (const on of [
+    { pull_request: null },
+    { pull_request: { branches: ["main"] } },
+    { pull_request: { types: [] } },
+    { pull_request: { types: ["opened", "synchronize", "reopened"] } },
+    { pull_request: { types: "ready_for_review" } },
+    ["pull_request"],
+    ["push", "pull_request"],
+    "pull_request",
+  ]) {
+    assert.deepEqual(validate(on), [finding], JSON.stringify(on));
+  }
+  assert.deepEqual(validate({ pull_request: { types: ["ready_for_review"] } }), []);
+  assert.deepEqual(validate({ pull_request_target: {} }), []);
+});
+
 test("scheduled soak workflow stays outside pull-request and push gates", () => {
   const valid = workflow("soak");
   assert.deepEqual(validateWorkflowObject(valid, ".github/workflows/soak.yml"), []);
@@ -2557,13 +2578,13 @@ test("CI impact selection is projected once and every job state fails closed", (
     assert.ok(validateCiImpactWorkflowObject(weakenedRouting).includes(planFinding));
   }
 
-  for (const eventType of ["opened", "synchronize", "reopened"]) {
-    const missingCodeUpdate = structuredClone(valid);
-    missingCodeUpdate.on.pull_request.types = missingCodeUpdate.on.pull_request.types.filter(
+  for (const eventType of ["opened", "synchronize", "reopened", "ready_for_review"]) {
+    const missingEvent = structuredClone(valid);
+    missingEvent.on.pull_request.types = missingEvent.on.pull_request.types.filter(
       (type) => type !== eventType,
     );
-    assert.ok(validateCiImpactWorkflowObject(missingCodeUpdate).includes(
-      ".github/workflows/ci.yml: CI must run on main pushes, manual dispatches, and every pull-request code update",
+    assert.ok(validateCiImpactWorkflowObject(missingEvent).includes(
+      ".github/workflows/ci.yml: CI must run on main pushes, manual dispatches, pull-request code updates, and ready_for_review",
     ));
   }
 
@@ -2576,7 +2597,7 @@ test("CI impact selection is projected once and every job state fails closed", (
   const titleOnlyTrigger = structuredClone(valid);
   titleOnlyTrigger.on.pull_request.types.push("edited");
   assert.ok(validateCiImpactWorkflowObject(titleOnlyTrigger).includes(
-    ".github/workflows/ci.yml: CI must run on main pushes, manual dispatches, and every pull-request code update",
+    ".github/workflows/ci.yml: CI must run on main pushes, manual dispatches, pull-request code updates, and ready_for_review",
   ));
 
   const unselectedDependencyReview = structuredClone(valid);
@@ -3375,17 +3396,19 @@ test("Go renderer and CI owners retain their path-derived pull-request labels", 
 test("pull-request metadata uses only trusted main and explicit bounded authority", () => {
   const relativePath = ".github/workflows/labeler.yml";
   const valid = workflow("labeler");
-  const triggerFinding = `${relativePath}: trusted metadata projection and lifecycle cleanup must run on opened, edited, synchronized, reopened, and closed pull requests`;
+  const triggerFinding = `${relativePath}: pull_request types for metadata must be opened, edited, synchronize, reopened, closed, and ready_for_review`;
   const permissionFinding = `${relativePath}: pull-request metadata needs only contents:read, issues:write, and pull-requests:write at job scope`;
   const stepsFinding = `${relativePath}: pull-request metadata must skip path labeling on close, check out only trusted main, and run the exact bounded Go projection and lifecycle cleanup`;
   const boundaryFinding = `${relativePath}: pull-request metadata must keep its bounded hosted runner and maximum per-pull-request pending queue`;
   assert.deepEqual(validatePullRequestMetadataWorkflowObject(valid), []);
 
-  const missingEdited = structuredClone(valid);
-  missingEdited.on.pull_request.types = missingEdited.on.pull_request.types.filter(
-    (type) => type !== "edited",
-  );
-  assert.ok(validatePullRequestMetadataWorkflowObject(missingEdited).includes(triggerFinding));
+  for (const eventType of ["edited", "ready_for_review"]) {
+    const missingEvent = structuredClone(valid);
+    missingEvent.on.pull_request.types = missingEvent.on.pull_request.types.filter(
+      (type) => type !== eventType,
+    );
+    assert.ok(validatePullRequestMetadataWorkflowObject(missingEvent).includes(triggerFinding));
+  }
 
   const pullRequestTargetTrigger = structuredClone(valid);
   pullRequestTargetTrigger.on = {
@@ -3479,11 +3502,13 @@ test("the label manifest closes the accepted pull-request title types", () => {
   const finding = ".github/workflows/pr-title.yml: PR title types must exactly match managed type:* labels in .github/labels.json";
   assert.deepEqual(validatePullRequestTitleTypeAuthority(valid, manifest), []);
 
-  const staleOnEdit = structuredClone(valid);
-  staleOnEdit.on.pull_request.types = staleOnEdit.on.pull_request.types.filter(
-    (event) => event !== "edited",
-  );
-  assert.deepEqual(validatePullRequestTitleTypeAuthority(staleOnEdit, manifest), [finding]);
+  for (const eventType of ["edited", "ready_for_review"]) {
+    const missingEvent = structuredClone(valid);
+    missingEvent.on.pull_request.types = missingEvent.on.pull_request.types.filter(
+      (event) => event !== eventType,
+    );
+    assert.deepEqual(validatePullRequestTitleTypeAuthority(missingEvent, manifest), [finding]);
+  }
 
   const pullRequestTargetTrigger = structuredClone(valid);
   pullRequestTargetTrigger.on = {
@@ -4811,6 +4836,9 @@ test("engine-managed workflows keep pins, read-only permissions, runner and time
     assert.deepEqual(validate(valid), [], relativePath);
     // The carve-out exists because the generic policy refuses the engine's shape.
     assert.notDeepEqual(validateWorkflowObject(valid, relativePath), [], relativePath);
+    assert.deepEqual(mutated((candidate) => { delete candidate.on.pull_request.types; }), [
+      `${relativePath}: pull_request trigger must list ready_for_review so the merge train can restart a draft-held run`,
+    ]);
 
     const checkout = valid.jobs[jobName].steps.findIndex((step) => step.uses?.startsWith("actions/checkout@"));
     assert.ok(checkout >= 0, relativePath);
