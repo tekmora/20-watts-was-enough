@@ -898,14 +898,24 @@ for (const [name, fields, reason] of [
   });
 }
 
-test("failed body cancellation preserves HTTP retries and the final status", async (t) => {
+test("failed body cancellation stops a retryable HTTP failure after one request", async (t) => {
   const cancel = t.mock.fn(() => { throw new Error(defaultToken); });
   const calls = await checkPublicationFailure(t, inspectionDiagnostic + "HTTP 403, response body not released.", {
     failure: () => ({ ok: false, status: 403, body: { cancel } }),
-    waits: [2000, 4000, 8000],
   });
-  assert.equal(calls.length, 4);
-  assert.equal(cancel.mock.callCount(), 4);
+  assert.equal(calls.length, 1);
+  assert.equal(cancel.mock.callCount(), 1);
+});
+
+test("a response body that breaks off reports the network cause without a retry", async (t) => {
+  const calls = await checkPublicationFailure(t, inspectionDiagnostic + "network ECONNRESET.", {
+    failure: () => new Response(new ReadableStream({
+      start(controller) {
+        controller.error(Object.assign(new Error(defaultToken), { code: "ECONNRESET" }));
+      },
+    })),
+  });
+  assert.equal(calls.length, 1);
 });
 
 test("invalid JSON with private text reports only the parsing failure", async (t) => {

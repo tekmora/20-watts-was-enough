@@ -278,24 +278,26 @@ function networkReason(error) {
 
 async function discardHttpFailure(response) {
   const { status } = response;
-  let note = "";
+  let released = true;
   try {
     await response.body?.cancel();
   } catch {
-    note = ", response body not released";
+    released = false;
   }
   if (!Number.isInteger(status) || status < 100 || status > 599) {
     throw new RequestFailure("unknown HTTP status");
   }
-  return { status, reason: `HTTP ${status}${note}` };
+  // A retry would resend the request while the earlier response is still open.
+  if (!released) throw new RequestFailure(`HTTP ${status}, response body not released`);
+  return { status, reason: `HTTP ${status}` };
 }
 
 async function parseGraphQLResponse(response) {
   let body;
   try {
     body = await response.json();
-  } catch {
-    throw new RequestFailure("invalid JSON response");
+  } catch (error) {
+    throw new RequestFailure(error instanceof SyntaxError ? "invalid JSON response" : networkReason(error));
   }
   if (Array.isArray(body.errors) && body.errors.length > 0) {
     throw new RequestFailure(graphQLReason(body.errors));
