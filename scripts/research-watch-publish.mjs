@@ -18,6 +18,15 @@ const maximumPayloadBytes = 1_048_576; // 1 MiB
 const maximumTimeoutMs = 15_000; // 15 seconds
 const maxRetries = 3;
 const totalDeadlineMs = 15 * 60 * 1000; // 15 minutes
+const maxGraphQLErrors = 32;
+const graphQLErrorTypes = new Set([
+  "FORBIDDEN", "NOT_FOUND", "UNPROCESSABLE", "STALE_DATA",
+  "INSUFFICIENT_SCOPES", "RATE_LIMITED", "SERVICE_UNAVAILABLE", "INTERNAL",
+]);
+const networkErrorCodes = new Set([
+  "ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT",
+  "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_SOCKET", "TimeoutError", "CERT_HAS_EXPIRED",
+]);
 const gitConfigTimeoutMs = 5_000;
 const gitConfigMaxBytes = 4_096;
 const signoffNamePattern = /^[^\s<>][^\n\r<>]{0,126}[^\s<>]$|^[^\s<>]$/u;
@@ -101,7 +110,7 @@ const createPullRequestMutation = `mutation CreatePullRequest($input: CreatePull
 }`;
 
 function retryWait(response, attempt) {
-  const reset = response.headers.get("x-ratelimit-reset");
+  const reset = response.headers?.get("x-ratelimit-reset");
   const backoff = 2000 * (2 ** attempt);
   if (!reset || ![403, 429].includes(response.status)) return backoff;
   const milliseconds = Math.max(0, Number(reset) * 1000 - Date.now());
@@ -235,31 +244,72 @@ async function loadAllowListedFiles(root, readFileImpl) {
   return { contents, totalBytes };
 }
 
+class RequestFailure extends Error {
+  constructor(reason) {
+    super(reason);
+    this.reason = reason;
+  }
+}
+
+function publicationFailure(operation, error) {
+  const prefix = operation === "repository inspection"
+    ? "GitHub GraphQL request failed; changes were not published."
+    : "Research-watch publication failed in the GitHub write phase; check credentials, branch state and network.";
+  const reason = error instanceof RequestFailure ? error.reason : "unexpected error";
+  return { exitCode: 1, message: `${prefix} Cause: ${operation}, ${reason}.` };
+}
+
+function graphQLReason(errors) {
+  const limit = Math.min(errors.length, maxGraphQLErrors);
+  for (let index = 0; index < limit; index += 1) {
+    const type = errors[index]?.type;
+    if (graphQLErrorTypes.has(type)) return `GraphQL ${type}`;
+  }
+  return "GraphQL unclassified error";
+}
+
+function networkReason(error) {
+  const timeout = error?.name === "TimeoutError" ? "TimeoutError" : undefined;
+  for (const code of [error?.cause?.code, error?.code, timeout]) {
+    if (networkErrorCodes.has(code)) return `network ${code}`;
+  }
+  return "network failure";
+}
+
+async function discardHttpFailure(response) {
+  const { status } = response;
+  let note = "";
+  try {
+    await response.body?.cancel();
+  } catch {
+    note = ", response body not released";
+  }
+  if (!Number.isInteger(status) || status < 100 || status > 599) {
+    throw new RequestFailure("unknown HTTP status");
+  }
+  return { status, reason: `HTTP ${status}${note}` };
+}
+
 async function parseGraphQLResponse(response) {
   let body;
   try {
     body = await response.json();
   } catch {
-    throw new Error("GitHub GraphQL request failed");
+    throw new RequestFailure("invalid JSON response");
   }
-  if (body.errors && Array.isArray(body.errors) && body.errors.length > 0) {
-    const err = new Error("GitHub GraphQL request returned errors");
-    err.graphQLErrors = true;
-    throw err;
+  if (Array.isArray(body.errors) && body.errors.length > 0) {
+    throw new RequestFailure(graphQLReason(body.errors));
   }
   return body.data;
 }
 
-async function requestGraphQL({ query, variables, token, fetchImpl, sleep, deadline, timeoutMs = maximumTimeoutMs, maxRetriesCount = maxRetries }) {
+async function requestGraphQL({ query, variables, token, fetchImpl, sleep, deadline }) {
   const endpoint = "https://api.github.com/graphql";
 
-  for (let attempt = 0; attempt <= maxRetriesCount; attempt += 1) {
-    if (deadline && Date.now() > deadline) {
-      throw new Error("Research-watch publish deadline exceeded");
-    }
-
-    const remaining = deadline ? Math.max(0, deadline - Date.now()) : timeoutMs;
-    const currentTimeout = Math.min(timeoutMs, remaining);
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    const remaining = deadline - Date.now();
+    if (remaining < 0) throw new RequestFailure("run deadline exceeded");
+    const currentTimeout = Math.min(maximumTimeoutMs, remaining);
 
     let response;
     try {
@@ -275,28 +325,21 @@ async function requestGraphQL({ query, variables, token, fetchImpl, sleep, deadl
         redirect: "error",
         signal: AbortSignal.timeout(currentTimeout),
       });
-    } catch {
-      if (attempt < maxRetriesCount) {
-        await sleep(2000 * (2 ** attempt));
-        continue;
-      }
-      throw new Error("GitHub GraphQL request failed");
+    } catch (error) {
+      if (attempt === maxRetries) throw new RequestFailure(networkReason(error));
+      await sleep(2000 * (2 ** attempt));
+      continue;
     }
 
     if (response.ok) {
       return await parseGraphQLResponse(response);
     }
 
-    const retryable = [403, 429].includes(response.status) || (response.status >= 500 && response.status < 600);
-    await response.body?.cancel();
-    if (retryable && attempt < maxRetriesCount) {
-      await sleep(retryWait(response, attempt));
-      continue;
-    }
-    throw new Error("GitHub GraphQL request failed");
+    const { status, reason } = await discardHttpFailure(response);
+    const retryable = [403, 429].includes(status) || status >= 500;
+    if (!retryable || attempt === maxRetries) throw new RequestFailure(reason);
+    await sleep(retryWait(response, attempt));
   }
-
-  throw new Error("GitHub GraphQL request failed");
 }
 
 async function obtainToken({ cliOptions, env, readFile }) {
@@ -352,8 +395,8 @@ async function inspectRemoteRepository({ owner, repo, token, fetchImpl, sleep, d
       sleep,
       deadline,
     });
-  } catch {
-    return { ok: false, error: { exitCode: 1, message: "GitHub GraphQL request failed; changes were not published." } };
+  } catch (error) {
+    return { ok: false, error: publicationFailure("repository inspection", error) };
   }
 
   const repoData = inspectData?.repository;
@@ -417,34 +460,6 @@ function prepareAdditions(fileContents, customAdditions) {
   const effective = customAdditions || additions;
   validateAdditions(effective);
   return effective;
-}
-
-async function applyBranchRefMutation({ branchAction, repoData, branchRef, mainHeadOid, context }) {
-  if (branchAction === "create-branch") {
-    await requestGraphQL({
-      query: createRefMutation,
-      variables: {
-        input: {
-          repositoryId: repoData.id,
-          name: `refs/heads/${defaultBranch}`,
-          oid: mainHeadOid,
-        },
-      },
-      ...context,
-    });
-  } else if (branchAction === "reset-branch") {
-    await requestGraphQL({
-      query: updateRefMutation,
-      variables: {
-        input: {
-          refId: branchRef.id,
-          oid: mainHeadOid,
-          force: true,
-        },
-      },
-      ...context,
-    });
-  }
 }
 
 export function commitBody({ publicLeadsCount, fetchedAt, signoff }) {
@@ -550,32 +565,39 @@ async function executeMutations({
   additions,
   context,
 }) {
-  await applyBranchRefMutation({
-    branchAction: plan.branchAction,
-    repoData,
-    branchRef: plan.branchRef,
-    mainHeadOid: plan.mainHeadOid,
-    context,
-  });
+  let operation;
+  try {
+    if (plan.branchAction === "create-branch") {
+      operation = "branch creation";
+      await requestGraphQL({
+        query: createRefMutation,
+        variables: { input: { repositoryId: repoData.id, name: `refs/heads/${defaultBranch}`, oid: plan.mainHeadOid } },
+        ...context,
+      });
+    } else if (plan.branchAction === "reset-branch") {
+      operation = "branch reset";
+      await requestGraphQL({
+        query: updateRefMutation,
+        variables: { input: { refId: plan.branchRef.id, oid: plan.mainHeadOid, force: true } },
+        ...context,
+      });
+    }
 
-  await applyCommitMutation({
-    owner,
-    repo,
-    expectedHeadOid: plan.expectedHeadOid,
-    publicLeadsCount,
-    fetchedAt,
-    signoff,
-    additions,
-    context,
-  });
-
-  if (plan.prAction === "create-pr") {
-    await applyPullRequestMutation({
-      repoId: repoData.id,
-      publicLeadsCount,
-      context,
+    operation = "commit";
+    await applyCommitMutation({
+      owner, repo, expectedHeadOid: plan.expectedHeadOid,
+      publicLeadsCount, fetchedAt, signoff, additions, context,
     });
+
+    if (plan.prAction === "create-pr") {
+      operation = "pull request creation";
+      await applyPullRequestMutation({ repoId: repoData.id, publicLeadsCount, context });
+    }
+  } catch (error) {
+    return publicationFailure(operation, error);
   }
+
+  return { exitCode: 0, message: `Research-watch leads published: ${publicLeadsCount} public leads.` };
 }
 
 export async function main({
@@ -624,16 +646,10 @@ export async function main({
   const additions = prepareAdditions(fileContents, customAdditions);
   const context = { token, fetchImpl, sleep, deadline };
 
-  try {
-    await executeMutations({
-      owner, repo, repoData: inspectResult.repoData, plan: actionPlan.plan,
-      publicLeadsCount, fetchedAt, signoff: signoffState.signoff, additions, context,
-    });
-  } catch {
-    return { exitCode: 1, message: "Research-watch publication failed in the GitHub write phase; check credentials, branch state and network." };
-  }
-
-  return { exitCode: 0, message: `Research-watch leads published: ${publicLeadsCount} public leads.` };
+  return executeMutations({
+    owner, repo, repoData: inspectResult.repoData, plan: actionPlan.plan,
+    publicLeadsCount, fetchedAt, signoff: signoffState.signoff, additions, context,
+  });
 }
 
 function diagnosticField(message) {

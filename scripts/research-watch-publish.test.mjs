@@ -12,6 +12,8 @@ const instant = "2026-10-15T12:00:00Z";
 const defaultToken = "fixture-secret-token-xyz123";
 const fixtureIdentity = { name: "Fixture Maintainer", email: "maintainer@example.org" };
 const fixtureSignoff = "Signed-off-by: Fixture Maintainer <maintainer@example.org>";
+const inspectionDiagnostic = "GitHub GraphQL request failed; changes were not published. Cause: repository inspection, ";
+const writeDiagnostic = "Research-watch publication failed in the GitHub write phase; check credentials, branch state and network. Cause: ";
 
 function sampleLeads(entries = []) {
   return JSON.stringify({ schema_version: "1.0.0", entries }, null, 2) + "\n";
@@ -101,6 +103,7 @@ const mockDispatchTable = {
 function dispatchMockQuery(query, options) {
   for (const [kind, fn] of Object.entries(mockDispatchTable)) {
     if (query.includes(kind)) {
+      if (kind === options.failQuery) return options.failure();
       return fn(options);
     }
   }
@@ -469,6 +472,7 @@ test("negative: token never appears in any output or thrown message", async (t) 
     sleep: async () => {},
   });
   assert.equal(result2.exitCode, 1);
+  assert.equal(result2.message, inspectionDiagnostic + "HTTP 500.");
   assert.ok(!result2.message.includes(secret));
 });
 
@@ -511,7 +515,7 @@ test("negative: GraphQL errors array exits 1 without echoing message", async (t)
   });
 
   assert.equal(result.exitCode, 1);
-  assert.match(result.message, /GitHub GraphQL request failed/u);
+  assert.equal(result.message, inspectionDiagnostic + "GraphQL unclassified error.");
   assert.ok(!result.message.includes("Confidential remote error details"));
 });
 
@@ -811,6 +815,124 @@ async function captureCli(args, mainImpl) {
   return { exitCode, ...output };
 }
 
+async function checkPublicationFailure(t, expected, options) {
+  const fix = await createFixture(t);
+  const { handler, calls } = mockGraphQLHandler({ failQuery: "InspectRepository", ...options });
+  const waits = [];
+  const mainImpl = ({ args }) => main({
+    args, env: {}, root: fix.root, readOrigin: fixtureReadOrigin,
+    readIdentity: fix.readIdentity, runIngest: fix.runIngest, fetchImpl: handler,
+    sleep: async (ms) => {
+      waits.push(ms);
+      options.onSleep?.();
+    },
+  });
+  assert.deepEqual(await captureCli(["--token-file", fix.tokenPath], mainImpl), {
+    exitCode: 1, stdout: [], stderr: [expected],
+  });
+  assert.deepEqual(waits, options.waits ?? []);
+  return calls;
+}
+
+for (const [failQuery, operation, type] of [
+  ["CreateRef", "branch creation", "FORBIDDEN"],
+  ["UpdateRef", "branch reset", "STALE_DATA"],
+  ["CreateCommitOnBranch", "commit", "UNPROCESSABLE"],
+  ["CreatePullRequest", "pull request creation", "INSUFFICIENT_SCOPES"],
+]) {
+  test(`GraphQL failure stops at ${operation}`, async (t) => {
+    const calls = await checkPublicationFailure(t, writeDiagnostic + `${operation}, GraphQL ${type}.`, {
+      failQuery,
+      branchRef: failQuery === "UpdateRef" ? { id: "REF_BRANCH", target: { oid: "stale" } } : null,
+      failure: () => jsonResponse({ errors: [{ type, message: defaultToken }] }),
+    });
+    assert.ok(calls.at(-1).query.includes(failQuery));
+  });
+}
+
+for (const [name, errors, reason] of [
+  ["missing repository", [{ type: "NOT_FOUND" }], "NOT_FOUND"],
+  ["internal error", [{ type: "INTERNAL" }], "INTERNAL"],
+  ["unknown type", [{ type: "PRIVATE_ERROR" }], "unclassified error"],
+  ["hostile type", [{ type: `FORBIDDEN\n${defaultToken}` }], "unclassified error"],
+  ["first listed type", [null, { type: "OTHER" }, { type: "RATE_LIMITED" }, { type: "INTERNAL" }], "RATE_LIMITED"],
+  ["last scanned type", [...Array(31).fill(null), { type: "SERVICE_UNAVAILABLE" }], "SERVICE_UNAVAILABLE"],
+  ["beyond scan limit", [...Array(32).fill(null), { type: "INTERNAL" }], "unclassified error"],
+]) {
+  test(`inspection GraphQL errors: ${name}`, async (t) => {
+    const calls = await checkPublicationFailure(t, inspectionDiagnostic + `GraphQL ${reason}.`, {
+      failure: () => jsonResponse({ data: { repository: null }, errors }),
+    });
+    assert.equal(calls.length, 1);
+  });
+}
+
+for (const [status, reason] of [
+  [100, "HTTP 100"], [599, "HTTP 599"], [99, "unknown HTTP status"], [600, "unknown HTTP status"],
+  [401.5, "unknown HTTP status"], ["401", "unknown HTTP status"], [defaultToken, "unknown HTTP status"],
+]) {
+  const label = status === defaultToken ? "hostile text" : status;
+  test(`HTTP status must be an integer in range: ${label} (${typeof status})`, async (t) => {
+    await checkPublicationFailure(t, inspectionDiagnostic + reason + ".", {
+      failure: () => ({ ok: false, status, headers: new Headers() }),
+      waits: status === 599 ? [2000, 4000, 8000] : [],
+    });
+  });
+}
+
+for (const [name, fields, reason] of [
+  ["nested code", { cause: { code: "ENOTFOUND" }, code: "ECONNRESET" }, "ENOTFOUND"],
+  ["direct code", { code: "UND_ERR_SOCKET" }, "UND_ERR_SOCKET"],
+  ["unknown nested code", { cause: { code: defaultToken }, code: "ETIMEDOUT" }, "ETIMEDOUT"],
+  ["timeout name", { name: "TimeoutError" }, "TimeoutError"],
+  ["other name", { name: "ENOTFOUND" }, "failure"],
+  ["unlisted code", { code: "PRIVATE_CODE" }, "failure"],
+  ["hostile fields", { code: `EAI_AGAIN\n${defaultToken}`, name: defaultToken }, "failure"],
+]) {
+  test(`network failure after retries: ${name}`, async (t) => {
+    const calls = await checkPublicationFailure(t, inspectionDiagnostic + `network ${reason}.`, {
+      failure: () => { throw Object.assign(new Error(`https://example.org/${defaultToken}`), fields); },
+      waits: [2000, 4000, 8000],
+    });
+    assert.equal(calls.length, 4);
+  });
+}
+
+test("failed body cancellation preserves HTTP retries and the final status", async (t) => {
+  const cancel = t.mock.fn(() => { throw new Error(defaultToken); });
+  const calls = await checkPublicationFailure(t, inspectionDiagnostic + "HTTP 403, response body not released.", {
+    failure: () => ({ ok: false, status: 403, body: { cancel } }),
+    waits: [2000, 4000, 8000],
+  });
+  assert.equal(calls.length, 4);
+  assert.equal(cancel.mock.callCount(), 4);
+});
+
+test("invalid JSON with private text reports only the parsing failure", async (t) => {
+  await checkPublicationFailure(t, inspectionDiagnostic + "invalid JSON response.", {
+    failure: () => new Response(defaultToken),
+  });
+});
+
+test("expired run deadline stops the next attempt", async (t) => {
+  const expired = Date.now() + 16 * 60 * 1000;
+  const calls = await checkPublicationFailure(t, inspectionDiagnostic + "run deadline exceeded.", {
+    failure: () => new Response(defaultToken, { status: 429 }),
+    onSleep: () => t.mock.method(Date, "now", () => expired),
+    waits: [2000],
+  });
+  assert.equal(calls.length, 1);
+});
+
+test("unexpected errors during write backoff withhold the exception message", async (t) => {
+  await checkPublicationFailure(t, writeDiagnostic + "branch creation, unexpected error.", {
+    failQuery: "CreateRef",
+    failure: () => new Response(defaultToken, { status: 503 }),
+    onSleep: () => { throw new Error(defaultToken); },
+    waits: [2000],
+  });
+});
+
 const preWriteDiagnostic = "Research-watch publication stopped by an unexpected error before the GitHub write phase; changes were not published.";
 
 for (const [name, args, field] of [
@@ -902,7 +1024,7 @@ test("write failure after branch creation stays in the write phase", async (t) =
   });
   assert.deepEqual(await captureCli(["--token-file", fix.tokenPath], mainImpl), {
     exitCode: 1, stdout: [],
-    stderr: ["Research-watch publication failed in the GitHub write phase; check credentials, branch state and network."],
+    stderr: [writeDiagnostic + "commit, HTTP 422, response body not released."],
   });
   assert.equal(calls.length, 3);
   assert.match(calls[1].query, /mutation CreateRef/u);

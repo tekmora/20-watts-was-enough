@@ -79,9 +79,10 @@ are dispatched.
 - **Bounds**: Every GraphQL request carries a 15-second timeout, with up to three
   exponential backoff retries for rate limits or server errors, and an overall
   15-minute run deadline.
-- **Diagnostics**: Network and remote errors emit only fixed local diagnostics to
-  prevent sensitive remote text from leaking to process output. Public refused
-  links are named; private refused links are counted with values withheld.
+- **Diagnostics**: The publisher names the failed GitHub operation and reports
+  an allow-listed cause code when available. It uses fixed wording for other
+  causes and withholds remote text. The ingester names refused public links
+  and reports only the count of refused private links.
 
 ## Recovering from refused links
 

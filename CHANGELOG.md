@@ -736,6 +736,10 @@ the exact diff; this file records why the project changed.
 
 ### Fixed
 
+- The research-watch publisher names the GitHub step that failed and an
+  allow-listed cause code, such as an HTTP status or a GraphQL error type.
+  Before this change every failure printed one fixed sentence, so a failing
+  scheduled run gave no cause. Text returned by GitHub stays withheld (#588).
 - The research-watch publisher takes its target from the checkout's `origin`
   so scheduled runs follow the fork or renamed organisation. Failure messages
   now distinguish errors before publication from failures during GitHub writes
