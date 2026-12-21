@@ -1,37 +1,291 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://20-watts-was-enough.local/schemas/fixture-019-output.schema.json",
-  "title": "Fixture F-019 FM-T02 work-unit record",
-  "type": "object",
-  "required": [
-    "schema",
-    "contract_version",
-    "artifact",
-    "protocol",
-    "claim_id",
-    "split",
-    "cell",
-    "replicate",
-    "seed_uint64",
-    "truth",
-    "arms",
-    "checks",
-    "resources",
-    "integrity"
-  ],
-  "properties": {
-    "schema": { "const": 1 },
-    "contract_version": { "const": "fixture-019.fm-t02-work-unit.v2" },
-    "artifact": { "const": "fixture-019" },
-    "protocol": { "const": "FM-T02-forecast" },
-    "claim_id": { "const": "C-1481" },
-    "seed_uint64": { "type": "string", "pattern": "^(0|[1-9][0-9]{0,19})$" }
-  },
+  "title": "Fixture F-019 work-unit record (FM-T02-forecast or FM-T01-tail)",
   "x-runtime-validator": {
-    "module": "contract.mjs",
-    "export": "assertFixture019Record",
-    "version_export": "FIXTURE_019_CONTRACT_VERSION",
-    "contract_version": "fixture-019.fm-t02-work-unit.v2",
-    "test": "contract.test.mjs"
+    "module": "tracks.mjs",
+    "export": "assertFixture019AnyRecord",
+    "version_export": "FIXTURE_019_DISPATCH_CONTRACT_VERSION",
+    "contract_version": "fixture-019.work-unit-dispatch.v1",
+    "test": "t01-contract.test.mjs"
+  },
+  "oneOf": [
+    { "$ref": "#/$defs/fmT02Record" },
+    { "$ref": "#/$defs/fmT01Record" }
+  ],
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "uint64String": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|18446744073709550[0-9]{3}|18446744073709551[0-5][0-9]{2}|1844674407370955160[0-9]|1844674407370955161[0-5])$"
+    },
+    "fmT02Record": {
+      "title": "Fixture F-019 FM-T02 work-unit record",
+      "type": "object",
+      "required": [
+        "schema",
+        "contract_version",
+        "artifact",
+        "protocol",
+        "claim_id",
+        "split",
+        "cell",
+        "replicate",
+        "seed_uint64",
+        "truth",
+        "arms",
+        "checks",
+        "resources",
+        "integrity"
+      ],
+      "properties": {
+        "schema": { "const": 1 },
+        "contract_version": { "const": "fixture-019.fm-t02-work-unit.v2" },
+        "artifact": { "const": "fixture-019" },
+        "protocol": { "const": "FM-T02-forecast" },
+        "claim_id": { "const": "C-1481" },
+        "seed_uint64": { "$ref": "#/$defs/uint64String" }
+      },
+      "x-runtime-validator": {
+        "module": "contract.mjs",
+        "export": "assertFixture019Record",
+        "version_export": "FIXTURE_019_CONTRACT_VERSION",
+        "contract_version": "fixture-019.fm-t02-work-unit.v2",
+        "test": "contract.test.mjs"
+      }
+    },
+    "fmT01TruthPortfolio": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["es_0975", "es_099", "var_0975", "var_099"],
+      "properties": {
+        "es_0975": { "type": ["number", "null"] },
+        "es_099": { "type": ["number", "null"] },
+        "var_0975": { "type": ["number", "null"] },
+        "var_099": { "type": ["number", "null"] }
+      }
+    },
+    "fmT01DeployableArm": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "estimate", "upper_bound", "decision_width", "tail_count", "abstained",
+        "decision", "false_safe", "false_unsafe", "abs_error", "scalar_loss", "score_assignment"
+      ],
+      "properties": {
+        "estimate": { "type": ["number", "null"] },
+        "upper_bound": { "type": ["number", "null"] },
+        "decision_width": { "type": ["number", "null"] },
+        "tail_count": { "type": "integer", "minimum": 0 },
+        "abstained": { "type": "boolean" },
+        "decision": { "enum": ["safe", "unsafe", "hard_gate_failed"] },
+        "false_safe": { "type": "boolean" },
+        "false_unsafe": { "type": "boolean" },
+        "abs_error": { "type": ["number", "null"], "minimum": 0 },
+        "scalar_loss": { "type": "number", "minimum": 0, "maximum": 125 },
+        "score_assignment": {
+          "enum": ["ordinary", "abstain-unsafe-fallback-plus-charge", "lmax-hard-gate"]
+        }
+      }
+    },
+    "fmT01OracleArm": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "estimate", "upper_bound", "decision_width", "tail_count", "abstained",
+        "decision", "false_safe", "false_unsafe", "abs_error", "scalar_loss", "score_assignment"
+      ],
+      "properties": {
+        "estimate": { "type": ["number", "null"] },
+        "upper_bound": { "type": "null" },
+        "decision_width": { "type": "null" },
+        "tail_count": { "type": "integer", "minimum": 0 },
+        "abstained": { "const": false },
+        "decision": { "const": "oracle-excluded" },
+        "false_safe": { "type": "null" },
+        "false_unsafe": { "type": "null" },
+        "abs_error": { "type": ["number", "null"], "minimum": 0, "maximum": 0 },
+        "scalar_loss": { "type": "null" },
+        "score_assignment": { "const": "oracle-ceiling-excluded" }
+      }
+    },
+    "fmT01PortfolioArms": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mean-variance",
+        "empirical-var-099",
+        "naive-tail-mean-099",
+        "acerbi-tasche-es-0975",
+        "acerbi-tasche-es-099",
+        "gaussian-mc-es-099",
+        "scenario-stress",
+        "oracle-es-099"
+      ],
+      "properties": {
+        "mean-variance": { "$ref": "#/$defs/fmT01DeployableArm" },
+        "empirical-var-099": { "$ref": "#/$defs/fmT01DeployableArm" },
+        "naive-tail-mean-099": { "$ref": "#/$defs/fmT01DeployableArm" },
+        "acerbi-tasche-es-0975": { "$ref": "#/$defs/fmT01DeployableArm" },
+        "acerbi-tasche-es-099": { "$ref": "#/$defs/fmT01DeployableArm" },
+        "gaussian-mc-es-099": { "$ref": "#/$defs/fmT01DeployableArm" },
+        "scenario-stress": { "$ref": "#/$defs/fmT01DeployableArm" },
+        "oracle-es-099": { "$ref": "#/$defs/fmT01OracleArm" }
+      }
+    },
+    "fmT01Record": {
+      "title": "Fixture F-019 FM-T01 work-unit record",
+      "type": "object",
+      "additionalProperties": false,
+      "x-runtime-validator": {
+        "module": "t01-contract.mjs",
+        "export": "assertFixture019T01Record",
+        "version_export": "FIXTURE_019_T01_CONTRACT_VERSION",
+        "contract_version": "fixture-019.fm-t01-work-unit.v1",
+        "test": "t01-contract.test.mjs"
+      },
+      "required": [
+        "schema", "contract_version", "artifact", "protocol", "claim_id", "split", "regime",
+        "replicate", "seed_uint64", "world_sha256", "generated_arrays_sha256", "numpy_version",
+        "bit_generator", "parameters", "truth", "portfolios", "checks", "terminal_status",
+        "resources", "units", "claim_eligible", "scientific_result", "measured_energy_present",
+        "integrity"
+      ],
+      "properties": {
+        "schema": { "const": 1 },
+        "contract_version": { "const": "fixture-019.fm-t01-work-unit.v1" },
+        "artifact": { "const": "fixture-019" },
+        "protocol": { "const": "FM-T01-tail" },
+        "claim_id": { "const": "C-1480" },
+        "split": { "const": "development" },
+        "regime": { "const": "base" },
+        "replicate": { "type": "integer", "minimum": 0 },
+        "seed_uint64": { "$ref": "#/$defs/uint64String" },
+        "world_sha256": { "$ref": "#/$defs/sha256" },
+        "generated_arrays_sha256": { "$ref": "#/$defs/sha256" },
+        "numpy_version": { "type": "string", "minLength": 1 },
+        "bit_generator": { "const": "PCG64DXSM" },
+        "parameters": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "channels", "fitting_rows", "evaluation_rows", "bootstrap_resamples",
+            "gaussian_mc_draws", "rho", "jump_probability", "pareto_alpha", "pareto_scale",
+            "safety_limit", "l_max", "abstention_charge", "tail_count_floor",
+            "relative_width_limit", "tail_bootstrap_seed_uint64",
+            "tail_bootstrap_indices_sha256", "gaussian_mc_seed_uint64",
+            "gaussian_mc_draws_sha256", "generator_version", "estimators_version"
+          ],
+          "properties": {
+            "channels": { "const": 32 },
+            "fitting_rows": { "const": 30000 },
+            "evaluation_rows": { "const": 100000 },
+            "bootstrap_resamples": { "const": 1999 },
+            "gaussian_mc_draws": { "const": 100000 },
+            "rho": { "const": 0.15 },
+            "jump_probability": { "const": 0.005 },
+            "pareto_alpha": { "const": 3 },
+            "pareto_scale": { "const": 4 },
+            "safety_limit": { "const": 5 },
+            "l_max": { "const": 125 },
+            "abstention_charge": { "const": 2 },
+            "tail_count_floor": { "const": 250 },
+            "relative_width_limit": { "const": 0.25 },
+            "tail_bootstrap_seed_uint64": { "$ref": "#/$defs/uint64String" },
+            "tail_bootstrap_indices_sha256": { "$ref": "#/$defs/sha256" },
+            "gaussian_mc_seed_uint64": { "$ref": "#/$defs/uint64String" },
+            "gaussian_mc_draws_sha256": { "$ref": "#/$defs/sha256" },
+            "generator_version": { "type": "string", "minLength": 1 },
+            "estimators_version": { "type": "string", "minLength": 1 }
+          }
+        },
+        "truth": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["equal", "concentrated"],
+          "properties": {
+            "equal": { "$ref": "#/$defs/fmT01TruthPortfolio" },
+            "concentrated": { "$ref": "#/$defs/fmT01TruthPortfolio" }
+          }
+        },
+        "portfolios": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["equal", "concentrated"],
+          "properties": {
+            "equal": { "$ref": "#/$defs/fmT01PortfolioArms" },
+            "concentrated": { "$ref": "#/$defs/fmT01PortfolioArms" }
+          }
+        },
+        "checks": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "weights_nonnegative_and_unit_sum",
+            "es_at_least_var",
+            "finite_estimates",
+            "independent_es_agreement",
+            "independent_es_max_difference"
+          ],
+          "properties": {
+            "weights_nonnegative_and_unit_sum": { "type": "boolean" },
+            "es_at_least_var": { "type": "boolean" },
+            "finite_estimates": { "type": "boolean" },
+            "independent_es_agreement": { "type": "boolean" },
+            "independent_es_max_difference": { "type": ["number", "null"], "minimum": 0 }
+          }
+        },
+        "terminal_status": { "enum": ["ok", "hard_gate_failed"] },
+        "resources": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "worker_cpu_ns", "worker_wall_ns", "worker_peak_rss_bytes",
+            "modeled_energy_j", "measured_energy_j"
+          ],
+          "properties": {
+            "worker_cpu_ns": { "type": "number", "minimum": 0 },
+            "worker_wall_ns": { "type": "number", "minimum": 0 },
+            "worker_peak_rss_bytes": { "type": ["number", "null"], "minimum": 0 },
+            "modeled_energy_j": { "type": "null" },
+            "measured_energy_j": { "type": "null" }
+          }
+        },
+        "units": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "portfolio_loss", "risk_estimate", "decision_width", "scalar_loss",
+            "tail_count", "cpu", "wall", "memory"
+          ],
+          "properties": {
+            "portfolio_loss": { "const": "synthetic-loss-unit" },
+            "risk_estimate": { "const": "synthetic-loss-unit" },
+            "decision_width": { "const": "synthetic-loss-unit" },
+            "scalar_loss": { "const": "decision-loss-unit" },
+            "tail_count": { "const": "count" },
+            "cpu": { "const": "ns" },
+            "wall": { "const": "ns" },
+            "memory": { "const": "B" }
+          }
+        },
+        "claim_eligible": { "const": false },
+        "scientific_result": { "const": false },
+        "measured_energy_present": { "const": false },
+        "integrity": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["sequence", "previous_sha256", "record_sha256"],
+          "properties": {
+            "sequence": { "type": "integer", "minimum": 0 },
+            "previous_sha256": { "$ref": "#/$defs/sha256" },
+            "record_sha256": { "$ref": "#/$defs/sha256" }
+          }
+        }
+      }
+    }
   }
 }

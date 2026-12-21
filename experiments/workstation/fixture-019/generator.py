@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from typing import Any
 
 import numpy as np
 
 GENERATOR_VERSION = "fixture-019.fm-t02-generator.v1"
 UINT64_MAX = (1 << 64) - 1
+_ASCII_DECIMAL_SEED_RE = re.compile(r"0|[1-9][0-9]{0,19}", re.ASCII)
 
 
 def canonical_json(value: Any) -> str:
@@ -28,10 +30,10 @@ def protocol_seed(split: str, regime: str, replicate: int) -> int:
 
 
 def validate_seed(seed: str) -> int:
-    if not isinstance(seed, str) or not seed.isdigit() or (len(seed) > 1 and seed[0] == "0"):
+    if not isinstance(seed, str) or _ASCII_DECIMAL_SEED_RE.fullmatch(seed) is None:
         raise ValueError("FM-T02 seeds must be canonical unsigned decimal strings")
     parsed = int(seed)
-    if parsed < 0 or parsed > UINT64_MAX:
+    if parsed > UINT64_MAX:
         raise ValueError("FM-T02 seed exceeds uint64")
     return parsed
 

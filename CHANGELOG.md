@@ -7,6 +7,18 @@ the exact diff; this file records why the project changed.
 
 ### Added
 
+- Add the Fixture F-019 FM-T01 public-development smoke track (C-1480).
+  `runner.mjs --protocol fm-t01` generates the development tail-loss
+  world, scores the seven deployable arms and the oracle ceiling on
+  both portfolios with one shared 1,999-resample bootstrap, and checks
+  the sorted Acerbi-Tasche ES against a separately written partition
+  version. Four operational choices the contract leaves open are listed
+  in the fixture README as pending review. FM-T02 stays the default
+  and its work-unit records are unchanged. The manifest claim scope
+  stays C-1481 until a reviewed non-energy binding names C-1480.
+  FM-T03 through FM-T10 remain pre-implementation. It is NO_RESULT
+  development code.
+
 - Let the Candidate 001 shard merge read real invocation directories.
   The VM name pattern, the name builder and the four per-block VM
   document names now live once in the VM config. The merge accepts

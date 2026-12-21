@@ -98,3 +98,112 @@ print(json.dumps({
   assert.equal(result.ordinary_disabled.funding_triggered, false);
   assert.equal(result.ordinary_enabled.funding_triggered, true);
 });
+
+const T02_SEED_IDENTITY_FIELDS = Object.freeze([
+  "seed_uint64",
+  "world_sha256",
+  "generated_arrays_sha256",
+  "bit_generator",
+  "contract_version",
+  "protocol",
+  "cell",
+  "split",
+  "replicate",
+  "parameters",
+  "terminal_status",
+  "claim_id",
+  "schema",
+  "numpy_version",
+]);
+
+const T02_BOOLEAN_CHECK_FIELDS = Object.freeze([
+  "independent_evaluator_agreement",
+  "balance_and_sale_identities",
+  "eta_zero_boundary",
+  "funding_call_exactly_once",
+]);
+
+const T02_DIFFERENCE_CHECK_FIELDS = Object.freeze([
+  "independent_max_price_difference",
+  "independent_max_liability_difference",
+]);
+
+function t02IdentityDigest(record) {
+  const identity = Object.fromEntries(
+    T02_SEED_IDENTITY_FIELDS.map((field) => [field, record[field]]),
+  );
+  return sha256Hex(canonicalize(identity));
+}
+
+function assertValidT02Checks(checks) {
+  assert.deepEqual(
+    Object.keys(checks).sort(),
+    [...T02_BOOLEAN_CHECK_FIELDS, ...T02_DIFFERENCE_CHECK_FIELDS].sort(),
+  );
+  for (const field of T02_BOOLEAN_CHECK_FIELDS) {
+    assert.equal(checks[field], true, `expected checks.${field} to be true`);
+  }
+  for (const field of T02_DIFFERENCE_CHECK_FIELDS) {
+    const value = checks[field];
+    assert.equal(typeof value, "number", `expected checks.${field} to be a number`);
+    assert.ok(
+      Number.isFinite(value) && value >= 0 && value < 1e-9,
+      `expected checks.${field} to be finite and < 1e-9, got ${String(value)}`,
+    );
+  }
+}
+
+test("FM-T01 and FM-T02 validate_seed reject non-ASCII digits while preserving valid ASCII seeds and FM-T02 outputs", () => {
+  const source = String.raw`
+import json
+from generator import validate_seed as validate_t02
+from t01_generator import validate_seed as validate_t01
+
+valid = ["0", "1", "18446744073709551615"]
+invalid = ["\u0661", "1\u0661", "\uff11", "01", "1\n", "18446744073709551616", "-1", ""]
+accepted = {s: [validate_t01(s), validate_t02(s)] for s in valid}
+rejected = {}
+for idx, bad in enumerate(invalid):
+    r01, r02 = False, False
+    try:
+        validate_t01(bad)
+    except ValueError:
+        r01 = True
+    try:
+        validate_t02(bad)
+    except ValueError:
+        r02 = True
+    rejected[str(idx)] = [r01, r02]
+print(json.dumps({"accepted": accepted, "rejected": rejected}))
+`;
+  const result = JSON.parse(runFixture019Python(["-B", "-c", source]));
+  assert.deepEqual(result.accepted["0"], [0, 0]);
+  assert.deepEqual(result.accepted["1"], [1, 1]);
+  assert.equal(Object.values(result.rejected).every(([left, right]) => left && right), true);
+  assert.throws(() => workerRequest({
+    action: "simulate-fm-t01",
+    seed: "\u0661",
+    split: "development",
+    regime: "base",
+    replicate: 0,
+  }));
+  assert.throws(() => workerRequest({
+    action: "simulate",
+    seed: "\u0661",
+    split: "development",
+    cell: "base",
+    replicate: 0,
+  }));
+  const validT02 = workerRequest({
+    action: "simulate",
+    seed: "1",
+    split: "development",
+    cell: "base",
+    replicate: 1,
+  });
+  assert.equal(
+    t02IdentityDigest(validT02),
+    "41df9daf333f5430fbd0e4fc8dbd1b05e65465bd44085aa6be2eeb8df65402eb",
+  );
+  assertValidT02Checks(validT02.checks);
+});
