@@ -2521,7 +2521,7 @@ function pullRequestSynchronizationIsExact(synchronization, expectedCommand) {
     && propertiesMatch(synchronization?.env, {
       GH_TOKEN: "${{ github.token }}",
       PULL_REQUEST: "${{ github.event.pull_request.number }}",
-      PULL_REQUEST_ACTION: "${{ github.event.action }}",
+      PULL_REQUEST_ACTION: "${{ github.event.action == 'ready_for_review' && 'synchronize' || github.event.action }}",
       PULL_REQUEST_MERGED: "${{ github.event.pull_request.merged }}",
     })
     && Object.keys(synchronization?.env ?? {}).length === 4

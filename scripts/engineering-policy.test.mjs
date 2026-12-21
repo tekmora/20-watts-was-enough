@@ -3456,6 +3456,12 @@ test("pull-request metadata uses only trusted main and explicit bounded authorit
   ).run = "go run ./untrusted-command";
   assert.ok(validatePullRequestMetadataWorkflowObject(commandDrift).includes(stepsFinding));
 
+  const rawEventAction = structuredClone(valid);
+  rawEventAction.jobs.label.steps.find(
+    (step) => step.run?.includes("sync-pr-metadata"),
+  ).env.PULL_REQUEST_ACTION = "${{ github.event.action }}";
+  assert.ok(validatePullRequestMetadataWorkflowObject(rawEventAction).includes(stepsFinding));
+
   const missingMergedIdentity = structuredClone(valid);
   delete missingMergedIdentity.jobs.label.steps.find(
     (step) => step.run?.includes("sync-pr-metadata"),

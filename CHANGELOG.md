@@ -220,8 +220,10 @@ the exact diff; this file records why the project changed.
 - The CI, CodeQL, labeler and PR-title workflows now also run when a draft
   pull request is marked ready for review (`ready_for_review`), so a run held
   while the pull request was a draft restarts. The engineering policy refuses
-  any `pull_request` trigger without that event, and the pull-request metadata
-  sync accepts it like the other events on open pull requests.
+  any `pull_request` trigger without that event. The labeler passes
+  `ready_for_review` to the metadata sync as `synchronize`, so a sync tool
+  built from an older `main` still accepts it; the sync itself now also
+  accepts `ready_for_review` like the other events on open pull requests.
 
 - The Candidate 001 commit paths now return an error only for invalid input or
   a broken invariant. A failed or timed-out reconcile GET parks the pod and
