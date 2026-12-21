@@ -907,16 +907,31 @@ test("failed body cancellation stops a retryable HTTP failure after one request"
   assert.equal(cancel.mock.callCount(), 1);
 });
 
-test("a response body that breaks off reports the network cause without a retry", async (t) => {
-  const calls = await checkPublicationFailure(t, inspectionDiagnostic + "network ECONNRESET.", {
-    failure: () => new Response(new ReadableStream({
-      start(controller) {
-        controller.error(Object.assign(new Error(defaultToken), { code: "ECONNRESET" }));
-      },
-    })),
+for (const ErrorType of [Error, SyntaxError]) {
+  test(`a response body that breaks off with ${ErrorType.name} reports the network cause without a retry`, async (t) => {
+    const calls = await checkPublicationFailure(t, inspectionDiagnostic + "network ECONNRESET.", {
+      failure: () => new Response(new ReadableStream({
+        start(controller) {
+          controller.error(Object.assign(new ErrorType(defaultToken), { code: "ECONNRESET" }));
+        },
+      })),
+    });
+    assert.equal(calls.length, 1);
   });
-  assert.equal(calls.length, 1);
-});
+}
+
+for (const [name, reason, failure] of [
+  ["lost connection", "network ECONNRESET", () => { throw Object.assign(new Error(defaultToken), { code: "ECONNRESET" }); }],
+  ["server error", "HTTP 502", () => new Response(defaultToken, { status: 502 })],
+]) {
+  test(`a forced branch reset is sent once: ${name}`, async (t) => {
+    const calls = await checkPublicationFailure(t, writeDiagnostic + `branch reset, ${reason}.`, {
+      failQuery: "UpdateRef", failure,
+      branchRef: { id: "REF_BRANCH", target: { oid: "stale" } },
+    });
+    assert.equal(calls.filter(({ query }) => query.includes("UpdateRef")).length, 1);
+  });
+}
 
 test("invalid JSON with private text reports only the parsing failure", async (t) => {
   await checkPublicationFailure(t, inspectionDiagnostic + "invalid JSON response.", {

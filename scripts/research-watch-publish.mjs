@@ -293,11 +293,17 @@ async function discardHttpFailure(response) {
 }
 
 async function parseGraphQLResponse(response) {
+  let text;
+  try {
+    text = await response.text();
+  } catch (error) {
+    throw new RequestFailure(networkReason(error));
+  }
   let body;
   try {
-    body = await response.json();
-  } catch (error) {
-    throw new RequestFailure(error instanceof SyntaxError ? "invalid JSON response" : networkReason(error));
+    body = JSON.parse(text);
+  } catch {
+    throw new RequestFailure("invalid JSON response");
   }
   if (Array.isArray(body.errors) && body.errors.length > 0) {
     throw new RequestFailure(graphQLReason(body.errors));
@@ -305,10 +311,10 @@ async function parseGraphQLResponse(response) {
   return body.data;
 }
 
-async function requestGraphQL({ query, variables, token, fetchImpl, sleep, deadline }) {
+async function requestGraphQL({ query, variables, token, fetchImpl, sleep, deadline, retries = maxRetries }) {
   const endpoint = "https://api.github.com/graphql";
 
-  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
     const remaining = deadline - Date.now();
     if (remaining < 0) throw new RequestFailure("run deadline exceeded");
     const currentTimeout = Math.min(maximumTimeoutMs, remaining);
@@ -328,7 +334,7 @@ async function requestGraphQL({ query, variables, token, fetchImpl, sleep, deadl
         signal: AbortSignal.timeout(currentTimeout),
       });
     } catch (error) {
-      if (attempt === maxRetries) throw new RequestFailure(networkReason(error));
+      if (attempt === retries) throw new RequestFailure(networkReason(error));
       await sleep(2000 * (2 ** attempt));
       continue;
     }
@@ -339,7 +345,7 @@ async function requestGraphQL({ query, variables, token, fetchImpl, sleep, deadl
 
     const { status, reason } = await discardHttpFailure(response);
     const retryable = [403, 429].includes(status) || status >= 500;
-    if (!retryable || attempt === maxRetries) throw new RequestFailure(reason);
+    if (!retryable || attempt === retries) throw new RequestFailure(reason);
     await sleep(retryWait(response, attempt));
   }
 }
@@ -578,7 +584,9 @@ async function executeMutations({
       });
     } else if (plan.branchAction === "reset-branch") {
       operation = "branch reset";
+      // A forced reset names no expected commit, so a repeat could discard a newer one.
       await requestGraphQL({
+        retries: 0,
         query: updateRefMutation,
         variables: { input: { refId: plan.branchRef.id, oid: plan.mainHeadOid, force: true } },
         ...context,
