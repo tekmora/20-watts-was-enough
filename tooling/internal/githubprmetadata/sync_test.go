@@ -248,6 +248,53 @@ func TestSyncConvergesAndRetryIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestSyncReadyForReviewProjectsIssueMilestone(t *testing.T) {
+	t.Parallel()
+	labels := []string{"area:research", "severity:p2", "status:in-progress", "type:feat"}
+	var mutex sync.Mutex
+	milestone := 0
+	writes := 0
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		mutex.Lock()
+		defer mutex.Unlock()
+		switch request.Method + " " + request.URL.Path {
+		case "GET /repos/owner/repository/issues/12":
+			_ = json.NewEncoder(writer).Encode(testItem(12, false, "Managed issue", "", labels, 9))
+			return
+		case "PATCH /repos/owner/repository/issues/40":
+			writes++
+			var payload milestonePayload
+			if err := json.NewDecoder(request.Body).Decode(&payload); err != nil {
+				http.Error(writer, err.Error(), http.StatusBadRequest)
+				return
+			}
+			milestone = payload.Milestone
+		case "GET /repos/owner/repository/issues/40":
+		default:
+			http.Error(writer, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(writer).Encode(testItem(40, true, "feat: bounded change", "Tracks #12", labels, milestone))
+	}))
+	defer server.Close()
+	options := Options{
+		APIBase: server.URL, Repository: "owner/repository", Token: "token", PullRequest: 40,
+		Event: Event{Action: ReadyForReview},
+	}
+	for _, updated := range []bool{true, false} {
+		result, err := Sync(context.Background(), server.Client(), testAuthorities(), testInventory{"M1": 9}, options)
+		want := Result{Updated: updated, Issue: 12, Milestone: 9, Labels: labels}
+		if err != nil || !reflect.DeepEqual(result, want) {
+			t.Fatalf("Sync() = %#v/%v, want %#v", result, err, want)
+		}
+	}
+	mutex.Lock()
+	defer mutex.Unlock()
+	if writes != 1 {
+		t.Fatalf("milestone writes = %d, want 1", writes)
+	}
+}
+
 func TestSyncPreservesConcurrentUnrelatedLabelAddition(t *testing.T) {
 	t.Parallel()
 	var mutex sync.Mutex
@@ -888,13 +935,14 @@ func TestNewEventRejectsMissingOrContradictoryInputs(t *testing.T) {
 		{action: "", merged: "false"},
 		{action: "closed", merged: "yes"},
 		{action: "reopened", merged: "true"},
+		{action: "ready_for_review", merged: "true"},
 		{action: "unknown", merged: "false"},
 	} {
 		if event, err := NewEvent(test.action, test.merged); err == nil {
 			t.Fatalf("NewEvent(%q, %q) = %#v, want error", test.action, test.merged, event)
 		}
 	}
-	for _, action := range []string{"opened", "edited", "synchronize", "reopened"} {
+	for _, action := range []string{"opened", "edited", "synchronize", "reopened", "ready_for_review"} {
 		if event, err := NewEvent(action, "false"); err != nil || event.Action != Action(action) || event.Merged {
 			t.Fatalf("NewEvent(%q, false) = %#v/%v", action, event, err)
 		}
