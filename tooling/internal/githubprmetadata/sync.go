@@ -58,16 +58,16 @@ type HTTPClient interface {
 	Do(*http.Request) (*http.Response, error)
 }
 
-// Action is one admitted pull-request lifecycle event from the trusted
-// pull_request_target workflow.
+// Action is a pull_request action accepted by the labeler workflow.
 type Action string
 
 const (
-	Opened      Action = "opened"
-	Edited      Action = "edited"
-	Synchronize Action = "synchronize"
-	Reopened    Action = "reopened"
-	Closed      Action = "closed"
+	Opened         Action = "opened"
+	Edited         Action = "edited"
+	Synchronize    Action = "synchronize"
+	Reopened       Action = "reopened"
+	ReadyForReview Action = "ready_for_review"
+	Closed         Action = "closed"
 )
 
 // Event binds synchronization to the exact webhook action and merge flag.
@@ -193,7 +193,7 @@ func ValidateAuthorities(authorities Authorities) error {
 
 // Sync reads one pull request and its one unambiguous managed issue reference,
 // confirms the event-specific snapshots, then converges the owned metadata.
-// Open and reopened events project the linked issue. Closed events only clean
+// Events on open pull requests project the linked issue. Closed events only clean
 // lifecycle status, retaining every non-status label and the exact milestone.
 // It retries a bounded number of times so a partial remote write or concurrent
 // change either converges from fresh state or fails visibly. Missing or
@@ -279,6 +279,21 @@ func syncAttempt(
 	if options.Event.Action == Closed {
 		return syncClosedAttempt(ctx, client, base, options, index, pull, issueNumber, *merged, retained)
 	}
+	return syncOpenAttempt(ctx, client, base, options, index, pull, issueNumber, milestones, retained)
+}
+
+// syncOpenAttempt confirms both snapshots before projecting the issue onto the pull request.
+func syncOpenAttempt(
+	ctx context.Context,
+	client HTTPClient,
+	base *url.URL,
+	options Options,
+	index authorityIndex,
+	pull remoteItem,
+	issueNumber int,
+	milestones MilestoneInventory,
+	retained *retentionGuard,
+) (Result, bool, bool, error) {
 	issue, err := inspectItem(ctx, client, base, options, issueNumber, false, "open")
 	if err != nil {
 		return Result{}, false, true, err
@@ -305,7 +320,21 @@ func syncAttempt(
 	if equalOwnedMetadata(confirmedPull, desired, milestone) {
 		return result, false, false, nil
 	}
-	attempted, err := convergePull(ctx, client, base, options, confirmedPull, desired, milestone, retained)
+	return applyOpenMetadata(ctx, client, base, options, confirmedPull, confirmedIssue, desired, result, retained)
+}
+
+// applyOpenMetadata writes the projection and verifies it against the same source issue.
+func applyOpenMetadata(
+	ctx context.Context,
+	client HTTPClient,
+	base *url.URL,
+	options Options,
+	confirmedPull, confirmedIssue remoteItem,
+	desired []string,
+	result Result,
+	retained *retentionGuard,
+) (Result, bool, bool, error) {
+	attempted, err := convergePull(ctx, client, base, options, confirmedPull, desired, result.Milestone, retained)
 	if err != nil {
 		return Result{}, attempted, true, err
 	}
@@ -313,14 +342,14 @@ func syncAttempt(
 	if err != nil {
 		return Result{}, attempted, true, err
 	}
-	readbackIssue, err := inspectItem(ctx, client, base, options, issueNumber, false, "open")
+	readbackIssue, err := inspectItem(ctx, client, base, options, result.Issue, false, "open")
 	if err != nil {
 		return Result{}, attempted, true, err
 	}
 	if observeIdentity(readbackPull) != observeIdentity(confirmedPull) || observe(readbackIssue) != observe(confirmedIssue) {
 		return Result{}, attempted, true, errors.New("pull request or referenced issue changed during metadata synchronization")
 	}
-	if !equalOwnedMetadata(readbackPull, desired, milestone) {
+	if !equalOwnedMetadata(readbackPull, desired, result.Milestone) {
 		return Result{}, attempted, true, errors.New("owned pull-request metadata does not match the requested state after synchronization")
 	}
 	if err := retained.observe(readbackPull.Labels); err != nil {
@@ -366,7 +395,22 @@ func syncClosedAttempt(
 	if equalFolded(statuses, desired) {
 		return result, false, false, nil
 	}
-	attempted, err := convergeClosedStatuses(ctx, client, base, options, index.statuses, confirmedPull, desired, retained)
+	return applyClosedStatuses(ctx, client, base, options, index.statuses, confirmedPull, desired, result, retained)
+}
+
+// applyClosedStatuses verifies that lifecycle cleanup preserves the milestone and non-status labels.
+func applyClosedStatuses(
+	ctx context.Context,
+	client HTTPClient,
+	base *url.URL,
+	options Options,
+	policy githubissuelifecycle.Policy,
+	confirmedPull remoteItem,
+	desired []string,
+	result Result,
+	retained *retentionGuard,
+) (Result, bool, bool, error) {
+	attempted, err := convergeClosedStatuses(ctx, client, base, options, policy, confirmedPull, desired, retained)
 	if err != nil {
 		return Result{}, attempted, true, err
 	}
@@ -379,10 +423,10 @@ func syncClosedAttempt(
 		return Result{}, attempted, true, err
 	}
 	if observeIdentity(readback) != observeIdentity(confirmedPull) ||
-		milestoneNumber(readback) != milestoneNumber(confirmedPull) || readbackMerged != merged {
+		milestoneNumber(readback) != result.Milestone || readbackMerged != options.Event.Merged {
 		return Result{}, attempted, true, errors.New("pull request identity, milestone, or merge state changed during lifecycle synchronization")
 	}
-	readbackStatuses, _, err := classifyStatusLabels(readback.Labels, index.statuses)
+	readbackStatuses, _, err := classifyStatusLabels(readback.Labels, policy)
 	if err != nil {
 		return Result{}, attempted, false, fmt.Errorf("pull request %d lifecycle readback: %w", options.PullRequest, err)
 	}
@@ -490,25 +534,24 @@ func indexAuthorities(authorities Authorities) (authorityIndex, error) {
 
 func referencedManagedIssue(body string, assignments map[int]string) (int, string) {
 	matches := referencePattern.FindAllStringSubmatch(body, -1)
-	managed := make(map[int]struct{})
+	var managed int
 	for _, match := range matches {
 		number, err := strconv.Atoi(match[1])
-		if err == nil && number <= maximumNumber {
-			if _, exists := assignments[number]; exists {
-				managed[number] = struct{}{}
-			}
+		if err != nil || number > maximumNumber {
+			continue
 		}
+		if _, exists := assignments[number]; !exists {
+			continue
+		}
+		if managed != 0 && managed != number {
+			return 0, "multiple explicit managed issue references"
+		}
+		managed = number
 	}
-	if len(managed) == 0 {
+	if managed == 0 {
 		return 0, "no explicit managed issue reference"
 	}
-	if len(managed) != 1 {
-		return 0, "multiple explicit managed issue references"
-	}
-	for number := range managed {
-		return number, ""
-	}
-	panic("unreachable")
+	return managed, ""
 }
 
 func desiredMetadata(
@@ -644,7 +687,7 @@ func validateOptions(client HTTPClient, options Options, repository string) (*ur
 
 func validateEvent(event Event) error {
 	switch event.Action {
-	case Opened, Edited, Synchronize, Reopened:
+	case Opened, Edited, Synchronize, Reopened, ReadyForReview:
 		if event.Merged {
 			return errors.New("open pull-request metadata events cannot carry merged=true")
 		}

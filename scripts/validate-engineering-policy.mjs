@@ -395,13 +395,29 @@ function validateWorkflowActionPins(workflow, relativePath) {
   return findings;
 }
 
-export function validateWorkflowObject(workflow, relativePath = "workflow.yml") {
-  const findings = [];
+/**
+ * @param {object} workflow Parsed workflow mapping.
+ * @returns {unknown[] | null} Explicit types, [] for missing or malformed types,
+ *   or null when the workflow has no pull_request trigger.
+ */
+function pullRequestTypes(workflow) {
+  if (!workflowTriggersOnPullRequest(workflow)) return null;
+  const types = workflow.on.pull_request?.types;
+  return Array.isArray(types) ? types : [];
+}
 
+function validatePullRequestTrigger(workflow, relativePath) {
+  const types = pullRequestTypes(workflow);
+  if (types === null || types.includes("ready_for_review")) return [];
+  return [`${relativePath}: pull_request trigger must list ready_for_review so the merge train can restart a draft-held run`];
+}
+
+export function validateWorkflowObject(workflow, relativePath = "workflow.yml") {
   if (!workflow || typeof workflow !== "object") {
     return [`${relativePath}: workflow root must be a mapping`];
   }
 
+  const findings = validatePullRequestTrigger(workflow, relativePath);
   if (!workflow.permissions || typeof workflow.permissions !== "object") {
     findings.push(`${relativePath}: declare explicit top-level permissions`);
   } else if (Object.values(workflow.permissions).includes("write")) {
@@ -2167,6 +2183,7 @@ export function validateCiImpactWorkflowObject(
   const findings = [];
   const trigger = workflow?.on;
   const pullRequest = trigger?.pull_request;
+  const expectedTypes = ["opened", "synchronize", "reopened", "ready_for_review"];
   recordExpectation(
     findings,
     Object.keys(trigger ?? {}).length === 3
@@ -2178,12 +2195,11 @@ export function validateCiImpactWorkflowObject(
       && pullRequest.branches.length === 1
       && pullRequest.branches[0] === "main"
       && Array.isArray(pullRequest?.types)
-      && pullRequest.types.length === 3
-      && ["opened", "synchronize", "reopened"]
-        .every((type) => pullRequest.types.includes(type))
+      && pullRequest.types.length === expectedTypes.length
+      && expectedTypes.every((type) => pullRequest.types.includes(type))
       && Object.keys(pullRequest ?? {}).length === 2
       && Object.prototype.hasOwnProperty.call(trigger ?? {}, "workflow_dispatch"),
-    `${relativePath}: CI must run on main pushes, manual dispatches, and every pull-request code update`,
+    `${relativePath}: CI must run on main pushes, manual dispatches, pull-request code updates, and ready_for_review`,
   );
   const jobs = workflow?.jobs ?? {};
   recordExpectation(
@@ -2454,7 +2470,7 @@ export function validateRepositoryMetadataSyncWorkflowObject(
 
 function pullRequestMetadataTriggerIsExact(trigger) {
   const pullRequest = trigger?.pull_request;
-  const expectedTypes = ["opened", "edited", "synchronize", "reopened", "closed"];
+  const expectedTypes = ["opened", "edited", "synchronize", "reopened", "closed", "ready_for_review"];
   return (
     Object.keys(trigger ?? {}).length === 1
     && Object.keys(pullRequest ?? {}).length === 1
@@ -2505,7 +2521,7 @@ function pullRequestSynchronizationIsExact(synchronization, expectedCommand) {
     && propertiesMatch(synchronization?.env, {
       GH_TOKEN: "${{ github.token }}",
       PULL_REQUEST: "${{ github.event.pull_request.number }}",
-      PULL_REQUEST_ACTION: "${{ github.event.action }}",
+      PULL_REQUEST_ACTION: "${{ github.event.action == 'ready_for_review' && 'synchronize' || github.event.action }}",
       PULL_REQUEST_MERGED: "${{ github.event.pull_request.merged }}",
     })
     && Object.keys(synchronization?.env ?? {}).length === 4
@@ -2583,7 +2599,7 @@ export function validatePullRequestMetadataWorkflowObject(
 ) {
   const findings = [];
   if (!pullRequestMetadataTriggerIsExact(workflow?.on)) {
-    findings.push(`${relativePath}: trusted metadata projection and lifecycle cleanup must run on opened, edited, synchronized, reopened, and closed pull requests`);
+    findings.push(`${relativePath}: pull_request types for metadata must be opened, edited, synchronize, reopened, closed, and ready_for_review`);
   }
   const job = workflow?.jobs?.label;
   if (!pullRequestMetadataPermissionsAreExact(workflow, job)) {
@@ -5160,7 +5176,7 @@ function validateRenovate(root, findings) {
 }
 
 function pullRequestTitleTriggerIsExact(trigger) {
-  const expectedEvents = ["opened", "edited", "synchronize", "reopened"];
+  const expectedEvents = ["opened", "edited", "synchronize", "reopened", "ready_for_review"];
   return (
     Object.keys(trigger ?? {}).every((key) => ["branches", "types"].includes(key))
     && trigger?.branches?.length === 1
@@ -5529,8 +5545,8 @@ function validateCiWorkflowPolicy(workflow, relativePath, lock, findings) {
 // this repository cannot edit them to meet its own workflow policy (decision
 // 0095). For exactly these paths the generic policy is replaced by the rules
 // below: explicit read-only permissions, the hosted runner label, a job
-// timeout and every action at a full commit SHA. Every other workflow file,
-// whatever its name or origin, gets the full policy.
+// timeout, ready_for_review on pull requests and every action at a full commit
+// SHA. Every other workflow file, whatever its name or origin, gets the full policy.
 export const engineManagedWorkflowPaths = Object.freeze([
   ".github/workflows/praetor-api.yml",
   ".github/workflows/praetor-docs.yml",
@@ -5566,7 +5582,7 @@ export function validateEngineManagedWorkflowObject(workflow, relativePath) {
   if (!workflow || typeof workflow !== "object" || Array.isArray(workflow)) {
     return [`${relativePath}: workflow root must be a mapping`];
   }
-  const findings = [];
+  const findings = validatePullRequestTrigger(workflow, relativePath);
   if (!workflow.permissions || typeof workflow.permissions !== "object") {
     findings.push(`${relativePath}: declare explicit top-level permissions`);
   } else if (permissionsGrantWrite(workflow.permissions)) {

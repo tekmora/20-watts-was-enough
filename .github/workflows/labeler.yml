@@ -2,7 +2,7 @@ name: Labeler
 
 on:
   pull_request:
-    types: [opened, edited, synchronize, reopened, closed]
+    types: [opened, edited, synchronize, reopened, closed, ready_for_review]
 
 permissions:
   contents: read
@@ -46,7 +46,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PULL_REQUEST: ${{ github.event.pull_request.number }}
-          PULL_REQUEST_ACTION: ${{ github.event.action }}
+          # The CLI built from main may predate ready_for_review, an open-PR event like synchronize.
+          PULL_REQUEST_ACTION: ${{ github.event.action == 'ready_for_review' && 'synchronize' || github.event.action }}
           PULL_REQUEST_MERGED: ${{ github.event.pull_request.merged }}
         run: >-
           go -C tooling run ./cmd/20w github sync-pr-metadata
