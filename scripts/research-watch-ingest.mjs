@@ -363,7 +363,7 @@ function validateLinks(links) {
   }
 }
 
-function latestRecords(records) {
+function latestById(records) {
   boundedArray(records, "records");
   const byId = new Map();
   for (const record of records) {
@@ -371,7 +371,11 @@ function latestRecords(records) {
     const previous = byId.get(record.node_id);
     if (!previous || Date.parse(record.updated_at) >= Date.parse(previous.updated_at)) byId.set(record.node_id, record);
   }
-  return [...byId.values()].sort((a, b) => compareText(a.stable_key, b.stable_key));
+  return byId;
+}
+
+function latestRecords(records) {
+  return [...latestById(records).values()].sort((a, b) => compareText(a.stable_key, b.stable_key));
 }
 
 function recordKeys(record) {
@@ -615,8 +619,24 @@ async function repositoryMetadata(fullName, options) {
   return requestJson(new URL(location), options);
 }
 
+async function normalizeRetained(record, metadata, fresh, options) {
+  const [oldName, oldNumber] = record.stable_key.split("#");
+  const meta = metadata.get(oldName);
+  // A fresh node establishes location and visibility even if retained content wins on updated_at.
+  const [fullName, number] = fresh ? fresh.stable_key.split("#") : [meta.full_name, oldNumber];
+  const visibility = fresh?.visibility ?? meta.visibility;
+  if (!fresh && record.visibility !== "public" && visibility === "public") {
+    const issue = await requestJson(new URL(`https://api.github.com/repos/${fullName}/issues/${number}`), options);
+    requireValue(issue?.node_id === record.node_id, "retained issue identity");
+  }
+  const stableKey = `${fullName}#${number}`;
+  const url = stableKey === record.stable_key ? record.url : `https://github.com/${fullName}/issues/${number}`;
+  return { ...record, stable_key: stableKey, visibility, url };
+}
+
 async function normalizeAll(issues, previous, fetchedAt, watermark, options) {
   boundedArray(issues, "issues");
+  requireValue(previous.length + issues.length <= maximumRecords, "records");
   const metadata = new Map();
   const records = [];
   // Recheck retained origins too: a formerly public repository may now be private.
@@ -628,12 +648,12 @@ async function normalizeAll(issues, previous, fetchedAt, watermark, options) {
     requireValue(["public", "private", "internal"].includes(meta.visibility), "repository.visibility");
     metadata.set(fullName, meta);
   }
+  const fresh = issues.map((issue) => normalizeIssue(issue, metadata.get(issueRepository(issue)), fetchedAt, watermark));
+  const freshById = latestById(fresh);
   for (const record of previous) {
-    const meta = metadata.get(record.stable_key.split("#")[0]);
-    records.push({ ...record, stable_key: `${meta.full_name}#${record.stable_key.split("#")[1]}`, visibility: meta.visibility });
+    records.push(await normalizeRetained(record, metadata, freshById.get(record.node_id), options));
   }
-  for (const issue of issues) records.push(normalizeIssue(issue, metadata.get(issueRepository(issue)), fetchedAt, watermark));
-  return records;
+  return records.concat(fresh);
 }
 
 async function readOptional(file) {

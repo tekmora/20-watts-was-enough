@@ -129,6 +129,12 @@ skipped during extraction, so re-fetching never re-creates those refused
 values. The publisher stops at the same check, so the daily run keeps failing
 until the catalog that holds the refused value is repaired.
 
+A retained private record moves into the public catalog only if the same run
+fetched its issue, or if the issue at that address still has the recorded GitHub
+node ID. On a mismatch the ingester stops with `Invalid retained issue identity`
+and writes nothing: another repository now uses the old name. Remove that origin
+from the private file.
+
 To repair it, run the ingester in a checkout of `main` with `GH_TOKEN` set and
 a `--watermark` earlier than the affected issue's last update. The issue is
 fetched again and the fresh record replaces the retained one:
