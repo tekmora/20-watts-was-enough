@@ -128,9 +128,10 @@ skipped during extraction, so re-fetching never re-creates those refused
 values. The publisher stops at the same check, so the daily run keeps failing
 until the catalog that holds the refused value is repaired.
 
-After confirming that a repository is public, the ingester reads its issues
-again. It then checks the repository's visibility and full name once more.
-If either differs between the two checks, the run stops without writing any files.
+After confirming that a repository is public, the ingester reads the issue
+text for the public catalog without a token. GitHub then returns only text
+that anyone can read. GitHub limits anonymous requests to 60 per hour.
+If the read fails, the run stops without writing any files.
 
 A retained private record stays in the private file even after its repository
 becomes public, because its stored text may predate a redaction. It is replaced

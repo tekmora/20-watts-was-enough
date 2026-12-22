@@ -536,6 +536,19 @@ async function responseJson(response) {
   }
 }
 
+function requestHeaders(token) {
+  const headers = { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2026-03-10" };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return headers;
+}
+
+async function waitForRetry(response, attempt, options) {
+  const retryable = [403, 429].includes(response.status) || (response.status >= 500 && response.status < 600);
+  await response.body?.cancel();
+  requireValue(retryable && attempt < options.maxRetries, `GitHub response HTTP ${response.status}; retries exhausted or not retryable`);
+  await options.sleep(retryWait(response, attempt));
+}
+
 async function requestJson(url, options, searchBudget, redirect = "error") {
   for (let attempt = 0; attempt <= options.maxRetries; attempt += 1) {
     if (searchBudget) {
@@ -545,7 +558,7 @@ async function requestJson(url, options, searchBudget, redirect = "error") {
     try {
       const response = await options.fetchImpl(url.href, {
         method: "GET",
-        headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${options.token}`, "X-GitHub-Api-Version": "2026-03-10" },
+        headers: requestHeaders(options.token),
         redirect,
         signal: AbortSignal.timeout(options.timeoutMs),
       });
@@ -554,10 +567,7 @@ async function requestJson(url, options, searchBudget, redirect = "error") {
         await response.body?.cancel();
         return { [redirectLocation]: response.headers.get("location") ?? "" };
       }
-      const retryable = [403, 429].includes(response.status) || (response.status >= 500 && response.status < 600);
-      await response.body?.cancel();
-      requireValue(retryable && attempt < options.maxRetries, `GitHub response HTTP ${response.status}; retries exhausted or not retryable`);
-      await options.sleep(retryWait(response, attempt));
+      await waitForRetry(response, attempt, options);
     } catch (cause) {
       throw new Error("GitHub read failed", { cause });
     }
@@ -638,14 +648,14 @@ function issueRepository(issue) {
 
 async function collectIssues(owners, watermark, options) {
   const search = await searchAll({ queries: buildSearchQueries(owners, watermark), ...options });
-  if (!search.capped) return search.issues;
+  if (!search.capped) return { issues: search.issues, rawIssues: search.issues.slice() };
   const issues = [];
   for (const fullName of await discoverRepositories(owners, options)) {
     const [owner, repo] = fullName.split("/");
     issues.push(...await listRepoIssues({ owner, repo, watermark, ...options }));
-    requireValue(issues.length <= maximumRecords, "issue inventory limit");
+    requireValue(search.issues.length + issues.length <= maximumRecords, "issue inventory limit");
   }
-  return issues;
+  return { issues, rawIssues: search.issues.concat(issues) };
 }
 
 // Follow one moved-repository hop to the numeric API address; any other redirect fails closed.
@@ -681,18 +691,15 @@ async function loadMetadata(names, metadata, options) {
 
 async function listPublicIssues(meta, watermark, options) {
   const [owner, repo] = meta.full_name.split("/");
-  const listed = await listRepoIssues({ owner, repo, watermark, ...options });
-  const after = await repositoryMetadata(meta.full_name, options);
-  requireValue(after.visibility === "public" && after.full_name === meta.full_name, "repository visibility changed");
+  // Only an anonymous read establishes that the text was public when GitHub returned it.
+  const listed = await listRepoIssues({ owner, repo, watermark, ...options, token: undefined });
   for (const issue of listed) {
     requireValue(issueRepository(issue).toLowerCase() === meta.full_name.toLowerCase(), "issue.repository_url");
   }
   return listed;
 }
 
-async function normalizeFresh(issues, metadata, fetchedAt, watermark, options) {
-  // Keep both reads for the leak check. Only the listing can supply public text.
-  const rawIssues = issues.slice();
+async function normalizeFresh({ issues, rawIssues }, metadata, fetchedAt, watermark, options) {
   const fresh = [];
   const publicRepos = new Map();
   const publicIds = new Set();
@@ -714,7 +721,8 @@ async function normalizeFresh(issues, metadata, fetchedAt, watermark, options) {
   return { fresh, rawIssues };
 }
 
-async function normalizeAll(issues, previous, fetchedAt, watermark, options) {
+async function normalizeAll(inventory, previous, fetchedAt, watermark, options) {
+  const { issues } = inventory;
   boundedArray(issues, "issues");
   requireValue(previous.length + issues.length <= maximumRecords, "records");
   const metadata = new Map();
@@ -722,7 +730,7 @@ async function normalizeAll(issues, previous, fetchedAt, watermark, options) {
   const retainedNames = previous.map((record) => record.stable_key.split("#")[0]);
   requireValue(new Set([...freshNames, ...retainedNames]).size <= 5000, "repository metadata limit");
   await loadMetadata(freshNames, metadata, options);
-  const { fresh, rawIssues } = await normalizeFresh(issues, metadata, fetchedAt, watermark, options);
+  const { fresh, rawIssues } = await normalizeFresh(inventory, metadata, fetchedAt, watermark, options);
   requireValue(previous.length + fresh.length <= maximumRecords, "records");
   const freshById = latestById(fresh, { fresh: true });
   const missing = retainedNames.filter((_, index) => !freshById.has(previous[index].node_id));
@@ -853,7 +861,7 @@ async function appendRunMetrics(root, metrics) {
   }
 }
 
-async function logRun(root, owners, issues, records, fetchedAt, startedAt) {
+async function logRun(root, owners, rawIssues, records, fetchedAt, startedAt) {
   const unique = latestRecords(records);
   const leadsCount = groupRecords(unique).length;
   try {
@@ -861,7 +869,7 @@ async function logRun(root, owners, issues, records, fetchedAt, startedAt) {
       timestamp: fetchedAt,
       duration_ms: Math.round(performance.now() - startedAt),
       owners_queried: owners,
-      issues_inspected: issues.length,
+      issues_inspected: new Set(rawIssues.map((issue) => issue.node_id)).size,
       leads_count: leadsCount,
       dedupe_count: unique.length - leadsCount,
       errors: [],
@@ -901,8 +909,8 @@ export async function runCli(input = {}) {
   const previous = [...catalogRecords(oldPublic), ...catalogRecords(oldPrivate)];
   const watermark = await readWatermark(root, cli.watermark);
   const options = requestOptions({ token, fetchImpl, sleep });
-  const issues = await collectIssues(owners, watermark, options);
-  const { records, rawIssues } = await normalizeAll(issues, previous, fetchedAt, watermark, options);
+  const inventory = await collectIssues(owners, watermark, options);
+  const { records, rawIssues } = await normalizeAll(inventory, previous, fetchedAt, watermark, options);
   const { publicCatalog, privateCatalog } = buildLeads(records);
   checkPrivateOrigins(publicCatalog, privateCatalog, previous, records, rawIssues);
   requireCleanLinks(publicCatalog, privateCatalog);
@@ -916,7 +924,7 @@ export async function runCli(input = {}) {
   } catch {
     return { exitCode: 1, message: "Research-watch catalogs written, watermark not advanced. Check local ingest output permissions and paths." };
   }
-  const logMessage = await logRun(root, owners, issues, records, fetchedAt, startedAt);
+  const logMessage = await logRun(root, owners, rawIssues, records, fetchedAt, startedAt);
   return { exitCode: 0, message: `Research-watch ingestion: ${publicCatalog.entries.length} public leads.${logMessage}` };
 }
 
