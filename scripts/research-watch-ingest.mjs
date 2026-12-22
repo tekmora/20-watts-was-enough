@@ -448,23 +448,33 @@ export function buildLeads(records) {
 
 export function assertNoPrivateLeak(publicCatalog, privateRecords) {
   const serialized = JSON.stringify(publicCatalog);
+  const lowercase = serialized.toLowerCase();
   boundedArray(privateRecords, "privateRecords");
   for (const record of privateRecords) {
     for (const field of ["stable_key", "node_id", "title", "url"]) {
       const value = record[field];
       requireValue(typeof value === "string" && value.length > 0, `private ${field}`);
-      if (serialized.includes(value) || serialized.includes(JSON.stringify(value).slice(1, -1))) {
+      const ignoreCase = field === "stable_key" || field === "url";
+      const catalog = ignoreCase ? lowercase : serialized;
+      const needle = ignoreCase ? value.toLowerCase() : value;
+      if (catalog.includes(needle) || catalog.includes(JSON.stringify(needle).slice(1, -1))) {
         throw new Error(`Private origin leak in public catalog: ${field}`);
       }
     }
   }
 }
 
-function checkPrivateOrigins(publicCatalog, privateCatalog, previous, records) {
+function checkPrivateOrigins(publicCatalog, privateCatalog, previous, records, issues) {
   const privateIds = new Set(privateCatalog.entries.flatMap((entry) => entry.origins.map((record) => record.node_id)));
   const endsPrivate = (record) => privateIds.has(record.node_id);
   assertNoPrivateLeak(publicCatalog, previous.filter(endsPrivate));
   assertNoPrivateLeak(publicCatalog, records.filter(endsPrivate));
+  assertNoPrivateLeak(publicCatalog, issues.filter(endsPrivate).map((issue) => ({
+    stable_key: `${issueRepository(issue)}#${issue.number}`,
+    node_id: issue.node_id,
+    title: issue.title,
+    url: issue.html_url,
+  })));
 }
 
 function integerOption(value, maximum, field) {
@@ -633,12 +643,13 @@ async function repositoryMetadata(fullName, options) {
   return requestJson(new URL(location), options);
 }
 
-function normalizeRetained(record, metadata, fresh) {
+function normalizeRetained(record, metadata, fresh, hasNonPublicCopy) {
   const [oldName, oldNumber] = record.stable_key.split("#");
   const meta = metadata.get(oldName);
   // A fresh node establishes location and visibility even if retained content wins on updated_at.
   const [fullName, number] = fresh ? fresh.stable_key.split("#") : [meta.full_name, oldNumber];
-  const visibility = fresh?.visibility ?? (record.visibility === "public" ? meta.visibility : record.visibility);
+  let visibility = fresh?.visibility ?? record.visibility;
+  if (!fresh && visibility === "public") visibility = hasNonPublicCopy ? "private" : meta.visibility;
   const stableKey = `${fullName}#${number}`;
   const url = issueUrl(fullName, number, record.url);
   return { ...record, stable_key: stableKey, visibility, url };
@@ -671,9 +682,10 @@ async function normalizeAll(issues, previous, fetchedAt, watermark, options) {
   const records = [];
   for (const record of previous) {
     const copy = freshById.get(record.node_id);
+    const hasNonPublicCopy = storedNonPublicIds.has(record.node_id);
     // A non-public history makes every stored copy ineligible for promotion.
-    if (copy?.visibility === "public" && storedNonPublicIds.has(record.node_id)) continue;
-    records.push(normalizeRetained(record, metadata, copy));
+    if (copy?.visibility === "public" && hasNonPublicCopy) continue;
+    records.push(normalizeRetained(record, metadata, copy, hasNonPublicCopy));
   }
   return records.concat(fresh);
 }
@@ -842,7 +854,7 @@ export async function runCli(input = {}) {
   const issues = await collectIssues(owners, watermark, options);
   const records = await normalizeAll(issues, previous, fetchedAt, watermark, options);
   const { publicCatalog, privateCatalog } = buildLeads(records);
-  checkPrivateOrigins(publicCatalog, privateCatalog, previous, records);
+  checkPrivateOrigins(publicCatalog, privateCatalog, previous, records, issues);
   requireCleanLinks(publicCatalog, privateCatalog);
   const publicText = `${JSON.stringify(publicCatalog, null, 2)}\n`;
   const privateText = `${JSON.stringify(privateCatalog, null, 2)}\n`;

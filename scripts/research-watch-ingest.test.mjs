@@ -931,11 +931,20 @@ function recorded(overrides) {
     calls,
     fetchImpl: async (input, options) => {
       const url = new URL(input);
+      assert.equal(url.protocol, "https:");
       calls.push(`${url.host}${url.pathname} ${options.redirect}`);
       return inner(input, options);
     },
   };
 }
+
+test("the request recorder refuses an HTTP follow-up to the numeric address", async () => {
+  const { fetchImpl } = recorded({ "/repositories/123": () => response({}) });
+  const options = {
+    method: "GET", redirect: "error", headers: { Authorization: "Bearer fixture-token" }, signal: AbortSignal.timeout(1000),
+  };
+  await assert.rejects(fetchImpl("http://api.github.com/repositories/123", options), { actual: "http:", expected: "https:" });
+});
 
 function retainedRequests(visibility, overrides = {}) {
   return recorded({
@@ -1015,6 +1024,30 @@ for (const owner of ["cordanaLLM", "newowner"]) {
       "/repositories/123": () => response({ full_name: "newowner/hidden", visibility: "private" }),
     });
     await assert.rejects(runCli({ ...options, fetchImpl }), { message: "Private origin leak in public catalog: url" });
+    assert.deepEqual(await read(), before);
+  });
+}
+
+for (const [field, reference] of [
+  ["url", "https://github.com/old/hidden/issues/7"],
+  ["stable_key", "old/hidden#7"],
+  ["url", "https://github.com/newowner/hidden/issues/7"],
+  ["stable_key", "newowner/hidden#7"],
+]) {
+  test(`a public reference to a newly fetched private issue at ${reference} rejects before writing`, async (t) => {
+    const { options, read } = await retainedFixture(t);
+    const before = await read();
+    const unseen = issue({
+      node_id: "I_UNSEEN", title: "Private moved lead", number: 7,
+      repository_url: "https://api.github.com/repos/old/hidden", html_url: "https://github.com/old/hidden/issues/7",
+    });
+    const linked = issue(field === "url" ? { body: reference } : { title: `See ${reference}` });
+    const { fetchImpl } = retainedRequests("private", {
+      "/search/issues": () => searchResponse([linked, unseen]),
+      "/repos/old/hidden": moved("https://api.github.com/repositories/123"),
+      "/repositories/123": () => response({ full_name: "NewOwner/Hidden", visibility: "private" }),
+    });
+    await assert.rejects(runCli({ ...options, fetchImpl }), { message: `Private origin leak in public catalog: ${field}` });
     assert.deepEqual(await read(), before);
   });
 }
@@ -1137,6 +1170,19 @@ test("an older fresh public copy replaces newer private content without publishi
   assert.deepEqual(copies[0].source_links, emptyLinks);
   for (const value of [hidden.title, hidden.body]) assert.ok(!publicText.includes(value));
   assert.deepEqual(JSON.parse(privateText).entries, []);
+});
+
+test("a newer stored public copy stays private without a fresh copy of the node", async (t) => {
+  const { options, publicPath, hidden, read } = await retainedFixture(t);
+  await changeStoredOrigin(publicPath, { node_id: hidden.node_id, updated_at: "2026-10-15T13:00:00Z" });
+  const { fetchImpl } = retainedRequests("public");
+  assert.equal((await runCli({ ...options, fetchImpl })).exitCode, 0);
+  const { publicText, privateText } = await read();
+  assert.ok(!publicText.includes(hidden.node_id));
+  const retained = JSON.parse(privateText).entries[0].origins[0];
+  assert.equal(retained.node_id, hidden.node_id);
+  assert.equal(retained.visibility, "private");
+  assert.equal(retained.title, issue().title);
 });
 
 test("a fresh public copy replaces both newer public and private stored copies of one node", async (t) => {
