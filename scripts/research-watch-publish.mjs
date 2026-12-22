@@ -110,7 +110,7 @@ const createPullRequestMutation = `mutation CreatePullRequest($input: CreatePull
 }`;
 
 function retryWait(response, attempt) {
-  const reset = response.headers?.get("x-ratelimit-reset");
+  const reset = response?.headers?.get("x-ratelimit-reset");
   const backoff = 2000 * (2 ** attempt);
   if (!reset || ![403, 429].includes(response.status)) return backoff;
   const milliseconds = Math.max(0, Number(reset) * 1000 - Date.now());
@@ -311,6 +311,13 @@ async function parseGraphQLResponse(response) {
   return body.data;
 }
 
+function waitForRetry({ response, attempt, retries, reason, deadline, sleep }) {
+  if (attempt === retries) throw new RequestFailure(reason);
+  const waitMs = retryWait(response, attempt);
+  if (waitMs >= deadline - Date.now()) throw new RequestFailure(reason);
+  return sleep(waitMs);
+}
+
 async function requestGraphQL({ query, variables, token, fetchImpl, sleep, deadline, retries = maxRetries }) {
   const endpoint = "https://api.github.com/graphql";
 
@@ -334,8 +341,7 @@ async function requestGraphQL({ query, variables, token, fetchImpl, sleep, deadl
         signal: AbortSignal.timeout(currentTimeout),
       });
     } catch (error) {
-      if (attempt === retries) throw new RequestFailure(networkReason(error));
-      await sleep(2000 * (2 ** attempt));
+      await waitForRetry({ attempt, retries, reason: networkReason(error), deadline, sleep });
       continue;
     }
 
@@ -345,8 +351,8 @@ async function requestGraphQL({ query, variables, token, fetchImpl, sleep, deadl
 
     const { status, reason } = await discardHttpFailure(response);
     const retryable = [403, 429].includes(status) || status >= 500;
-    if (!retryable || attempt === retries) throw new RequestFailure(reason);
-    await sleep(retryWait(response, attempt));
+    if (!retryable) throw new RequestFailure(reason);
+    await waitForRetry({ response, attempt, retries, reason, deadline, sleep });
   }
 }
 

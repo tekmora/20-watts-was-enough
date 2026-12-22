@@ -76,10 +76,11 @@ are dispatched.
   and `research/ingest/runs.jsonl` may be published. Any additional path in the
   payload fails closed.
 - **Payload cap**: Combined payload size is capped at 1 MiB.
-- **Bounds**: Every GraphQL request carries a 15-second timeout, with up to three
-  exponential backoff retries for rate limits, server errors or lost
-  connections, and an overall 15-minute run deadline. The forced branch reset
-  is sent once, because a repeat could discard a newer commit.
+- **Bounds**: Every GraphQL request carries a 15-second timeout, with up to
+  three exponential backoff retries for rate limits, server errors or lost
+  connections, and an overall 15-minute run deadline. The publisher skips any
+  retry that cannot start before the deadline. The forced branch reset is sent
+  once, because a repeat could discard a newer commit.
 - **Diagnostics**: The publisher names the failed GitHub operation and reports
   an allow-listed cause code when available. For GraphQL errors it checks the
   first 32 entries. It uses fixed wording for other causes and withholds remote

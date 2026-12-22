@@ -939,6 +939,35 @@ test("invalid JSON with private text reports only the parsing failure", async (t
   });
 });
 
+test("HTTP 429 keeps its cause when the rate limit resets after the run deadline", async (t) => {
+  let now = Date.parse(instant);
+  const deadline = now + 15 * 60 * 1000;
+  t.mock.method(Date, "now", () => now);
+  const calls = await checkPublicationFailure(t, inspectionDiagnostic + "HTTP 429.", {
+    failure: () => {
+      now = deadline - 5000;
+      return new Response(null, {
+        status: 429,
+        headers: { "retry-after": "10", "x-ratelimit-reset": String(now / 1000 + 10) },
+      });
+    },
+  });
+  assert.equal(calls.length, 1);
+});
+
+test("network failure keeps its cause when backoff would reach the run deadline", async (t) => {
+  let now = Date.parse(instant);
+  const deadline = now + 15 * 60 * 1000;
+  t.mock.method(Date, "now", () => now);
+  const calls = await checkPublicationFailure(t, inspectionDiagnostic + "network ECONNRESET.", {
+    failure: () => {
+      now = deadline - 2000;
+      throw Object.assign(new Error(defaultToken), { code: "ECONNRESET" });
+    },
+  });
+  assert.equal(calls.length, 1);
+});
+
 test("expired run deadline stops the next attempt", async (t) => {
   const expired = Date.now() + 16 * 60 * 1000;
   const calls = await checkPublicationFailure(t, inspectionDiagnostic + "run deadline exceeded.", {
