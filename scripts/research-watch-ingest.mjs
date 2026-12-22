@@ -300,6 +300,11 @@ export function canonicalKeys(links) {
   ]);
 }
 
+function issueUrl(fullName, number, original) {
+  const canonical = `https://github.com/${fullName}/issues/${number}`;
+  return original?.toLowerCase() === canonical.toLowerCase() ? original : canonical;
+}
+
 export function normalizeIssue(apiIssue, repoMeta, fetchedAt, watermark) {
   requireValue(repoMeta.visibility !== undefined || typeof repoMeta.private === "boolean", "repository.visibility");
   const labels = sortedUnique(apiIssue.labels.map((label) => typeof label === "string" ? label : label.name));
@@ -324,6 +329,7 @@ export function normalizeIssue(apiIssue, repoMeta, fetchedAt, watermark) {
     watermark: watermark ?? "",
   };
   validateRecord(record);
+  record.url = issueUrl(repoMeta.full_name, apiIssue.number, record.url);
   return record;
 }
 
@@ -363,12 +369,13 @@ function validateLinks(links) {
   }
 }
 
-function latestById(records) {
+function latestById(records, { fresh = false } = {}) {
   boundedArray(records, "records");
   const byId = new Map();
   for (const record of records) {
     validateRecord(record);
     const previous = byId.get(record.node_id);
+    if (fresh && previous) requireValue(previous.visibility === record.visibility, "fresh issue visibility");
     if (!previous || Date.parse(record.updated_at) >= Date.parse(previous.updated_at)) byId.set(record.node_id, record);
   }
   return byId;
@@ -451,6 +458,17 @@ export function assertNoPrivateLeak(publicCatalog, privateRecords) {
       }
     }
   }
+}
+
+function checkPrivateOrigins(publicCatalog, privateCatalog, previous) {
+  const origins = privateCatalog.entries.flatMap((entry) => entry.origins);
+  assertNoPrivateLeak(publicCatalog, origins);
+  const byId = new Map(origins.map((record) => [record.node_id, record]));
+  const moved = previous.filter((record) => {
+    const current = byId.get(record.node_id);
+    return current && (current.stable_key !== record.stable_key || current.url !== record.url);
+  });
+  if (moved.length > 0) assertNoPrivateLeak(publicCatalog, moved);
 }
 
 function integerOption(value, maximum, field) {
@@ -619,39 +637,46 @@ async function repositoryMetadata(fullName, options) {
   return requestJson(new URL(location), options);
 }
 
-async function normalizeRetained(record, metadata, fresh, options) {
+function normalizeRetained(record, metadata, fresh) {
   const [oldName, oldNumber] = record.stable_key.split("#");
   const meta = metadata.get(oldName);
   // A fresh node establishes location and visibility even if retained content wins on updated_at.
   const [fullName, number] = fresh ? fresh.stable_key.split("#") : [meta.full_name, oldNumber];
-  const visibility = fresh?.visibility ?? meta.visibility;
-  if (!fresh && record.visibility !== "public" && visibility === "public") {
-    const issue = await requestJson(new URL(`https://api.github.com/repos/${fullName}/issues/${number}`), options);
-    requireValue(issue?.node_id === record.node_id, "retained issue identity");
-  }
+  const visibility = fresh?.visibility ?? (record.visibility === "public" ? meta.visibility : record.visibility);
   const stableKey = `${fullName}#${number}`;
-  const url = stableKey === record.stable_key ? record.url : `https://github.com/${fullName}/issues/${number}`;
+  const url = stableKey === record.stable_key ? record.url : issueUrl(fullName, number);
   return { ...record, stable_key: stableKey, visibility, url };
+}
+
+async function loadMetadata(names, metadata, options) {
+  for (const fullName of sortedUnique(names)) {
+    if (metadata.has(fullName)) continue;
+    const meta = await repositoryMetadata(fullName, options);
+    requireValue(typeof meta.full_name === "string", "repository.full_name");
+    requireValue(["public", "private", "internal"].includes(meta.visibility), "repository.visibility");
+    metadata.set(fullName, meta);
+  }
 }
 
 async function normalizeAll(issues, previous, fetchedAt, watermark, options) {
   boundedArray(issues, "issues");
   requireValue(previous.length + issues.length <= maximumRecords, "records");
   const metadata = new Map();
+  const freshNames = issues.map(issueRepository);
+  const retainedNames = previous.map((record) => record.stable_key.split("#")[0]);
+  requireValue(new Set([...freshNames, ...retainedNames]).size <= 5000, "repository metadata limit");
+  await loadMetadata(freshNames, metadata, options);
+  const fresh = issues.map((issue, index) => normalizeIssue(issue, metadata.get(freshNames[index]), fetchedAt, watermark));
+  const freshById = latestById(fresh, { fresh: true });
+  const missing = retainedNames.filter((_, index) => !freshById.has(previous[index].node_id));
+  await loadMetadata(missing, metadata, options);
+
   const records = [];
-  // Recheck retained origins too: a formerly public repository may now be private.
-  const repositories = sortedUnique([...issues.map(issueRepository), ...previous.map((record) => record.stable_key.split("#")[0])]);
-  requireValue(repositories.length <= 5000, "repository metadata limit");
-  for (const fullName of repositories) {
-    const meta = await repositoryMetadata(fullName, options);
-    requireValue(typeof meta.full_name === "string", "repository.full_name");
-    requireValue(["public", "private", "internal"].includes(meta.visibility), "repository.visibility");
-    metadata.set(fullName, meta);
-  }
-  const fresh = issues.map((issue) => normalizeIssue(issue, metadata.get(issueRepository(issue)), fetchedAt, watermark));
-  const freshById = latestById(fresh);
   for (const record of previous) {
-    records.push(await normalizeRetained(record, metadata, freshById.get(record.node_id), options));
+    const copy = freshById.get(record.node_id);
+    // Only the fresh public copy can supply public content, regardless of timestamps.
+    if (record.visibility !== "public" && copy?.visibility === "public") continue;
+    records.push(normalizeRetained(record, metadata, copy));
   }
   return records.concat(fresh);
 }
@@ -733,6 +758,12 @@ async function writeCatalogs(files) {
   }
 }
 
+async function readWatermark(root, override) {
+  const watermark = override ?? (await readOptional(path.join(root, "research/ingest/.watermark")))?.trim() ?? "";
+  if (watermark) validateDate(watermark, "watermark");
+  return watermark;
+}
+
 async function advanceWatermark(root, fetchedAt) {
   const destination = path.join(root, "research/ingest/.watermark");
   await rejectSymlinkParents(destination, root);
@@ -809,13 +840,12 @@ export async function runCli(input = {}) {
   const oldPublic = await readOptional(cli.out);
   const oldPrivate = await readOptional(cli.privateOut);
   const previous = [...catalogRecords(oldPublic), ...catalogRecords(oldPrivate)];
-  const watermark = cli.watermark ?? (await readOptional(path.join(root, "research/ingest/.watermark")))?.trim() ?? "";
-  if (watermark) validateDate(watermark, "watermark");
+  const watermark = await readWatermark(root, cli.watermark);
   const options = requestOptions({ token, fetchImpl, sleep });
   const issues = await collectIssues(owners, watermark, options);
   const records = await normalizeAll(issues, previous, fetchedAt, watermark, options);
   const { publicCatalog, privateCatalog } = buildLeads(records);
-  assertNoPrivateLeak(publicCatalog, latestRecords(records).filter((record) => record.visibility !== "public"));
+  checkPrivateOrigins(publicCatalog, privateCatalog, previous);
   requireCleanLinks(publicCatalog, privateCatalog);
   const publicText = `${JSON.stringify(publicCatalog, null, 2)}\n`;
   const privateText = `${JSON.stringify(privateCatalog, null, 2)}\n`;

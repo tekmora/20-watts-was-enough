@@ -116,8 +116,7 @@ for (const line of catalogLinkFindings(catalog)) console.log(line);
 ```
 
 If a refused value is missing from `leads.json`, check
-`.workingdir/ingest/private-leads.json`: retained private records move into the
-public catalog when their repository becomes public. Re-fetch the affected
+`.workingdir/ingest/private-leads.json`. Re-fetch the affected
 issue so its fresh record replaces the retained one. If re-fetching cannot
 restore it, remove only that origin from the private file. A value missing from
 both files came from a newly fetched issue; fix the extractor defect in
@@ -129,11 +128,11 @@ skipped during extraction, so re-fetching never re-creates those refused
 values. The publisher stops at the same check, so the daily run keeps failing
 until the catalog that holds the refused value is repaired.
 
-A retained private record moves into the public catalog only if the same run
-fetched its issue, or if the issue at that address still has the recorded GitHub
-node ID. On a mismatch the ingester stops with `Invalid retained issue identity`
-and writes nothing: another repository now uses the old name. Remove that origin
-from the private file.
+A retained private record stays in the private file even after its repository
+becomes public, because its stored text may predate a redaction. It is replaced
+only when a run fetches the issue as public; the public catalog then holds the
+fetched text alone. The re-fetch below does this for an issue that still carries
+the label.
 
 To repair it, run the ingester in a checkout of `main` with `GH_TOKEN` set and
 a `--watermark` earlier than the affected issue's last update. The issue is
