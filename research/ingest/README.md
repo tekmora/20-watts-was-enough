@@ -87,6 +87,16 @@ are dispatched.
   text. The ingester names refused public links and reports only the count of
   refused private links.
 
+## Checking a private origin warning
+
+If public text contains a private issue reference, title or node ID, ingestion
+stops before writing anything. The check favours a false stop over a missed
+reference. A longer public repository name can end in a private name and share
+the same issue number. Run `node scripts/research-watch-ingest.mjs --check`
+locally and compare the reported public lead with
+`.workingdir/ingest/private-leads.json`. If the public address itself matches,
+the ingester withholds it. The publisher reports only the matching field.
+
 ## Recovering from refused links
 
 The ingester fails with `Invalid source_links` when a retained lead holds a

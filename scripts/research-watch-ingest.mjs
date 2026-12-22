@@ -448,48 +448,52 @@ export function buildLeads(records) {
   return { publicCatalog: finishCatalog(publicEntries), privateCatalog: finishCatalog(privateEntries) };
 }
 
-function foldAscii(text) {
-  // Unicode case conversion can turn a non-owner character into an ASCII letter.
-  return text.replace(/[A-Z]+/gu, (letters) => letters.toLowerCase());
+// Unicode case conversion can turn a non-owner character into an ASCII letter.
+const foldAscii = (text) => text.replace(/[A-Z]+/gu, (letters) => letters.toLowerCase());
+
+const keyPattern = /^([A-Za-z0-9_-]+\/[A-Za-z0-9._-]+)#([1-9][0-9]*)$/u;
+const urlPattern = /^https:\/\/github\.com\/([A-Za-z0-9_-]+\/[A-Za-z0-9._-]+)\/(?:issues|pull)\/([1-9][0-9]*)$/u;
+class PrivateLeak extends Error {}
+
+function readAddress(copy, field = "stable_key") {
+  const match = typeof copy[field] === "string" && (field === "url" ? urlPattern : keyPattern).exec(copy[field]);
+  requireValue(match, `private ${field}`);
+  return match.slice(1);
 }
 
-function* issueReferences(text) {
-  // Find the number first, then read the name backwards. Neither assertion consumes
-  // text, so the number in a/b#7 can also start the owner in a/b#7/c#8.
-  const pattern = /(?=(#|\/issues\/|\/pull\/)([0-9]+))(?<=([a-z0-9]+(?:-[a-z0-9]+)*\/[a-z0-9._-]+))/gu;
-  for (const [, marker, number, name] of foldAscii(text).matchAll(pattern)) {
-    yield { name, number, field: marker === "#" ? "stable_key" : "url" };
-  }
-}
-
-function indexPublicCatalog(publicCatalog) {
-  const references = new Map();
-  const serialized = JSON.stringify(publicCatalog, (_, value) => {
-    if (typeof value === "string") {
-      for (const { name, number, field } of issueReferences(value)) references.set(`${name}#${number}`, field);
-    }
-    return value;
-  });
-  return { references, serialized };
-}
-
-function referencesForCopy(copy, register) {
-  const references = new Set();
+function addReferences(copy, register, expected) {
+  const distinct = new Set();
   for (const field of ["stable_key", "url"]) {
-    requireValue(typeof copy[field] === "string", `private ${field}`);
-    let found = false;
-    for (const reference of issueReferences(copy[field])) {
-      if (reference.field !== field) continue;
-      found = true;
-      const { name, number } = reference;
-      references.add(`${name}#${number}`);
-      for (const id of register?.idsByName.get(name) ?? []) {
-        for (const alias of register.namesById.get(id)) references.add(`${alias}#${number}`);
-      }
+    const [name, number] = readAddress(copy, field).map(foldAscii);
+    const aliases = new Set([name]);
+    for (const id of register?.idsByName.get(name) ?? []) register.namesById.get(id).forEach((alias) => aliases.add(alias));
+    if (!expected.has(number)) expected.set(number, new Set());
+    for (const alias of aliases) {
+      expected.get(number).add(alias);
+      distinct.add(`${alias}#${number}`);
     }
-    requireValue(found, `private ${field}`);
   }
-  return references;
+  return distinct.size;
+}
+
+function referenceHit(value, expected) {
+  const text = foldAscii(value);
+  for (const match of text.matchAll(/(#|\/issues\/|\/pull\/)([0-9]+)/gu)) {
+    for (const name of expected.get(match[2]) ?? []) {
+      const start = match.index - name.length;
+      if (start < 0 || !text.startsWith(name, start)) continue;
+      return { field: match[1] === "#" ? "stable_key" : "url", needle: JSON.stringify(value) };
+    }
+  }
+}
+
+function textHit(serialized, copies) {
+  for (const copy of copies) for (const field of ["node_id", "title"]) {
+    const value = copy[field];
+    requireValue(typeof value === "string" && value.length > 0, `private ${field}`);
+    const needle = [value, JSON.stringify(value).slice(1, -1)].find((part) => serialized.includes(part));
+    if (needle) return { field, needle };
+  }
 }
 
 export function assertNoPrivateLeak(publicCatalog, privateRecords) {
@@ -500,24 +504,23 @@ export function assertNoPrivateLeak(publicCatalog, privateRecords) {
 function checkPrivateCopies(publicCatalog, copies, register, limit = maximumPrivateOrigins) {
   integerOption(limit, maximumPrivateOrigins, "private origin limit");
   if (!copies.length) return;
-  const { references, serialized } = indexPublicCatalog(publicCatalog);
+  const expected = new Map();
   let total = 0;
   for (const copy of copies) {
-    const expected = referencesForCopy(copy, register);
-    total += expected.size;
+    total += addReferences(copy, register, expected);
     requireValue(total <= limit, "private origin limit");
-    for (const key of expected) {
-      const field = references.get(key);
-      if (field) throw new Error(`Private origin leak in public catalog: ${field}`);
-    }
-    for (const field of ["node_id", "title"]) {
-      const value = copy[field];
-      requireValue(typeof value === "string" && value.length > 0, `private ${field}`);
-      if (serialized.includes(value) || serialized.includes(JSON.stringify(value).slice(1, -1))) {
-        throw new Error(`Private origin leak in public catalog: ${field}`);
-      }
-    }
   }
+  let hit;
+  const serialized = JSON.stringify(publicCatalog, (_, value) => {
+    if (typeof value === "string") hit ??= referenceHit(value, expected);
+    return value;
+  });
+  hit ??= textHit(serialized, copies);
+  if (!hit) return;
+  const key = publicCatalog.entries?.flatMap?.((entry) => entry.origins ?? []).find((origin) =>
+    JSON.stringify(origin).includes(hit.needle) || (origin.source_links && JSON.stringify(recordKeys(origin)).includes(hit.needle)))?.stable_key;
+  const safe = (address) => typeof address === "string" && keyPattern.test(address) && !referenceHit(address, expected) && !textHit(address, copies);
+  throw new PrivateLeak(`Private origin leak in public catalog: ${hit.field} in ${safe(key) ? `public lead ${key}` : "a public lead address"}`);
 }
 
 function checkPrivateOrigins(publicCatalog, privateCatalog, previous, { records, rawIssues, metadata, freshById }, register, limit) {
@@ -529,8 +532,7 @@ function checkPrivateOrigins(publicCatalog, privateCatalog, previous, { records,
     // A fresh listing establishes visibility even when the old name was never loaded.
     const source = freshById.get(issue.node_id) ?? metadata.get(name);
     if (!endsPrivate(issue) && source?.visibility === "public") continue;
-    const { node_id, title, number, html_url } = issue;
-    copies.push({ stable_key: `${name}#${number}`, node_id, title, url: html_url });
+    copies.push({ stable_key: `${name}#${issue.number}`, node_id: issue.node_id, title: issue.title, url: issue.html_url });
   }
   checkPrivateCopies(publicCatalog, copies, register, limit);
 }
@@ -741,15 +743,13 @@ async function repositoryMetadata(fullName, options) {
 }
 
 function normalizeRetained(record, metadata, fresh, hasNonPublicCopy) {
-  const [oldName, oldNumber] = record.stable_key.split("#");
+  const [oldName, oldNumber] = readAddress(record);
   const meta = metadata.get(oldName);
   // A fresh node establishes location and visibility even if retained content wins on updated_at.
-  const [fullName, number] = fresh ? fresh.stable_key.split("#") : [meta.full_name, oldNumber];
+  const [fullName, number] = fresh ? readAddress(fresh) : [meta.full_name, oldNumber];
   let visibility = fresh?.visibility ?? record.visibility;
   if (!fresh && visibility === "public") visibility = hasNonPublicCopy ? "private" : meta.visibility;
-  const stableKey = `${fullName}#${number}`;
-  const url = issueUrl(fullName, number, record.url);
-  return { ...record, stable_key: stableKey, visibility, url };
+  return { ...record, stable_key: `${fullName}#${number}`, visibility, url: issueUrl(fullName, number, record.url) };
 }
 
 async function loadMetadata(names, metadata, register, options) {
@@ -800,7 +800,7 @@ async function normalizeAll(inventory, previous, fetchedAt, watermark, options, 
   requireValue(previous.length + issues.length <= maximumRecords, "records");
   const metadata = new Map();
   const rawNames = inventory.rawIssues.map(issueRepository);
-  const retainedNames = previous.map((record) => record.stable_key.split("#")[0]);
+  const retainedNames = previous.map((record) => readAddress(record)[0]);
   requireValue(new Set([...rawNames, ...retainedNames]).size <= 5000, "repository metadata limit");
   await loadMetadata(issues.map(issueRepository), metadata, register, options);
   const { fresh, rawIssues } = await normalizeFresh(inventory, metadata, fetchedAt, watermark, options);
@@ -1012,8 +1012,8 @@ if (invokedPath === import.meta.url) {
     console.error(result.message);
     process.exitCode = result.exitCode;
   } catch (error) {
-    // Remote errors can contain private titles or URLs. Print only our field diagnostics.
-    const field = /^Invalid [a-zA-Z .:_]+$/u.test(error.message) ? ` ${error.message}.` : "";
+    // Only the local leak check may name a public lead. Remote errors can contain private text.
+    const field = error instanceof PrivateLeak || /^Invalid [a-zA-Z .:_]+$/u.test(error.message) ? ` ${error.message}.` : "";
     console.error(`Research-watch ingestion failed; catalogs were not published.${field} Check inputs, visibility, request limits and credentials locally.`);
     process.exitCode = 1;
   }

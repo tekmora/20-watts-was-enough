@@ -676,6 +676,8 @@ export async function main({
 }
 
 function diagnosticField(message) {
+  const leak = /^Private origin leak in public catalog: (?:stable_key|url|title|node_id)(?= |$)/u.exec(message);
+  if (leak) return ` ${leak[0]}.`;
   return optionValueDiagnostics.has(message) || /^Invalid [a-zA-Z .:_]+$/u.test(message) ? ` ${message}.` : "";
 }
 
