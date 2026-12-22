@@ -20,6 +20,10 @@ const recordFields = [
   "milestone_title", "created_at", "updated_at", "closed_at", "author_type",
   "tier", "source_links", "content_hash", "fetched_at", "watermark",
 ];
+// A renamed or transferred repository answers 301 with its numeric API address only.
+const movedRepositoryPattern = /^https:\/\/api\.github\.com\/repositories\/[1-9][0-9]{0,19}$/u;
+const redirectStatuses = [301, 302, 307, 308];
+const redirectLocation = Symbol("redirectLocation");
 const defaultRoot = fileURLToPath(new URL("../", import.meta.url));
 
 function requireValue(condition, field) {
@@ -490,7 +494,7 @@ async function responseJson(response) {
   }
 }
 
-async function requestJson(url, options, searchBudget) {
+async function requestJson(url, options, searchBudget, redirect = "error") {
   for (let attempt = 0; attempt <= options.maxRetries; attempt += 1) {
     if (searchBudget) {
       requireValue(searchBudget.count < 25, "search request budget: maximum 25");
@@ -500,10 +504,14 @@ async function requestJson(url, options, searchBudget) {
       const response = await options.fetchImpl(url.href, {
         method: "GET",
         headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${options.token}`, "X-GitHub-Api-Version": "2026-03-10" },
-        redirect: "error",
+        redirect,
         signal: AbortSignal.timeout(options.timeoutMs),
       });
       if (response.ok) return await responseJson(response);
+      if (redirect === "manual" && redirectStatuses.includes(response.status)) {
+        await response.body?.cancel();
+        return { [redirectLocation]: response.headers.get("location") ?? "" };
+      }
       const retryable = [403, 429].includes(response.status) || (response.status >= 500 && response.status < 600);
       await response.body?.cancel();
       requireValue(retryable && attempt < options.maxRetries, `GitHub response HTTP ${response.status}; retries exhausted or not retryable`);
@@ -598,6 +606,15 @@ async function collectIssues(owners, watermark, options) {
   return issues;
 }
 
+// Follow one moved-repository hop to the numeric API address; any other redirect fails closed.
+async function repositoryMetadata(fullName, options) {
+  const first = await requestJson(new URL(`https://api.github.com/repos/${fullName}`), options, undefined, "manual");
+  if (!Object.hasOwn(first, redirectLocation)) return first;
+  const location = first[redirectLocation];
+  requireValue(movedRepositoryPattern.test(location), "repository redirect");
+  return requestJson(new URL(location), options);
+}
+
 async function normalizeAll(issues, previous, fetchedAt, watermark, options) {
   boundedArray(issues, "issues");
   const metadata = new Map();
@@ -606,7 +623,7 @@ async function normalizeAll(issues, previous, fetchedAt, watermark, options) {
   const repositories = sortedUnique([...issues.map(issueRepository), ...previous.map((record) => record.stable_key.split("#")[0])]);
   requireValue(repositories.length <= 5000, "repository metadata limit");
   for (const fullName of repositories) {
-    const meta = await requestJson(new URL(`https://api.github.com/repos/${fullName}`), options);
+    const meta = await repositoryMetadata(fullName, options);
     requireValue(typeof meta.full_name === "string", "repository.full_name");
     requireValue(["public", "private", "internal"].includes(meta.visibility), "repository.visibility");
     metadata.set(fullName, meta);

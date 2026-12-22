@@ -369,12 +369,19 @@ async function obtainToken({ cliOptions, env, readFile }) {
 }
 
 async function executeIngestPhase({ runIngest, token, root, fetchImpl }) {
-  const ingestResult = await runIngest({
-    args: [],
-    env: { GH_TOKEN: token },
-    root,
-    fetchImpl,
-  });
+  let ingestResult;
+  try {
+    ingestResult = await runIngest({
+      args: [],
+      env: { GH_TOKEN: token },
+      root,
+      fetchImpl,
+    });
+  } catch (error) {
+    // Remote errors can carry private titles or URLs: name the step and at most our own field diagnostic.
+    const field = diagnosticField(error?.message);
+    return { ok: false, exitCode: 1, message: `Research-watch ingest failed before publication; changes were not published.${field} Check inputs, visibility, request limits and credentials locally.` };
+  }
 
   if (ingestResult.exitCode !== 0) {
     return { ok: false, exitCode: ingestResult.exitCode, message: ingestResult.message };

@@ -93,10 +93,12 @@ function transport(overrides = {}) {
   return async (input, options) => {
     const url = new URL(input);
     assert.equal(options.method, "GET");
-    assert.equal(options.redirect, "error");
+    // Only the repository metadata read may see a redirect; it follows one itself.
+    const metadataRead = /^\/repos\/[^/]+\/[^/]+$/u.test(url.pathname);
+    assert.equal(options.redirect, metadataRead ? "manual" : "error");
     assert.equal(options.headers.Authorization, "Bearer fixture-token");
     assert.ok(options.signal instanceof AbortSignal);
-    if (overrides[url.pathname]) return overrides[url.pathname](url);
+    if (overrides[url.pathname]) return overrides[url.pathname](url, options);
     if (url.pathname === "/search/issues") return searchResponse([issue()]);
     if (url.pathname === "/repos/cordanaLLM/a") return response({ full_name: "cordanaLLM/a", visibility: "public" });
     assert.fail(`Unexpected offline request: ${url.pathname}`);
@@ -912,4 +914,84 @@ test("successful CLI runs append metrics; check mode leaves the run log untouche
 test("HTTP response size is bounded and invalid JSON retains its cause", async () => {
   await assert.rejects(searchAll({ queries: ["fixture"], fetchImpl: async () => new Response("x".repeat(16 * 1024 * 1024 + 1)) }), (error) => /response size/u.test(errorChain(error)));
   await assert.rejects(searchAll({ queries: ["fixture"], fetchImpl: async () => new Response('{"items":[],"items":[]}') }), (error) => /repeats name/u.test(errorChain(error)));
+});
+
+// A moved repository answers 301 with its numeric API address. Under redirect "error" real fetch throws.
+function moved(location, status = 301) {
+  return (url, options) => {
+    if (options.redirect === "error") throw new TypeError("fetch failed", { cause: new Error("unexpected redirect") });
+    return new Response("{}", { status, headers: location === null ? {} : { location } });
+  };
+}
+
+function recorded(overrides) {
+  const calls = [];
+  const inner = transport(overrides);
+  return {
+    calls,
+    fetchImpl: async (input, options) => {
+      const url = new URL(input);
+      calls.push(`${url.host}${url.pathname} ${options.redirect}`);
+      return inner(input, options);
+    },
+  };
+}
+
+async function retainedFixture(t) {
+  const options = await fixture(t);
+  assert.equal((await runCli(options)).exitCode, 0);
+  const ingest = path.join(options.root, "research/ingest");
+  return {
+    options,
+    read: async () => [await readFile(path.join(ingest, "leads.json"), "utf8"), await readFile(path.join(ingest, ".watermark"), "utf8")],
+  };
+}
+
+test("a retained lead follows its moved repository through one numeric redirect", async (t) => {
+  for (const status of [301, 302, 307, 308]) {
+    await t.test(String(status), async (t) => {
+      const { options } = await retainedFixture(t);
+      const { calls, fetchImpl } = recorded({
+        "/search/issues": () => searchResponse(),
+        "/repos/cordanaLLM/a": moved("https://api.github.com/repositories/123", status),
+        "/repositories/123": () => response({ full_name: "newowner/a", visibility: "public" }),
+      });
+      assert.equal((await runCli({ ...options, fetchImpl, args: ["--watermark", instant] })).exitCode, 0);
+      const catalog = JSON.parse(await readFile(path.join(options.root, "research/ingest/leads.json"), "utf8"));
+      assert.deepEqual(catalog.entries.flatMap((entry) => entry.origins.map((origin) => origin.stable_key)), ["newowner/a#1"]);
+      assert.deepEqual(calls.slice(-2), ["api.github.com/repos/cordanaLLM/a manual", "api.github.com/repositories/123 error"]);
+    });
+  }
+});
+
+test("a repository redirect outside the numeric API address is refused before any follow-up request", async (t) => {
+  const refused = [
+    "https://evil.example/repositories/123", "http://api.github.com/repositories/123", "https://api.github.com/repos/x/y",
+    "https://api.github.com/repositories/123/", "https://api.github.com/repositories/123?a=1", "https://api.github.com/repositories/123#f",
+    "https://api.github.com:8443/repositories/123", "https://user@api.github.com/repositories/123", "https://api.github.com/repositories/0123",
+    "https://api.github.com/repositories/123456789012345678901", "/repositories/123", "", null,
+  ];
+  for (const location of refused) {
+    await t.test(String(location), async (t) => {
+      const { options, read } = await retainedFixture(t);
+      const before = await read();
+      const { calls, fetchImpl } = recorded({ "/search/issues": () => searchResponse(), "/repos/cordanaLLM/a": moved(location) });
+      await assert.rejects(runCli({ ...options, fetchImpl, args: ["--watermark", instant] }), (error) => error.message === "Invalid repository redirect");
+      assert.equal(calls.at(-1), "api.github.com/repos/cordanaLLM/a manual");
+      assert.deepEqual(await read(), before);
+    });
+  }
+});
+
+test("a second redirect from the numeric address fails closed", async (t) => {
+  const { options, read } = await retainedFixture(t);
+  const before = await read();
+  const { calls, fetchImpl } = recorded({
+    "/search/issues": () => searchResponse(),
+    "/repos/cordanaLLM/a": moved("https://api.github.com/repositories/123"),
+    "/repositories/123": moved("https://api.github.com/repositories/456"),
+  });
+  await assert.rejects(runCli({ ...options, fetchImpl, args: ["--watermark", instant] }), (error) => /GitHub read failed/u.test(error.message) && /unexpected redirect/u.test(error.cause?.cause?.message ?? ""));
+  assert.deepEqual(calls.slice(-2), ["api.github.com/repos/cordanaLLM/a manual", "api.github.com/repositories/123 error"]);
+  assert.deepEqual(await read(), before);
 });
