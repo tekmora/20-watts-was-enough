@@ -1614,6 +1614,72 @@ test("the name requested for a different issue is also a private repository alia
   await assertUnwritten(run, leakMessage("stable_key"));
 });
 
+async function nestedAliasFixture(t, { listed = {}, ...input }) {
+  const { options, privatePath, read } = await retainedFixture(t, []);
+  await changeStoredOrigin(privatePath, { stable_key: "lab/a#7", url: "https://github.com/lab/a/issues/7" });
+  const { calls, fetchImpl } = cappedRequests({
+    ...input,
+    routes: {
+      "/repos/lab/a": () => response({ id: 123, full_name: "lab/a", visibility: "private" }),
+      "/repos/cordanaLLM/a/issues": () => response([issue({ title: "lab/moved#7", ...listed })]),
+    },
+  });
+  return { options: { ...options, fetchImpl }, calls, read };
+}
+
+const nestedAlias = { id: 123, full_name: "lab/moved" };
+for (const [source, input] of [
+  ["metadata", { metadata: { parent: nestedAlias } }],
+  ["issue search", { search: [issue({ repository: nestedAlias })] }],
+  ["repository listing", { discovery: { template_repository: nestedAlias } }],
+  ["issue listing", { listed: { repository: nestedAlias } }],
+]) {
+  test(`a name nested only in ${source} protects retained private lab/a#7`, async (t) => {
+    await assertUnwritten(await nestedAliasFixture(t, input), leakMessage("stable_key"));
+  });
+}
+
+test("a nested repository with a different id adds no visibility constraint or issue listing", async (t) => {
+  const { options, calls, read } = await nestedAliasFixture(t, {
+    discovery: {
+      parent: { ...nestedAlias, id: 1, visibility: "private" },
+      source: { id: 1, full_name: "cordanaLLM/other", visibility: "private" },
+    },
+  });
+  assert.equal((await runCli(options)).exitCode, 0);
+  assert.ok(calls.every((call) => !/\/repos\/(lab\/moved|cordanaLLM\/other)/u.test(call)));
+  assert.match((await read()).publicText, /lab\/moved#7/u);
+});
+
+test("malformed nested repository identities supply no aliases", async (t) => {
+  const invalid = [0, -1, 1.5, "123", Number.MAX_SAFE_INTEGER + 1].flatMap((id) => [
+    { id, full_name: "lab/a" }, { id, full_name: "lab/moved" },
+  ]);
+  invalid.push({ id: 123, full_name: ["lab/moved"] }, { id: 123, full_name: "lab/moved/extra" });
+  const { options, read } = await nestedAliasFixture(t, { metadata: { related: invalid } });
+  // Only lab/a counts for each of the stored and normalised copies.
+  assert.equal((await runCli({ ...options, privateOriginLimit: 2 })).exitCode, 0);
+  assert.match((await read()).publicText, /lab\/moved#7/u);
+});
+
+test("repository JSON in an issue body supplies no names", async (t) => {
+  const { options, read } = await nestedAliasFixture(t, { listed: { body: JSON.stringify(nestedAlias) } });
+  assert.equal((await runCli(options)).exitCode, 0);
+  assert.match((await read()).publicText, /lab\/moved#7/u);
+});
+
+test("the response walk counts the root and every nested value per response", async (t) => {
+  const { options, read } = await retainedFixture(t, []);
+  const { fetchImpl } = retainedRequests("private", {
+    "/search/issues": () => response({ items: [], total_count: 0, incomplete_results: false, extra: [null] }),
+  });
+  const before = await read();
+  await assert.rejects(runCli({ ...options, fetchImpl, responseValueLimit: 5 }),
+    (error) => errorChain(error) === "GitHub read failed Invalid GitHub response value limit");
+  assert.deepEqual(await read(), before);
+  assert.equal((await runCli({ ...options, fetchImpl, responseValueLimit: 6 })).exitCode, 0);
+});
+
 async function outsideAliasFixture(t, title, outside = {}) {
   const { options, read } = await retainedFixture(t, []);
   const { calls, fetchImpl } = cappedRequests({

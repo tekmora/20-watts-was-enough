@@ -14,6 +14,7 @@ const maximumRecords = 100_000;
 const maximumPrivateOrigins = 4 * maximumRecords;
 const maximumText = 1_048_576;
 const maximumFileBytes = 128 * 1024 * 1024;
+const maximumResponseBytes = 16 * 1024 * 1024;
 const tiers = ["news", "paper", "release", "followed"];
 const linkFields = ["urls", "dois", "arxiv_ids", "release_tags"];
 const URL_CANDIDATE_REGEX = /https?:\/\/(?:\[[0-9a-f:.]+\])?(?:[A-Za-z0-9\-._~:/?#@!$&'()*+,;=%]|[^\p{ASCII}\s\p{C}])*/giu;
@@ -451,6 +452,7 @@ export function buildLeads(records) {
 // Unicode case conversion can turn a non-owner character into an ASCII letter.
 const foldAscii = (text) => text.replace(/[A-Z]+/gu, (letters) => letters.toLowerCase());
 
+const fullNamePattern = /^[A-Za-z0-9_-]+\/[A-Za-z0-9._-]+$/u;
 const keyPattern = /^([A-Za-z0-9_-]+\/[A-Za-z0-9._-]+)#([1-9][0-9]*)$/u;
 const urlPattern = /^https:\/\/github\.com\/([A-Za-z0-9_-]+\/[A-Za-z0-9._-]+)\/(?:issues|pull)\/([1-9][0-9]*)$/u;
 class PrivateLeak extends Error {}
@@ -572,11 +574,10 @@ function retryWait(response, attempt) {
 }
 
 async function responseJson(response) {
-  const maximumBytes = 16 * 1024 * 1024;
   // Small injected fetch adapters may expose json() alone; native fetch streams are bounded below.
   if (!response.body?.getReader) {
     const value = await response.json();
-    requireValue(Buffer.byteLength(JSON.stringify(value)) <= maximumBytes, "GitHub response size");
+    requireValue(Buffer.byteLength(JSON.stringify(value)) <= maximumResponseBytes, "GitHub response size");
     return value;
   }
   const reader = response.body.getReader();
@@ -587,7 +588,7 @@ async function responseJson(response) {
       const { value, done } = await reader.read();
       if (done) return parseStrictJson(Buffer.concat(chunks), { label: "GitHub JSON response" });
       bytes += value.byteLength;
-      requireValue(bytes <= maximumBytes, "GitHub response size");
+      requireValue(bytes <= maximumResponseBytes, "GitHub response size");
       chunks.push(Buffer.from(value));
     }
     throw new Error("GitHub response chunk bound exhausted");
@@ -622,7 +623,11 @@ async function requestJson(url, options, searchBudget, redirect = "error") {
         redirect,
         signal: AbortSignal.timeout(options.timeoutMs),
       });
-      if (response.ok) return await responseJson(response);
+      if (response.ok) {
+        const data = await responseJson(response);
+        registerRepositoryNames(data, options);
+        return data;
+      }
       if (redirect === "manual" && redirectStatuses.includes(response.status)) {
         await response.body?.cancel();
         return { [redirectLocation]: response.headers.get("location") ?? "" };
@@ -696,11 +701,29 @@ function registerName({ idsByName, namesById }, id, fullName) {
   namesById.get(id).add(name);
 }
 
-function registerRepositoryNames(repo, register, requestedName) {
+function validRepositoryId(id) {
+  return Number.isSafeInteger(id) && id > 0;
+}
+
+// Each JSON value, including each container, starts at a distinct byte in the 16 MiB response.
+function registerRepositoryNames(data, { register, responseValueLimit = maximumResponseBytes }) {
+  if (!register) return;
+  integerOption(responseValueLimit, maximumResponseBytes, "GitHub response value limit");
+  const stack = [data];
+  for (let visited = 0; stack.length > 0; visited += 1) {
+    requireValue(visited < responseValueLimit, "GitHub response value limit");
+    const value = stack.pop();
+    if (value === null || typeof value !== "object") continue;
+    if (validRepositoryId(value.id) && typeof value.full_name === "string" && fullNamePattern.test(value.full_name)) {
+      registerName(register, value.id, value.full_name);
+    }
+    for (const child of Object.values(value)) stack.push(child);
+  }
+}
+
+function validateRepository(repo) {
   requireValue(typeof repo.full_name === "string", "repository.full_name");
-  requireValue(Number.isSafeInteger(repo.id) && repo.id > 0, "repository.id");
-  registerName(register, repo.id, repo.full_name);
-  if (requestedName !== undefined) registerName(register, repo.id, requestedName);
+  requireValue(validRepositoryId(repo.id), "repository.id");
 }
 
 function registerVisibility(repo, register, { optional = false } = {}) {
@@ -713,7 +736,7 @@ function registerVisibility(repo, register, { optional = false } = {}) {
   }
 }
 
-async function discoverRepositories(owners, options, register) {
+async function discoverRepositories(owners, options) {
   const repositories = new Map();
   // /user/repos supplies accessible private user repositories absent from /users/{login}/repos.
   const endpoints = ["/user/repos?affiliation=owner,collaborator,organization_member"];
@@ -723,9 +746,9 @@ async function discoverRepositories(owners, options, register) {
     const url = new URL(`https://api.github.com${endpoint}&per_page=100`);
     const repos = await listPages(url, options, 50);
     for (const repo of repos) {
-      registerRepositoryNames(repo, register);
+      validateRepository(repo);
       if (!logins.has(repo.full_name.split("/")[0].toLowerCase())) continue;
-      registerVisibility(repo, register, { optional: true });
+      registerVisibility(repo, options.register, { optional: true });
       repositories.set(repo.full_name, repo);
     }
   }
@@ -739,11 +762,11 @@ function issueRepository(issue) {
   return match[1];
 }
 
-async function collectIssues(owners, watermark, options, register) {
+async function collectIssues(owners, watermark, options) {
   const search = await searchAll({ queries: buildSearchQueries(owners, watermark), ...options });
   if (!search.capped) return { issues: search.issues, rawIssues: search.issues.slice() };
   const issues = [];
-  for (const fullName of await discoverRepositories(owners, options, register)) {
+  for (const fullName of await discoverRepositories(owners, options)) {
     const [owner, repo] = fullName.split("/");
     issues.push(...await listRepoIssues({ owner, repo, watermark, ...options }));
     requireValue(search.issues.length + issues.length <= maximumRecords, "issue inventory limit");
@@ -770,12 +793,13 @@ function normalizeRetained(record, metadata, fresh, hasNonPublicCopy) {
   return { ...record, stable_key: `${fullName}#${number}`, visibility, url: issueUrl(fullName, number, record.url) };
 }
 
-async function loadMetadata(names, metadata, register, options) {
+async function loadMetadata(names, metadata, options) {
   for (const fullName of sortedUnique(names)) {
     if (metadata.has(fullName)) continue;
     const meta = await repositoryMetadata(fullName, options);
-    registerRepositoryNames(meta, register, fullName);
-    registerVisibility(meta, register);
+    validateRepository(meta);
+    registerName(options.register, meta.id, fullName);
+    registerVisibility(meta, options.register);
     metadata.set(fullName, meta);
   }
 }
@@ -812,7 +836,7 @@ async function normalizeFresh({ issues, rawIssues }, metadata, fetchedAt, waterm
   return { fresh, rawIssues };
 }
 
-async function normalizeAll(inventory, previous, fetchedAt, watermark, options, register) {
+async function normalizeAll(inventory, previous, fetchedAt, watermark, options) {
   const { issues } = inventory;
   boundedArray(issues, "issues");
   requireValue(previous.length + issues.length <= maximumRecords, "records");
@@ -820,14 +844,14 @@ async function normalizeAll(inventory, previous, fetchedAt, watermark, options, 
   const rawNames = inventory.rawIssues.map(issueRepository);
   const retainedNames = previous.map((record) => readAddress(record)[0]);
   requireValue(new Set([...rawNames, ...retainedNames]).size <= 5000, "repository metadata limit");
-  await loadMetadata(issues.map(issueRepository), metadata, register, options);
+  await loadMetadata(issues.map(issueRepository), metadata, options);
   const { fresh, rawIssues } = await normalizeFresh(inventory, metadata, fetchedAt, watermark, options);
   requireValue(previous.length + fresh.length <= maximumRecords, "records");
   const freshById = latestById(fresh, { fresh: true });
   const rawOnly = rawIssues.filter((issue) => !freshById.has(issue.node_id)).map(issueRepository);
-  await loadMetadata(rawOnly, metadata, register, options);
+  await loadMetadata(rawOnly, metadata, options);
   const missing = retainedNames.filter((_, index) => !freshById.has(previous[index].node_id));
-  await loadMetadata(missing, metadata, register, options);
+  await loadMetadata(missing, metadata, options);
 
   const storedNonPublicIds = new Set(previous.filter((record) => record.visibility !== "public").map((record) => record.node_id));
   const records = [];
@@ -983,7 +1007,7 @@ function cliEnvironment({ args = process.argv.slice(2), env = process.env, root 
  * and links that break the extractor rules, then write both catalogs, the watermark and run telemetry (or only compare
  * with `--check`). It prints up to 20 refused links before refusing; a refusing check throws before anything is written.
  *
- * @param {object} [input] cliEnvironment overrides and an optional lower privateOriginLimit for fixtures
+ * @param {object} [input] cliEnvironment overrides and optional lower privateOriginLimit and responseValueLimit for fixtures
  * @returns {Promise<{exitCode: number, message: string}>} exit code 2 without a token, 1 for a stale `--check`
  *   catalog or an unadvanced watermark, otherwise 0
  */
@@ -1001,10 +1025,10 @@ export async function runCli(input = {}) {
   const oldPrivate = await readOptional(cli.privateOut);
   const previous = [...catalogRecords(oldPublic), ...catalogRecords(oldPrivate)];
   const watermark = await readWatermark(root, cli.watermark);
-  const options = requestOptions({ token, fetchImpl, sleep });
   const register = { visibility: new Map(), idsByName: new Map(), namesById: new Map() };
-  const inventory = await collectIssues(owners, watermark, options, register);
-  const normalized = await normalizeAll(inventory, previous, fetchedAt, watermark, options, register);
+  const options = requestOptions({ token, fetchImpl, sleep, register, responseValueLimit: input.responseValueLimit });
+  const inventory = await collectIssues(owners, watermark, options);
+  const normalized = await normalizeAll(inventory, previous, fetchedAt, watermark, options);
   const { records, rawIssues } = normalized;
   const { publicCatalog, privateCatalog } = buildLeads(records);
   checkPrivateOrigins(publicCatalog, privateCatalog, previous, normalized, register, input.privateOriginLimit);

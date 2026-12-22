@@ -97,6 +97,7 @@ locally and compare the reported public lead with
 `.workingdir/ingest/private-leads.json`. The ingester withholds the address if
 the full label `public lead owner/repo#number` contains a private issue
 reference, title or node ID. The publisher reports only the matching field.
+Treat the named public lead as a hint and check its text before acting.
 
 ## Recovering from refused links
 
