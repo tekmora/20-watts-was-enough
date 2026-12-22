@@ -481,20 +481,25 @@ export function assertNoPrivateLeak(publicCatalog, privateRecords) {
 function checkPrivateOrigins(publicCatalog, privateCatalog, previous, { records, rawIssues, metadata, freshById }) {
   const privateIds = new Set(privateCatalog.entries.flatMap((entry) => entry.origins.map((record) => record.node_id)));
   const endsPrivate = (record) => privateIds.has(record.node_id);
-  const checkCopy = (issue) => {
-    if (endsPrivate(issue)) return true;
-    // Only a fresh public listing can exempt a non-public copy discarded by fallback.
-    if (freshById.get(issue.node_id)?.visibility === "public") return false;
-    return metadata.get(issueRepository(issue)).visibility !== "public";
-  };
   assertNoPrivateLeak(publicCatalog, previous.filter(endsPrivate));
   assertNoPrivateLeak(publicCatalog, records.filter(endsPrivate));
-  assertNoPrivateLeak(publicCatalog, rawIssues.filter(checkCopy).map((issue) => ({
-    stable_key: `${issueRepository(issue)}#${issue.number}`,
-    node_id: issue.node_id,
-    title: issue.title,
-    url: issue.html_url,
-  })));
+  const raw = [];
+  const moved = [];
+  for (const issue of rawIssues) {
+    const name = issueRepository(issue);
+    const meta = metadata.has(name) ? metadata.get(name) : undefined;
+    // A fresh listing establishes visibility even when the old name was never loaded.
+    const source = freshById.get(issue.node_id) ?? meta;
+    if (!endsPrivate(issue) && source?.visibility === "public") continue;
+    const { node_id, title, number, html_url } = issue;
+    raw.push({ stable_key: `${name}#${number}`, node_id, title, url: html_url });
+    if (meta && meta.full_name !== name) {
+      moved.push({ stable_key: `${meta.full_name}#${number}`, node_id, title, url: issueUrl(meta.full_name, number, html_url) });
+    }
+  }
+  // Each batch stays within the raw issue inventory limit.
+  assertNoPrivateLeak(publicCatalog, raw);
+  if (moved.length) assertNoPrivateLeak(publicCatalog, moved);
 }
 
 function integerOption(value, maximum, field) {
@@ -754,10 +759,12 @@ async function normalizeAll(inventory, previous, fetchedAt, watermark, options, 
   const rawNames = inventory.rawIssues.map(issueRepository);
   const retainedNames = previous.map((record) => record.stable_key.split("#")[0]);
   requireValue(new Set([...rawNames, ...retainedNames]).size <= 5000, "repository metadata limit");
-  await loadMetadata(rawNames, metadata, visibilityByRepo, options);
+  await loadMetadata(issues.map(issueRepository), metadata, visibilityByRepo, options);
   const { fresh, rawIssues } = await normalizeFresh(inventory, metadata, fetchedAt, watermark, options);
   requireValue(previous.length + fresh.length <= maximumRecords, "records");
   const freshById = latestById(fresh, { fresh: true });
+  const rawOnly = rawIssues.filter((issue) => !freshById.has(issue.node_id)).map(issueRepository);
+  await loadMetadata(rawOnly, metadata, visibilityByRepo, options);
   const missing = retainedNames.filter((_, index) => !freshById.has(previous[index].node_id));
   await loadMetadata(missing, metadata, visibilityByRepo, options);
 

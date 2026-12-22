@@ -1368,6 +1368,92 @@ for (const [visibility, title, nodeId] of [
   });
 }
 
+function oldSearchCopy() {
+  return issue({
+    node_id: "I_MOVED", number: 7, title: "Before transfer", body: "",
+    repository_url: "https://api.github.com/repos/old/r", html_url: "https://github.com/old/r/issues/7",
+  });
+}
+
+for (const [field, overrides] of [
+  ["url", { body: "https://github.com/new/r/issues/7" }],
+  ["stable_key", { title: "See new/r#7" }],
+]) {
+  test(`a search-only private copy protects its redirected ${field} before writing`, async (t) => {
+    const { options, read } = await retainedFixture(t, []);
+    const before = await read();
+    const { fetchImpl } = cappedRequests({
+      search: [oldSearchCopy()],
+      routes: {
+        "/repos/cordanaLLM/a/issues": () => response([issue(overrides)]),
+        "/repos/old/r": moved("https://api.github.com/repositories/123"),
+        "/repositories/123": () => response({ id: 123, full_name: "new/r", visibility: "private" }),
+      },
+    });
+    await assert.rejects(runCli({ ...options, fetchImpl }), { message: `Private origin leak in public catalog: ${field}` });
+    assert.deepEqual(await read(), before);
+  });
+}
+
+async function cappedTransferFixture(t, visibility, publicIssue = issue()) {
+  const { options, read } = await retainedFixture(t, []);
+  const owners = JSON.parse(ownersText);
+  owners.owners.push({ kind: "org", login: "new" });
+  await writeFile(path.join(options.root, "research/ingest/owners.json"), JSON.stringify(owners));
+  const repo = { id: 123, full_name: "new/r", visibility };
+  const fresh = {
+    ...oldSearchCopy(), number: 9, title: "After transfer",
+    repository_url: "https://api.github.com/repos/new/r", html_url: "https://github.com/new/r/issues/9",
+  };
+  const { calls, fetchImpl } = cappedRequests({
+    search: [oldSearchCopy()],
+    routes: {
+      "/orgs/new/repos": () => response([repo]),
+      "/repos/cordanaLLM/a/issues": () => response([publicIssue]),
+      "/repos/new/r/issues": () => response([fresh]),
+      "/repos/new/r": () => response(repo),
+      "/repos/old/r": () => response({}, 404),
+    },
+  });
+  return { options: { ...options, fetchImpl }, calls, read };
+}
+
+for (const visibility of ["public", "private"]) {
+  test(`a ${visibility} transfer in fallback skips the old 404 name and publishes the node once`, async (t) => {
+    const { options, calls, read } = await cappedTransferFixture(t, visibility);
+    assert.equal((await runCli(options)).exitCode, 0);
+    assert.ok(calls.every((call) => !call.includes("/repos/old/r")));
+    assert.equal(calls.filter((call) => call.includes("/repos/new/r/issues")).length, visibility === "public" ? 2 : 1);
+    const { publicText, privateText } = await read();
+    const keys = (text) => JSON.parse(text).entries.flatMap((entry) => entry.origins)
+      .filter((origin) => origin.node_id === "I_MOVED").map((origin) => origin.stable_key);
+    assert.deepEqual(keys(publicText), visibility === "public" ? ["new/r#9"] : []);
+    assert.deepEqual(keys(privateText), visibility === "private" ? ["new/r#9"] : []);
+  });
+}
+
+test("a private fallback transfer still protects the old search URL without a metadata read", async (t) => {
+  const { options, calls, read } = await cappedTransferFixture(t, "private", issue({ body: oldSearchCopy().html_url }));
+  const before = await read();
+  await assert.rejects(runCli(options), { message: "Private origin leak in public catalog: url" });
+  assert.ok(calls.every((call) => !call.includes("/repos/old/r")));
+  assert.deepEqual(await read(), before);
+});
+
+test("a search-only node with a 404 repository stops before writing", async (t) => {
+  const { options, read } = await retainedFixture(t, []);
+  const before = await read();
+  const log = path.join(options.root, "research/ingest/runs.jsonl");
+  const previousLog = await readFile(log, "utf8");
+  const { calls, fetchImpl } = cappedRequests({
+    search: [oldSearchCopy()], routes: { "/repos/old/r": () => response({}, 404) },
+  });
+  await assert.rejects(runCli({ ...options, fetchImpl }), (error) => /HTTP 404/u.test(errorChain(error)));
+  assert.equal(calls.at(-1), "api.github.com/repos/old/r manual");
+  assert.deepEqual(await read(), before);
+  assert.equal(await readFile(log, "utf8"), previousLog);
+});
+
 function cappedTitleRequests(hidden, nodeId) {
   const title = "Private wording before fallback";
   let listings = 0;
