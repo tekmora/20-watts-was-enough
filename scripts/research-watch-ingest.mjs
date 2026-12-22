@@ -575,6 +575,12 @@ async function requestJson(url, options, searchBudget, redirect = "error") {
   throw new Error("GitHub retry bound exhausted");
 }
 
+function keepIssue(issue) {
+  if (issue?.pull_request) return false;
+  requireValue(typeof issue?.node_id === "string" && issue.node_id.length > 0, "issue.node_id");
+  return true;
+}
+
 export async function searchAll({ queries, maxPages = 10, perPage = 100, ...input }) {
   boundedArray(queries, "queries", 1000);
   integerOption(maxPages, 10, "maxPages");
@@ -591,7 +597,7 @@ export async function searchAll({ queries, maxPages = 10, perPage = 100, ...inpu
       boundedArray(data.items, "search.items", perPage);
       requireValue(Number.isSafeInteger(data.total_count) && data.total_count >= 0, "search.total_count");
       requireValue(!data.incomplete_results, "search.incomplete_results");
-      issues.push(...data.items.filter((issue) => !issue.pull_request));
+      issues.push(...data.items.filter(keepIssue));
       capped ||= data.total_count >= 1000 || data.total_count > maxPages * perPage;
       if (page * perPage >= Math.min(data.total_count, 1000) || data.items.length < perPage) break;
     }
@@ -619,7 +625,7 @@ export async function listRepoIssues({ owner, repo, watermark, maxPages = 50, ..
   url.search = new URLSearchParams({ state: "all", labels: "research-watch", per_page: "100" });
   if (watermark) url.searchParams.set("since", watermark);
   const issues = await listPages(url, requestOptions(input), maxPages);
-  return issues.filter((issue) => !issue.pull_request);
+  return issues.filter(keepIssue);
 }
 
 async function discoverRepositories(owners, options) {
@@ -679,12 +685,16 @@ function normalizeRetained(record, metadata, fresh, hasNonPublicCopy) {
   return { ...record, stable_key: stableKey, visibility, url };
 }
 
-async function loadMetadata(names, metadata, options) {
+async function loadMetadata(names, metadata, visibilityByName, options) {
   for (const fullName of sortedUnique(names)) {
     if (metadata.has(fullName)) continue;
     const meta = await repositoryMetadata(fullName, options);
     requireValue(typeof meta.full_name === "string", "repository.full_name");
     requireValue(["public", "private", "internal"].includes(meta.visibility), "repository.visibility");
+    const canonicalName = meta.full_name.toLowerCase();
+    const previous = visibilityByName.get(canonicalName);
+    requireValue(previous === undefined || previous === meta.visibility, "repository visibility changed");
+    visibilityByName.set(canonicalName, meta.visibility);
     metadata.set(fullName, meta);
   }
 }
@@ -726,15 +736,16 @@ async function normalizeAll(inventory, previous, fetchedAt, watermark, options) 
   boundedArray(issues, "issues");
   requireValue(previous.length + issues.length <= maximumRecords, "records");
   const metadata = new Map();
+  const visibilityByName = new Map();
   const freshNames = issues.map(issueRepository);
   const retainedNames = previous.map((record) => record.stable_key.split("#")[0]);
   requireValue(new Set([...freshNames, ...retainedNames]).size <= 5000, "repository metadata limit");
-  await loadMetadata(freshNames, metadata, options);
+  await loadMetadata(freshNames, metadata, visibilityByName, options);
   const { fresh, rawIssues } = await normalizeFresh(inventory, metadata, fetchedAt, watermark, options);
   requireValue(previous.length + fresh.length <= maximumRecords, "records");
   const freshById = latestById(fresh, { fresh: true });
   const missing = retainedNames.filter((_, index) => !freshById.has(previous[index].node_id));
-  await loadMetadata(missing, metadata, options);
+  await loadMetadata(missing, metadata, visibilityByName, options);
 
   const storedNonPublicIds = new Set(previous.filter((record) => record.visibility !== "public").map((record) => record.node_id));
   const records = [];
