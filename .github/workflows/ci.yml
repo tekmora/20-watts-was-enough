@@ -17,7 +17,7 @@ concurrency:
 env:
   # Praetor engine commit the local hooks and `make verify-all` run. Read by
   # .config/lefthook/engine.sh on the workstation; no job in this workflow uses it.
-  PRAETOR_REF: 18c50fc7476aeb92011a409bc6b71351a9ded3cf
+  PRAETOR_REF: 3ce7f7f5108ee77ed9c3f6f58bc138cd561e8d83
 
 jobs:
   impact-plan:
@@ -231,21 +231,18 @@ jobs:
       - name: Fetch the locked CLRS retained inputs
         run: |
           go -C tooling run ./cmd/20w experiment fetch-clrs-retained-inputs --root .. --output "$RUNNER_TEMP/clrs-retained"
-          {
-            echo "CLRS_RETAINED_INPUTS_REQUIRED=1"
-            echo "CLRS_PROMISE_TEST_INPUTS=$RUNNER_TEMP/clrs-retained"
-            echo "CLRS_SOURCE_ARCHIVE_TEST_PATH=$RUNNER_TEMP/clrs-retained/clrs-source.tar.gz"
-            echo "CLRS_SBOM_BUNDLE=$RUNNER_TEMP/clrs-retained/sbom-bundle"
-          } >> "$GITHUB_ENV"
       - name: Reproduce the locked Promise wheel
         run: |
           docker pull "$(jq -er .source_build.builder_image tooling/clrs-generator/wheelhouse.json)"
           go -C tooling run ./cmd/20w experiment reproduce-clrs-promise-wheel --root .. --inputs "$RUNNER_TEMP/clrs-retained" --output "$RUNNER_TEMP/promise-wheel"
-          {
-            echo "CLRS_PROMISE_TEST_SOURCE=$RUNNER_TEMP/clrs-retained/source-build-inputs/promise-2.3.tar.gz"
-            echo "CLRS_PROMISE_TEST_WHEEL=$RUNNER_TEMP/promise-wheel/run-1/promise-2.3-py3-none-any.whl"
-          } >> "$GITHUB_ENV"
       - name: Test and vet Go packages
+        env:
+          CLRS_RETAINED_INPUTS_REQUIRED: '1'
+          CLRS_PROMISE_TEST_INPUTS: ${{ runner.temp }}/clrs-retained
+          CLRS_SOURCE_ARCHIVE_TEST_PATH: ${{ runner.temp }}/clrs-retained/clrs-source.tar.gz
+          CLRS_SBOM_BUNDLE: ${{ runner.temp }}/clrs-retained/sbom-bundle
+          CLRS_PROMISE_TEST_SOURCE: ${{ runner.temp }}/clrs-retained/source-build-inputs/promise-2.3.tar.gz
+          CLRS_PROMISE_TEST_WHEEL: ${{ runner.temp }}/promise-wheel/run-1/promise-2.3-py3-none-any.whl
         run: go -C tooling test -race -count=1 ./... && go -C tooling vet ./...
       - name: Test and vet candidate-001 arm core
         run: go -C experiments/workstation/candidate-001/arms test -race -count=1 ./... && go -C experiments/workstation/candidate-001/arms vet ./...
@@ -256,7 +253,9 @@ jobs:
           GOOS=windows GOARCH=amd64 go -C tooling vet ./...
           GOOS=darwin GOARCH=arm64 go -C tooling vet ./...
       - name: Fuzz the untrusted JSON boundary
-        run: go -C tooling test ./internal/strictjson -run '^$' -fuzz '^FuzzValidate$' -fuzztime=30s -fuzzminimizetime=5s -parallel=2 -timeout=2m
+        env:
+          GOFLAGS: -fuzzminimizetime=5s -parallel=2
+        run: go -C tooling test ./internal/strictjson -run '^$' -fuzz '^FuzzValidate$' -fuzztime=30s -timeout=2m
       - name: Build and execute the native release binary
         run: |
           set -euo pipefail
