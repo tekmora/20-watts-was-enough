@@ -489,6 +489,24 @@ test("PLANTED LEAK: private title, escaped title, identity and URL are refused a
   assert.throws(() => assertNoPrivateLeak({ nested: { title: escaped.title } }, [escaped]), /title/u);
 });
 
+for (const owner of ["collab", "x-lab", "9lab"]) {
+  test(`a longer public owner ${owner} does not expose lab/p#7`, () => {
+    const hidden = { ...privateRecord(), stable_key: "lab/p#7", url: "https://github.com/lab/p/issues/7" };
+    const visible = record({ number: 7 }, { full_name: `${owner}/p` });
+    const { publicCatalog } = buildLeads([visible, hidden]);
+    assertNoPrivateLeak(publicCatalog, [hidden]);
+  });
+}
+
+for (const prefix of ["", "\n", "\t", "\u001f", "(", "/", "_", '"', "-", "x--", "K", "collab/p#7 then "]) {
+  test(`a private stable key is protected after ${JSON.stringify(prefix)}`, () => {
+    const hidden = { ...privateRecord(), stable_key: "lab/p#7" };
+    assert.throws(() => assertNoPrivateLeak({ entries: [{ title: `${prefix}Lab/P#7` }] }, [hidden]), {
+      message: "Private origin leak in public catalog: stable_key",
+    });
+  });
+}
+
 test("identical content across unlinked issues is flagged and never dropped", () => {
   const a = record({ body: "Same plain prose" });
   const b = record({ node_id: "I_DUPLICATE", number: 2, body: "Same plain prose" });
@@ -1394,6 +1412,76 @@ for (const [field, overrides] of [
     assert.deepEqual(await read(), before);
   });
 }
+
+async function assertUnwritten({ options, read }, message) {
+  const log = path.join(options.root, "research/ingest/runs.jsonl");
+  const previousLog = await readFile(log, "utf8");
+  const before = await read();
+  await assert.rejects(runCli(options), { message });
+  assert.deepEqual(await read(), before);
+  assert.equal(await readFile(log, "utf8"), previousLog);
+}
+
+async function privateAliasFixture(t, source, overrides, retainedName = "OLD/R", retainedId = 123) {
+  const { options, privatePath, read } = await retainedFixture(t, []);
+  await changeStoredOrigin(privatePath, { stable_key: `${retainedName}#8`, url: `https://github.com/${retainedName}/issues/8` });
+  const routes = {
+    "/repos/old/r": () => response({ id: 123, full_name: "old/r", visibility: "private" }),
+    [`/repos/${retainedName}`]: () => response({ id: retainedId, full_name: "new/r", visibility: "private" }),
+    "/repos/cordanaLLM/a/issues": () => response([issue(overrides)]),
+  };
+  const { calls, fetchImpl } = source === "search"
+    ? cappedRequests({ search: [oldSearchCopy()], routes })
+    : retainedRequests("private", { ...routes, "/search/issues": () => searchResponse([issue(), oldSearchCopy()]) });
+  return { options: { ...options, fetchImpl }, calls, read };
+}
+
+for (const source of ["search", "fresh"]) {
+  for (const [field, overrides] of [
+    ["url", { body: "https://github.com/new/r/issues/7" }],
+    ["stable_key", { title: "See New/R#7" }],
+  ]) {
+    test(`a private ${source} copy protects its ${field} under a later metadata name`, async (t) => {
+      const run = await privateAliasFixture(t, source, overrides);
+      await assertUnwritten(run, `Private origin leak in public catalog: ${field}`);
+      assert.deepEqual(run.calls.filter((call) => /\/old\/r manual$/iu.test(call)), [
+        "api.github.com/repos/old/r manual", "api.github.com/repos/OLD/R manual",
+      ]);
+    });
+  }
+}
+
+test("the name requested for a different issue is also a private repository alias", async (t) => {
+  const run = await privateAliasFixture(t, "search", { title: "See prior/r#7" }, "prior/r");
+  await assertUnwritten(run, "Private origin leak in public catalog: stable_key");
+});
+
+test("only the stored copy retains #7 under a name seen solely in discovery without visibility", async (t) => {
+  const { options, hidden, read } = await retainedFixture(t, []);
+  const replacement = { ...hidden, number: 9, html_url: "https://github.com/cordanaLLM/hidden/issues/9" };
+  const { fetchImpl } = cappedRequests({
+    orgRepos: [{ id: 2, full_name: "cordanaLLM/hidden" }, { id: 2, full_name: "cordanaLLM/prior" }],
+    routes: {
+      "/repos/cordanaLLM/prior/issues": () => response([]),
+      "/repos/cordanaLLM/hidden/issues": () => response([replacement]),
+      "/repos/cordanaLLM/a/issues": () => response([issue({ body: "https://github.com/cordanaLLM/prior/issues/7" })]),
+    },
+  });
+  await assertUnwritten({ options: { ...options, fetchImpl }, read }, "Private origin leak in public catalog: url");
+});
+
+test("different private repository ids do not exchange names", async (t) => {
+  const { options, read } = await privateAliasFixture(t, "search", { title: "See new/r#7 and old/r#8" }, "other/r", 456);
+  assert.equal((await runCli(options)).exitCode, 0);
+  assert.match((await read()).publicText, /See new\/r#7 and old\/r#8/u);
+});
+
+test("the private origin limit counts distinct names per copy across stored, normalized and raw issues", async (t) => {
+  const run = await privateAliasFixture(t, "search", {});
+  // Two case-folded names for each of stored #8, normalized #8 and search-only #7.
+  await assertUnwritten({ ...run, options: { ...run.options, privateOriginLimit: 5 } }, "Invalid private origin limit");
+  assert.equal((await runCli({ ...run.options, privateOriginLimit: 6 })).exitCode, 0);
+});
 
 async function cappedTransferFixture(t, visibility, publicIssue = issue()) {
   const { options, read } = await retainedFixture(t, []);

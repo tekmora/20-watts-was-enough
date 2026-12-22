@@ -10,6 +10,8 @@ import { parseStrictJson } from "./lib/strict-json.mjs";
 
 const schemaVersion = "1.0.0";
 const maximumRecords = 100_000;
+// Keep the combined capacity of the former stored, normalized, raw and moved batches.
+const maximumPrivateOrigins = 4 * maximumRecords;
 const maximumText = 1_048_576;
 const maximumFileBytes = 128 * 1024 * 1024;
 const tiers = ["news", "paper", "release", "followed"];
@@ -446,30 +448,43 @@ export function buildLeads(records) {
   return { publicCatalog: finishCatalog(publicEntries), privateCatalog: finishCatalog(privateEntries) };
 }
 
-function containsIssueReference(catalog, needle) {
+function containsIssueReference(catalog, needle, field) {
   for (let start = 0; start < catalog.length;) {
     const index = catalog.indexOf(needle, start);
     if (index === -1) return false;
-    if (!/[0-9]/u.test(catalog[index + needle.length])) return true;
     start = index + 1;
+    if (/[0-9]/u.test(catalog[index + needle.length])) continue;
+    // A hyphen extends an owner only between two alphanumeric characters.
+    const innerHyphen = catalog[index - 1] === "-" && /[a-z0-9]/u.test(needle[0]);
+    const before = innerHyphen ? index - 2 : index - 1;
+    if (field !== "stable_key" || !/[a-z0-9]/u.test(catalog[before] ?? "")) return true;
   }
   return false;
 }
 
+function foldOwnerText(text) {
+  // Unicode case conversion can turn a non-owner character into an ASCII letter.
+  return text.replace(/[A-Z]+/gu, (letters) => letters.toLowerCase());
+}
+
 export function assertNoPrivateLeak(publicCatalog, privateRecords) {
-  const serialized = JSON.stringify(publicCatalog);
-  const lowercase = serialized.toLowerCase();
+  boundedArray(privateRecords, "privateRecords");
+  if (!privateRecords.length) return;
+  const values = [];
+  const serialized = JSON.stringify(publicCatalog, (_, value) => {
+    if (typeof value === "string") values.push(value);
+    return value;
+  });
+  const keys = foldOwnerText(values.join("\n"));
+  const urls = keys.toLowerCase();
   function checkField(field, value) {
     requireValue(typeof value === "string" && value.length > 0, `private ${field}`);
-    const reference = field === "stable_key" || field === "url";
-    const needle = reference ? value.toLowerCase() : value;
-    const escaped = JSON.stringify(needle).slice(1, -1);
-    const matches = (text) => reference ? containsIssueReference(lowercase, text) : serialized.includes(text);
-    if (matches(needle) || (escaped !== needle && matches(escaped))) {
-      throw new Error(`Private origin leak in public catalog: ${field}`);
-    }
+    let matches;
+    if (field === "stable_key") matches = containsIssueReference(keys, foldOwnerText(value), field);
+    else if (field === "url") matches = containsIssueReference(urls, value.toLowerCase(), field);
+    else matches = serialized.includes(value) || serialized.includes(JSON.stringify(value).slice(1, -1));
+    if (matches) throw new Error(`Private origin leak in public catalog: ${field}`);
   }
-  boundedArray(privateRecords, "privateRecords");
   for (const record of privateRecords) {
     for (const field of ["stable_key", "node_id", "title", "url"]) checkField(field, record[field]);
     const [fullName, number] = record.stable_key.split("#");
@@ -478,28 +493,50 @@ export function assertNoPrivateLeak(publicCatalog, privateRecords) {
   }
 }
 
-function checkPrivateOrigins(publicCatalog, privateCatalog, previous, { records, rawIssues, metadata, freshById }) {
-  const privateIds = new Set(privateCatalog.entries.flatMap((entry) => entry.origins.map((record) => record.node_id)));
-  const endsPrivate = (record) => privateIds.has(record.node_id);
-  assertNoPrivateLeak(publicCatalog, previous.filter(endsPrivate));
-  assertNoPrivateLeak(publicCatalog, records.filter(endsPrivate));
-  const raw = [];
-  const moved = [];
-  for (const issue of rawIssues) {
-    const name = issueRepository(issue);
-    const meta = metadata.has(name) ? metadata.get(name) : undefined;
-    // A fresh listing establishes visibility even when the old name was never loaded.
-    const source = freshById.get(issue.node_id) ?? meta;
-    if (!endsPrivate(issue) && source?.visibility === "public") continue;
-    const { node_id, title, number, html_url } = issue;
-    raw.push({ stable_key: `${name}#${number}`, node_id, title, url: html_url });
-    if (meta && meta.full_name !== name) {
-      moved.push({ stable_key: `${meta.full_name}#${number}`, node_id, title, url: issueUrl(meta.full_name, number, html_url) });
+function namesForCopy(name, { idsByName, namesById }) {
+  const names = new Set([name]);
+  for (const id of idsByName.get(name) ?? []) {
+    for (const alias of namesById.get(id)) names.add(alias);
+  }
+  return names;
+}
+
+function checkPrivateCopies(publicCatalog, copies, register, limit = maximumPrivateOrigins) {
+  integerOption(limit, maximumPrivateOrigins, "private origin limit");
+  let total = 0;
+  const batch = [];
+  for (const copy of copies) {
+    const [fullName, number] = copy.stable_key.split("#");
+    const ownName = fullName.toLowerCase();
+    const names = namesForCopy(ownName, register);
+    total += names.size;
+    requireValue(total <= limit, "private origin limit");
+    for (const name of names) {
+      batch.push(name === ownName ? copy : {
+        stable_key: `${name}#${number}`, node_id: copy.node_id, title: copy.title, url: issueUrl(name, number),
+      });
+      if (batch.length === maximumRecords) {
+        assertNoPrivateLeak(publicCatalog, batch);
+        batch.length = 0;
+      }
     }
   }
-  // Each batch stays within the raw issue inventory limit.
-  assertNoPrivateLeak(publicCatalog, raw);
-  if (moved.length) assertNoPrivateLeak(publicCatalog, moved);
+  assertNoPrivateLeak(publicCatalog, batch);
+}
+
+function checkPrivateOrigins(publicCatalog, privateCatalog, previous, { records, rawIssues, metadata, freshById }, register, limit) {
+  const privateIds = new Set(privateCatalog.entries.flatMap((entry) => entry.origins.map((record) => record.node_id)));
+  const endsPrivate = (record) => privateIds.has(record.node_id);
+  const copies = previous.filter(endsPrivate).concat(records.filter(endsPrivate));
+  for (const issue of rawIssues) {
+    const name = issueRepository(issue);
+    // A fresh listing establishes visibility even when the old name was never loaded.
+    const source = freshById.get(issue.node_id) ?? metadata.get(name);
+    if (!endsPrivate(issue) && source?.visibility === "public") continue;
+    const { node_id, title, number, html_url } = issue;
+    copies.push({ stable_key: `${name}#${number}`, node_id, title, url: html_url });
+  }
+  checkPrivateCopies(publicCatalog, copies, register, limit);
 }
 
 function integerOption(value, maximum, field) {
@@ -639,18 +676,28 @@ export async function listRepoIssues({ owner, repo, watermark, maxPages = 50, ..
   return issues.filter(keepIssue);
 }
 
-function registerVisibility(repo, visibilityByRepo, { optional = false } = {}) {
+function registerName({ idsByName, namesById }, id, fullName) {
+  const name = fullName.toLowerCase();
+  if (!idsByName.has(name)) idsByName.set(name, new Set());
+  if (!namesById.has(id)) namesById.set(id, new Set());
+  idsByName.get(name).add(id);
+  namesById.get(id).add(name);
+}
+
+function registerVisibility(repo, register, { optional = false, requestedName } = {}) {
   requireValue(Number.isSafeInteger(repo.id) && repo.id > 0, "repository.id");
+  registerName(register, repo.id, repo.full_name);
+  if (requestedName !== undefined) registerName(register, repo.id, requestedName);
   if (optional && !Object.hasOwn(repo, "visibility")) return;
   requireValue(["public", "private", "internal"].includes(repo.visibility), "repository.visibility");
   for (const key of [repo.id, repo.full_name.toLowerCase()]) {
-    const previous = visibilityByRepo.get(key);
+    const previous = register.visibility.get(key);
     requireValue(previous === undefined || previous === repo.visibility, "repository visibility changed");
-    visibilityByRepo.set(key, repo.visibility);
+    register.visibility.set(key, repo.visibility);
   }
 }
 
-async function discoverRepositories(owners, options, visibilityByRepo) {
+async function discoverRepositories(owners, options, register) {
   const repositories = new Map();
   // /user/repos supplies accessible private user repositories absent from /users/{login}/repos.
   const endpoints = ["/user/repos?affiliation=owner,collaborator,organization_member"];
@@ -662,7 +709,7 @@ async function discoverRepositories(owners, options, visibilityByRepo) {
     for (const repo of repos) {
       requireValue(typeof repo.full_name === "string", "repository.full_name");
       if (!logins.has(repo.full_name.split("/")[0].toLowerCase())) continue;
-      registerVisibility(repo, visibilityByRepo, { optional: true });
+      registerVisibility(repo, register, { optional: true });
       repositories.set(repo.full_name, repo);
     }
   }
@@ -676,11 +723,11 @@ function issueRepository(issue) {
   return match[1];
 }
 
-async function collectIssues(owners, watermark, options, visibilityByRepo) {
+async function collectIssues(owners, watermark, options, register) {
   const search = await searchAll({ queries: buildSearchQueries(owners, watermark), ...options });
   if (!search.capped) return { issues: search.issues, rawIssues: search.issues.slice() };
   const issues = [];
-  for (const fullName of await discoverRepositories(owners, options, visibilityByRepo)) {
+  for (const fullName of await discoverRepositories(owners, options, register)) {
     const [owner, repo] = fullName.split("/");
     issues.push(...await listRepoIssues({ owner, repo, watermark, ...options }));
     requireValue(search.issues.length + issues.length <= maximumRecords, "issue inventory limit");
@@ -709,12 +756,12 @@ function normalizeRetained(record, metadata, fresh, hasNonPublicCopy) {
   return { ...record, stable_key: stableKey, visibility, url };
 }
 
-async function loadMetadata(names, metadata, visibilityByRepo, options) {
+async function loadMetadata(names, metadata, register, options) {
   for (const fullName of sortedUnique(names)) {
     if (metadata.has(fullName)) continue;
     const meta = await repositoryMetadata(fullName, options);
     requireValue(typeof meta.full_name === "string", "repository.full_name");
-    registerVisibility(meta, visibilityByRepo);
+    registerVisibility(meta, register, { requestedName: fullName });
     metadata.set(fullName, meta);
   }
 }
@@ -751,7 +798,7 @@ async function normalizeFresh({ issues, rawIssues }, metadata, fetchedAt, waterm
   return { fresh, rawIssues };
 }
 
-async function normalizeAll(inventory, previous, fetchedAt, watermark, options, visibilityByRepo) {
+async function normalizeAll(inventory, previous, fetchedAt, watermark, options, register) {
   const { issues } = inventory;
   boundedArray(issues, "issues");
   requireValue(previous.length + issues.length <= maximumRecords, "records");
@@ -759,14 +806,14 @@ async function normalizeAll(inventory, previous, fetchedAt, watermark, options, 
   const rawNames = inventory.rawIssues.map(issueRepository);
   const retainedNames = previous.map((record) => record.stable_key.split("#")[0]);
   requireValue(new Set([...rawNames, ...retainedNames]).size <= 5000, "repository metadata limit");
-  await loadMetadata(issues.map(issueRepository), metadata, visibilityByRepo, options);
+  await loadMetadata(issues.map(issueRepository), metadata, register, options);
   const { fresh, rawIssues } = await normalizeFresh(inventory, metadata, fetchedAt, watermark, options);
   requireValue(previous.length + fresh.length <= maximumRecords, "records");
   const freshById = latestById(fresh, { fresh: true });
   const rawOnly = rawIssues.filter((issue) => !freshById.has(issue.node_id)).map(issueRepository);
-  await loadMetadata(rawOnly, metadata, visibilityByRepo, options);
+  await loadMetadata(rawOnly, metadata, register, options);
   const missing = retainedNames.filter((_, index) => !freshById.has(previous[index].node_id));
-  await loadMetadata(missing, metadata, visibilityByRepo, options);
+  await loadMetadata(missing, metadata, register, options);
 
   const storedNonPublicIds = new Set(previous.filter((record) => record.visibility !== "public").map((record) => record.node_id));
   const records = [];
@@ -922,7 +969,7 @@ function cliEnvironment({ args = process.argv.slice(2), env = process.env, root 
  * and links that break the extractor rules, then write both catalogs, the watermark and run telemetry (or only compare
  * with `--check`). It prints up to 20 refused links before refusing; a refusing check throws before anything is written.
  *
- * @param {object} [input] arguments, environment, root, fetch, clock and sleep overrides (see cliEnvironment)
+ * @param {object} [input] cliEnvironment overrides and an optional lower privateOriginLimit for fixtures
  * @returns {Promise<{exitCode: number, message: string}>} exit code 2 without a token, 1 for a stale `--check`
  *   catalog or an unadvanced watermark, otherwise 0
  */
@@ -941,12 +988,12 @@ export async function runCli(input = {}) {
   const previous = [...catalogRecords(oldPublic), ...catalogRecords(oldPrivate)];
   const watermark = await readWatermark(root, cli.watermark);
   const options = requestOptions({ token, fetchImpl, sleep });
-  const visibilityByRepo = new Map();
-  const inventory = await collectIssues(owners, watermark, options, visibilityByRepo);
-  const normalized = await normalizeAll(inventory, previous, fetchedAt, watermark, options, visibilityByRepo);
+  const register = { visibility: new Map(), idsByName: new Map(), namesById: new Map() };
+  const inventory = await collectIssues(owners, watermark, options, register);
+  const normalized = await normalizeAll(inventory, previous, fetchedAt, watermark, options, register);
   const { records, rawIssues } = normalized;
   const { publicCatalog, privateCatalog } = buildLeads(records);
-  checkPrivateOrigins(publicCatalog, privateCatalog, previous, normalized);
+  checkPrivateOrigins(publicCatalog, privateCatalog, previous, normalized, register, input.privateOriginLimit);
   requireCleanLinks(publicCatalog, privateCatalog);
   const publicText = `${JSON.stringify(publicCatalog, null, 2)}\n`;
   const privateText = `${JSON.stringify(privateCatalog, null, 2)}\n`;
