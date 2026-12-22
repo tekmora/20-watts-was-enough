@@ -448,80 +448,76 @@ export function buildLeads(records) {
   return { publicCatalog: finishCatalog(publicEntries), privateCatalog: finishCatalog(privateEntries) };
 }
 
-function containsIssueReference(catalog, needle, field) {
-  for (let start = 0; start < catalog.length;) {
-    const index = catalog.indexOf(needle, start);
-    if (index === -1) return false;
-    start = index + 1;
-    if (/[0-9]/u.test(catalog[index + needle.length])) continue;
-    // A hyphen extends an owner only between two alphanumeric characters.
-    const innerHyphen = catalog[index - 1] === "-" && /[a-z0-9]/u.test(needle[0]);
-    const before = innerHyphen ? index - 2 : index - 1;
-    if (field !== "stable_key" || !/[a-z0-9]/u.test(catalog[before] ?? "")) return true;
-  }
-  return false;
-}
-
-function foldOwnerText(text) {
+function foldAscii(text) {
   // Unicode case conversion can turn a non-owner character into an ASCII letter.
   return text.replace(/[A-Z]+/gu, (letters) => letters.toLowerCase());
 }
 
-export function assertNoPrivateLeak(publicCatalog, privateRecords) {
-  boundedArray(privateRecords, "privateRecords");
-  if (!privateRecords.length) return;
-  const values = [];
-  const serialized = JSON.stringify(publicCatalog, (_, value) => {
-    if (typeof value === "string") values.push(value);
-    return value;
-  });
-  const keys = foldOwnerText(values.join("\n"));
-  const urls = keys.toLowerCase();
-  function checkField(field, value) {
-    requireValue(typeof value === "string" && value.length > 0, `private ${field}`);
-    let matches;
-    if (field === "stable_key") matches = containsIssueReference(keys, foldOwnerText(value), field);
-    else if (field === "url") matches = containsIssueReference(urls, value.toLowerCase(), field);
-    else matches = serialized.includes(value) || serialized.includes(JSON.stringify(value).slice(1, -1));
-    if (matches) throw new Error(`Private origin leak in public catalog: ${field}`);
-  }
-  for (const record of privateRecords) {
-    for (const field of ["stable_key", "node_id", "title", "url"]) checkField(field, record[field]);
-    const [fullName, number] = record.stable_key.split("#");
-    const url = issueUrl(fullName, number, record.url);
-    if (url !== record.url) checkField("url", url);
+function* issueReferences(text) {
+  // Find the number first, then read the name backwards. Neither assertion consumes
+  // text, so the number in a/b#7 can also start the owner in a/b#7/c#8.
+  const pattern = /(?=(#|\/issues\/|\/pull\/)([0-9]+))(?<=([a-z0-9]+(?:-[a-z0-9]+)*\/[a-z0-9._-]+))/gu;
+  for (const [, marker, number, name] of foldAscii(text).matchAll(pattern)) {
+    yield { name, number, field: marker === "#" ? "stable_key" : "url" };
   }
 }
 
-function namesForCopy(name, { idsByName, namesById }) {
-  const names = new Set([name]);
-  for (const id of idsByName.get(name) ?? []) {
-    for (const alias of namesById.get(id)) names.add(alias);
+function indexPublicCatalog(publicCatalog) {
+  const references = new Map();
+  const serialized = JSON.stringify(publicCatalog, (_, value) => {
+    if (typeof value === "string") {
+      for (const { name, number, field } of issueReferences(value)) references.set(`${name}#${number}`, field);
+    }
+    return value;
+  });
+  return { references, serialized };
+}
+
+function referencesForCopy(copy, register) {
+  const references = new Set();
+  for (const field of ["stable_key", "url"]) {
+    requireValue(typeof copy[field] === "string", `private ${field}`);
+    let found = false;
+    for (const reference of issueReferences(copy[field])) {
+      if (reference.field !== field) continue;
+      found = true;
+      const { name, number } = reference;
+      references.add(`${name}#${number}`);
+      for (const id of register?.idsByName.get(name) ?? []) {
+        for (const alias of register.namesById.get(id)) references.add(`${alias}#${number}`);
+      }
+    }
+    requireValue(found, `private ${field}`);
   }
-  return names;
+  return references;
+}
+
+export function assertNoPrivateLeak(publicCatalog, privateRecords) {
+  boundedArray(privateRecords, "privateRecords");
+  checkPrivateCopies(publicCatalog, privateRecords);
 }
 
 function checkPrivateCopies(publicCatalog, copies, register, limit = maximumPrivateOrigins) {
   integerOption(limit, maximumPrivateOrigins, "private origin limit");
+  if (!copies.length) return;
+  const { references, serialized } = indexPublicCatalog(publicCatalog);
   let total = 0;
-  const batch = [];
   for (const copy of copies) {
-    const [fullName, number] = copy.stable_key.split("#");
-    const ownName = fullName.toLowerCase();
-    const names = namesForCopy(ownName, register);
-    total += names.size;
+    const expected = referencesForCopy(copy, register);
+    total += expected.size;
     requireValue(total <= limit, "private origin limit");
-    for (const name of names) {
-      batch.push(name === ownName ? copy : {
-        stable_key: `${name}#${number}`, node_id: copy.node_id, title: copy.title, url: issueUrl(name, number),
-      });
-      if (batch.length === maximumRecords) {
-        assertNoPrivateLeak(publicCatalog, batch);
-        batch.length = 0;
+    for (const key of expected) {
+      const field = references.get(key);
+      if (field) throw new Error(`Private origin leak in public catalog: ${field}`);
+    }
+    for (const field of ["node_id", "title"]) {
+      const value = copy[field];
+      requireValue(typeof value === "string" && value.length > 0, `private ${field}`);
+      if (serialized.includes(value) || serialized.includes(JSON.stringify(value).slice(1, -1))) {
+        throw new Error(`Private origin leak in public catalog: ${field}`);
       }
     }
   }
-  assertNoPrivateLeak(publicCatalog, batch);
 }
 
 function checkPrivateOrigins(publicCatalog, privateCatalog, previous, { records, rawIssues, metadata, freshById }, register, limit) {
@@ -677,7 +673,7 @@ export async function listRepoIssues({ owner, repo, watermark, maxPages = 50, ..
 }
 
 function registerName({ idsByName, namesById }, id, fullName) {
-  const name = fullName.toLowerCase();
+  const name = foldAscii(fullName);
   if (!idsByName.has(name)) idsByName.set(name, new Set());
   if (!namesById.has(id)) namesById.set(id, new Set());
   idsByName.get(name).add(id);

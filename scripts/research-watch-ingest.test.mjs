@@ -507,6 +507,57 @@ for (const prefix of ["", "\n", "\t", "\u001f", "(", "/", "_", '"', "-", "x--", 
   });
 }
 
+function privateSeven(name = "lab/p") {
+  return { ...privateRecord(), stable_key: `${name}#7`, url: `https://github.com/${name}/issues/7` };
+}
+
+for (const body of [
+  "http://github.com/lab/p/issues/7", "https://github.com/lab/p/issues/7", "https://www.github.com/lab/p/issues/7",
+  "github.com/lab/p/issues/7", "lab/p/pull/7", "api.github.com/repos/lab/p/issues/7", "LAB/P/ISSUES/7",
+  "[link](http://github.com/lab/p/pull/7)", "lab/p/issues/7#issuecomment-1", "lab/p/issues/7?x=1",
+  "lab/p/issues/7.", "lab/p/issues/7)",
+]) {
+  test(`private issue path rejects in ${body}`, () => {
+    assert.throws(() => assertNoPrivateLeak({ body }, [privateSeven()]), { message: "Private origin leak in public catalog: url" });
+  });
+}
+
+for (const body of [
+  "lab/p#70", "https://github.com/lab/p/issues/70", "collab/p#7", "github.com/collab/p/issues/7",
+  "lab/p2#7", "lab/p/issues",
+]) {
+  test(`unrelated reference passes in ${body}`, () => {
+    assertNoPrivateLeak({ body }, [privateSeven()]);
+  });
+}
+
+test("issue names preserve repository punctuation", () => {
+  assert.throws(() => assertNoPrivateLeak({ body: "Lab/P.q-R_s/pull/7" }, [privateSeven("lab/p.q-r_s")]), /catalog: url/u);
+});
+
+test("issue paths fold only ASCII letters", () => {
+  assertNoPrivateLeak({ body: "https://github.com/Kab/p/issues/7" }, [privateSeven("kab/p")]);
+});
+
+test("overlapping issue references protect both numbers", () => {
+  const body = "a/b#7/c#8";
+  for (const stable_key of ["a/b#7", "7/c#8"]) {
+    assert.throws(() => assertNoPrivateLeak({ body }, [{ ...privateSeven(), stable_key }]), /catalog: stable_key/u);
+  }
+});
+
+test("a private URL must identify an issue", () => {
+  const hidden = { ...privateSeven(), url: "https://github.com/lab/p/issues" };
+  assert.throws(() => assertNoPrivateLeak({}, [hidden]), { message: "Invalid private url" });
+});
+
+test("issue reference scanning handles four 1 MiB runs within two seconds", () => {
+  const values = ["a", "-", "a/", "a-"].map((unit) => unit.repeat(1_048_576 / unit.length));
+  const started = performance.now();
+  assertNoPrivateLeak({ values }, [privateSeven()]);
+  assert.ok(performance.now() - started < 2000);
+});
+
 test("identical content across unlinked issues is flagged and never dropped", () => {
   const a = record({ body: "Same plain prose" });
   const b = record({ node_id: "I_DUPLICATE", number: 2, body: "Same plain prose" });
@@ -1697,17 +1748,45 @@ for (const [field, overrides] of [
   });
 }
 
-test("a link to the stored private key's URL rejects despite a stale URL and a repository move", async (t) => {
+async function middleFixture(t, overrides) {
   const { options, privatePath, read } = await retainedFixture(t);
   await changeStoredOrigin(privatePath, { stable_key: "middle/r#7", url: "https://github.com/old/r/issues/7" });
-  const before = await read();
   const { fetchImpl } = retainedRequests("private", {
-    "/search/issues": () => searchResponse([issue({ body: "https://github.com/middle/r/issues/7" })]),
+    "/search/issues": () => searchResponse([issue(overrides)]),
     "/repos/middle/r": moved("https://api.github.com/repositories/123"),
     "/repositories/123": () => response({ id: 123, full_name: "new/r", visibility: "private" }),
   });
+  return { options, fetchImpl, read };
+}
+
+test("a link to the stored private key's URL rejects despite a stale URL and a repository move", async (t) => {
+  const { options, fetchImpl, read } = await middleFixture(t, { body: "https://github.com/middle/r/issues/7" });
+  const before = await read();
   await assert.rejects(runCli({ ...options, fetchImpl }), { message: "Private origin leak in public catalog: url" });
   assert.deepEqual(await read(), before);
+});
+
+for (const name of ["old/r", "new/r"]) {
+  test(`the stored middle/r issue protects ${name}#7 before writing`, async (t) => {
+    const { options, fetchImpl, read } = await middleFixture(t, { title: `See ${name}#7` });
+    await assertUnwritten({ options: { ...options, fetchImpl }, read }, "Private origin leak in public catalog: stable_key");
+  });
+}
+
+test("the stale URL adds one distinct reference to the private origin limit", async (t) => {
+  const { options, fetchImpl, read } = await middleFixture(t, {});
+  await assertUnwritten({ options: { ...options, fetchImpl, privateOriginLimit: 4 }, read }, "Invalid private origin limit");
+  assert.equal((await runCli({ ...options, fetchImpl, privateOriginLimit: 5 })).exitCode, 0);
+});
+
+test("the stale URL's own issue number is protected under its repository's registered name", async (t) => {
+  const { options, privatePath, read } = await retainedFixture(t);
+  await changeStoredOrigin(privatePath, { url: "https://github.com/old/r/issues/9" });
+  const { fetchImpl } = retainedRequests("private", {
+    "/search/issues": () => searchResponse([issue({ title: "See new/r#9" }), oldSearchCopy()]),
+    "/repos/old/r": () => response({ id: 123, full_name: "new/r", visibility: "private" }),
+  });
+  await assertUnwritten({ options: { ...options, fetchImpl }, read }, "Private origin leak in public catalog: stable_key");
 });
 
 for (const owner of ["cordanaLLM", "newowner"]) {
