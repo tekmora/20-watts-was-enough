@@ -467,9 +467,11 @@ function addReferences(copy, register, expected) {
     const [name, number] = readAddress(copy, field).map(foldAscii);
     const aliases = new Set([name]);
     for (const id of register?.idsByName.get(name) ?? []) register.namesById.get(id).forEach((alias) => aliases.add(alias));
-    if (!expected.has(number)) expected.set(number, new Set());
+    if (!expected.has(number)) expected.set(number, new Map());
+    const byLength = expected.get(number);
     for (const alias of aliases) {
-      expected.get(number).add(alias);
+      if (!byLength.has(alias.length)) byLength.set(alias.length, new Set());
+      byLength.get(alias.length).add(alias);
       distinct.add(`${alias}#${number}`);
     }
   }
@@ -479,9 +481,9 @@ function addReferences(copy, register, expected) {
 function referenceHit(value, expected) {
   const text = foldAscii(value);
   for (const match of text.matchAll(/(#|\/issues\/|\/pull\/)([0-9]+)/gu)) {
-    for (const name of expected.get(match[2]) ?? []) {
-      const start = match.index - name.length;
-      if (start < 0 || !text.startsWith(name, start)) continue;
+    for (const [length, names] of expected.get(match[2]) ?? []) {
+      const start = match.index - length;
+      if (start < 0 || !names.has(text.slice(start, match.index))) continue;
       return { field: match[1] === "#" ? "stable_key" : "url", needle: JSON.stringify(value) };
     }
   }
@@ -501,6 +503,20 @@ export function assertNoPrivateLeak(publicCatalog, privateRecords) {
   checkPrivateCopies(publicCatalog, privateRecords);
 }
 
+function matchingOrigin(publicCatalog, needle) {
+  const entries = Array.isArray(publicCatalog.entries) ? publicCatalog.entries : [];
+  const contains = (value) => JSON.stringify(value).includes(needle);
+  return entries.flatMap((entry) => entry.origins ?? []).find(contains)
+    ?? entries.find(contains)?.origins?.[0];
+}
+
+function publicLeadLabel(key, expected, copies) {
+  const withheld = "a public lead address";
+  if (typeof key !== "string" || !keyPattern.test(key)) return withheld;
+  const label = `public lead ${key}`;
+  return referenceHit(label, expected) || textHit(label, copies) ? withheld : label;
+}
+
 function checkPrivateCopies(publicCatalog, copies, register, limit = maximumPrivateOrigins) {
   integerOption(limit, maximumPrivateOrigins, "private origin limit");
   if (!copies.length) return;
@@ -517,10 +533,8 @@ function checkPrivateCopies(publicCatalog, copies, register, limit = maximumPriv
   });
   hit ??= textHit(serialized, copies);
   if (!hit) return;
-  const key = publicCatalog.entries?.flatMap?.((entry) => entry.origins ?? []).find((origin) =>
-    JSON.stringify(origin).includes(hit.needle) || (origin.source_links && JSON.stringify(recordKeys(origin)).includes(hit.needle)))?.stable_key;
-  const safe = (address) => typeof address === "string" && keyPattern.test(address) && !referenceHit(address, expected) && !textHit(address, copies);
-  throw new PrivateLeak(`Private origin leak in public catalog: ${hit.field} in ${safe(key) ? `public lead ${key}` : "a public lead address"}`);
+  const key = matchingOrigin(publicCatalog, hit.needle)?.stable_key;
+  throw new PrivateLeak(`Private origin leak in public catalog: ${hit.field} in ${publicLeadLabel(key, expected, copies)}`);
 }
 
 function checkPrivateOrigins(publicCatalog, privateCatalog, previous, { records, rawIssues, metadata, freshById }, register, limit) {
@@ -682,10 +696,14 @@ function registerName({ idsByName, namesById }, id, fullName) {
   namesById.get(id).add(name);
 }
 
-function registerVisibility(repo, register, { optional = false, requestedName } = {}) {
+function registerRepositoryNames(repo, register, requestedName) {
+  requireValue(typeof repo.full_name === "string", "repository.full_name");
   requireValue(Number.isSafeInteger(repo.id) && repo.id > 0, "repository.id");
   registerName(register, repo.id, repo.full_name);
   if (requestedName !== undefined) registerName(register, repo.id, requestedName);
+}
+
+function registerVisibility(repo, register, { optional = false } = {}) {
   if (optional && !Object.hasOwn(repo, "visibility")) return;
   requireValue(["public", "private", "internal"].includes(repo.visibility), "repository.visibility");
   for (const key of [repo.id, repo.full_name.toLowerCase()]) {
@@ -705,7 +723,7 @@ async function discoverRepositories(owners, options, register) {
     const url = new URL(`https://api.github.com${endpoint}&per_page=100`);
     const repos = await listPages(url, options, 50);
     for (const repo of repos) {
-      requireValue(typeof repo.full_name === "string", "repository.full_name");
+      registerRepositoryNames(repo, register);
       if (!logins.has(repo.full_name.split("/")[0].toLowerCase())) continue;
       registerVisibility(repo, register, { optional: true });
       repositories.set(repo.full_name, repo);
@@ -756,8 +774,8 @@ async function loadMetadata(names, metadata, register, options) {
   for (const fullName of sortedUnique(names)) {
     if (metadata.has(fullName)) continue;
     const meta = await repositoryMetadata(fullName, options);
-    requireValue(typeof meta.full_name === "string", "repository.full_name");
-    registerVisibility(meta, register, { requestedName: fullName });
+    registerRepositoryNames(meta, register, fullName);
+    registerVisibility(meta, register);
     metadata.set(fullName, meta);
   }
 }

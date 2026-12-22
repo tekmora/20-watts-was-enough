@@ -567,7 +567,32 @@ for (const field of ["title", "node_id"]) {
     const { publicCatalog } = buildLeads([record({ title: "lab/p#7" })]);
     assert.throws(() => assertNoPrivateLeak(publicCatalog, [hidden]), { message: leakMessage("stable_key", null) });
   });
+
+  test(`the complete public lead label is withheld if it matches a private ${field}`, () => {
+    const hidden = { ...privateSeven(), [field]: "public lead acme/r#3" };
+    const { publicCatalog } = buildLeads([record({ number: 3, title: "lab/p#7" }, { full_name: "acme/r" })]);
+    assert.throws(() => assertNoPrivateLeak(publicCatalog, [hidden]), { message: leakMessage("stable_key", null) });
+  });
 }
+
+for (const body of ["arXiv:2501.01234 10.1234/alpha", "10.1234/alpha"]) {
+  test(`the warning names the origin containing the private title despite earlier links in ${body}`, () => {
+    const hidden = { ...privateSeven(), title: "doi:10.1234/alpha" };
+    const other = record({ number: 2, node_id: "I_OTHER", title: hidden.title, body: "" });
+    const { publicCatalog } = buildLeads([record({ body }), other]);
+    assert.equal(publicCatalog.entries[0].canonical_key, body.startsWith("arXiv") ? "arxiv:2501.01234" : hidden.title);
+    assert.throws(() => assertNoPrivateLeak(publicCatalog, [hidden]), { message: leakMessage("title", other.stable_key) });
+  });
+}
+
+test("a private title found only in the emitted canonical key names the entry's first origin", () => {
+  const hidden = { ...privateSeven(), title: "doi:10.1234/alpha" };
+  const first = record({ body: "https://example.org/shared" });
+  const second = record({ number: 2, node_id: "I_OTHER", body: "https://example.org/shared 10.1234/alpha" });
+  const { publicCatalog } = buildLeads([first, second]);
+  assert.equal(publicCatalog.entries[0].canonical_key, hidden.title);
+  assert.throws(() => assertNoPrivateLeak(publicCatalog, [hidden]), { message: leakMessage("title", first.stable_key) });
+});
 
 test("a private pull URL protects its full name and number", () => {
   const hidden = { ...privateSeven(), url: "https://github.com/a_b/p/pull/9" };
@@ -607,6 +632,15 @@ test("many private names sharing one number scan within two seconds", () => {
   const started = performance.now();
   assert.throws(() => assertNoPrivateLeak({ body }, copies), { message: leakMessage("stable_key", null) });
   assert.ok(performance.now() - started < 2000);
+});
+
+test("1 MiB of #7 markers scans against 4,999 private names within two seconds", () => {
+  const copies = Array.from({ length: 4999 }, (_, index) => privateSeven(`owner${index}/p`));
+  const body = "#7".repeat(1_048_576 / 2);
+  const started = performance.now();
+  assertNoPrivateLeak({ body }, copies);
+  const elapsed = performance.now() - started;
+  assert.ok(elapsed < 2000, `scan took ${elapsed} ms`);
 });
 
 test("identical content across unlinked issues is flagged and never dropped", () => {
@@ -1578,6 +1612,38 @@ for (const source of ["search", "fresh"]) {
 test("the name requested for a different issue is also a private repository alias", async (t) => {
   const run = await privateAliasFixture(t, "search", { title: "See prior/r#7" }, "prior/r");
   await assertUnwritten(run, leakMessage("stable_key"));
+});
+
+async function outsideAliasFixture(t, title, outside = {}) {
+  const { options, read } = await retainedFixture(t, []);
+  const { calls, fetchImpl } = cappedRequests({
+    discovery: { id: 123, full_name: "outside/r", ...outside },
+    orgRepos: [{ id: 1, full_name: "cordanaLLM/a" }],
+    routes: {
+      "/repos/cordanaLLM/hidden": () => response({ id: 123, full_name: "new/r", visibility: "private" }),
+      "/repos/cordanaLLM/a/issues": () => response([issue({ title })]),
+    },
+  });
+  return { options: { ...options, fetchImpl }, calls, read };
+}
+
+test("an out-of-scope listing name protects retained private #7 after a rename", async (t) => {
+  const run = await outsideAliasFixture(t, "outside/r#7");
+  await assertUnwritten(run, leakMessage("stable_key"));
+  assert.ok(run.calls.includes("api.github.com/repos/cordanaLLM/hidden manual"));
+});
+
+for (const visibility of [undefined, "public"]) {
+  test(`out-of-scope discovery with ${visibility ?? "no"} visibility adds no issue listing or visibility constraint`, async (t) => {
+    const { options, calls, read } = await outsideAliasFixture(t, "outside/r#70", { visibility });
+    assert.equal((await runCli(options)).exitCode, 0);
+    assert.ok(calls.every((call) => !call.includes("/repos/outside/r")));
+    assert.match((await read()).publicText, /outside\/r#70/u);
+  });
+}
+
+test("out-of-scope discovery rejects an invalid repository id before writing", async (t) => {
+  await assertUnwritten(await outsideAliasFixture(t, "Public lead", { id: 0 }), "Invalid repository.id");
 });
 
 test("only the stored copy retains #7 under a name seen solely in discovery without visibility", async (t) => {

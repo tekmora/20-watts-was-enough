@@ -94,8 +94,9 @@ stops before writing anything. The check favours a false stop over a missed
 reference. A longer public repository name can end in a private name and share
 the same issue number. Run `node scripts/research-watch-ingest.mjs --check`
 locally and compare the reported public lead with
-`.workingdir/ingest/private-leads.json`. If the public address itself matches,
-the ingester withholds it. The publisher reports only the matching field.
+`.workingdir/ingest/private-leads.json`. The ingester withholds the address if
+the full label `public lead owner/repo#number` contains a private issue
+reference, title or node ID. The publisher reports only the matching field.
 
 ## Recovering from refused links
 
