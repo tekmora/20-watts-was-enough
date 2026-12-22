@@ -98,7 +98,8 @@ number.
 When the ingester follows a private repository move, it checks both the old
 and new issue addresses. The catalog keeps only the new address. On a
 later run, a public issue that names the old address can pass the check unless
-GitHub returns the old name again during that run. Issue 631 tracks this limit.
+that run can link the old name to the same private issue again. Issue 631
+tracks this limit.
 The ingester reads fresh public text without a token, so that text was
 already public when GitHub returned it.
 
