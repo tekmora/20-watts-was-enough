@@ -91,33 +91,46 @@ are dispatched.
 
 The ingester checks the public catalog against the private issue references,
 titles and node IDs known to that run. A match stops ingestion before anything
-is written. The check favours a false stop over a missed reference. A longer
-public repository name can end in a private name and share the same issue
-number.
+is written. Issues first fetched during that run are only on GitHub.
 
 When the ingester follows a private repository move, it checks both the old
 and new issue addresses. The catalog keeps only the new address. On a
 later run, a public issue that names the old address can pass the check unless
 that run can link the old name to the same private issue again. Issue 631
 tracks this limit.
+
 The ingester reads fresh public text without a token, so that text was
 already public when GitHub returned it.
 
-Run `node scripts/research-watch-ingest.mjs --check` locally with `GH_TOKEN`
+The publisher reports only the field that matched. To check the lead, run
+`node scripts/research-watch-ingest.mjs --check` locally with `GH_TOKEN`
 or `GITHUB_TOKEN` set in the environment. Without either, the ingester exits
 with code `2` before checking. The publisher's `--token-file` option does not
 supply a token for this separate command.
 
-Compare the reported public lead with `.workingdir/ingest/private-leads.json`.
-A private issue first fetched during the stopped run is missing from that
-file. If you find no match, compare the lead locally with the private issues
-on GitHub labelled `research-watch` that your token can read. Never paste
-private issue details elsewhere.
+If the ingester names a public lead, start with that issue. The name is a
+hint: look for a private reference, title or node ID in its title and links.
+If the address itself contains such a value, the ingester withholds it and
+prints `a public lead address` instead. In that case, check the `origins` in
+the committed `research/ingest/leads.json` and the public issues labelled
+`research-watch` in repositories owned by the accounts in
+`research/ingest/owners.json`.
 
-The ingester withholds the address if the full label
-`public lead owner/repo#number` contains a private issue reference, title or
-node ID. The publisher reports only the matching field.
-Treat the named public lead as a hint and check its text before acting.
+On this machine only, compare each candidate with the local private catalog
+at `.workingdir/ingest/private-leads.json` and the private `research-watch`
+issues your token can read. Never paste private issue details elsewhere.
+
+The reported field identifies the match that stopped the run. A different
+value may have caused the withheld address, so check for both kinds of match:
+
+- Look for the same issue number and a public address that ends in the
+  private address, ignoring ASCII case. For example, `collab/p#7` ends in
+  `lab/p#7`.
+- Check whether the full label `public lead owner/repo#number` contains a
+  private issue title or node ID. This comparison is case-sensitive.
+
+Read the text of the public issue before acting. A suffix match alone can
+cause a false stop.
 
 ## Rolling back
 
@@ -127,8 +140,8 @@ marks a repository public, an older ingester can copy stored private titles
 and links into the public catalog. Restoring earlier catalogs does not prevent
 this.
 
-If this version fails, keep `research-watch.timer` disabled and fix the current
-version.
+If this version fails, disable `research-watch.timer` if it is enabled, and
+leave it disabled while you fix the current version.
 
 ## Recovering from refused links
 
