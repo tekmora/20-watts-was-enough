@@ -5241,6 +5241,7 @@ test("engine-file exception lists are well formed and fail closed when they are 
   assert.deepEqual(LINT_EXCEPTIONS.map((entry) => [entry.path, entry.expires, entry.rules.length]), [
     ["tools/figures/player/loader.js", engineFileLastDay, 1],
     ["tools/figures/player/player.js", engineFileLastDay, 15],
+    ["tools/figures/build.mjs", engineFileLastDay, 1],
   ]);
   const base = plainEntry(LINT_EXCEPTIONS[1], "rules");
   const label = "engine-file exception 0";
@@ -5280,21 +5281,21 @@ test("engine-file exceptions apply through their last day and compare calendar d
   }
   assert.equal(currentCalendarDay(new Date("2027-01-09T23:59:59.999Z")), engineFileLastDay);
   assert.equal(currentCalendarDay(new Date("2027-01-10T00:00:00.000Z")), engineFileNextDay);
-  assert.equal(activeExceptions(LINT_EXCEPTIONS, engineFileLastDay).length, 2);
+  assert.equal(activeExceptions(LINT_EXCEPTIONS, engineFileLastDay).length, 3);
   assert.deepEqual(activeExceptions(LINT_EXCEPTIONS, engineFileNextDay), []);
   assert.deepEqual(lintExceptionOverrides(LINT_EXCEPTIONS, engineFileNextDay), []);
   const overrides = lintExceptionOverrides(LINT_EXCEPTIONS, engineFileLastDay);
   assert.deepEqual(overrides.map((override) => override.files), LINT_EXCEPTIONS.map((entry) => [entry.path]));
-  assert.deepEqual(overrides.map((override) => Object.keys(override)), Array(2).fill(["files", "rules"]));
+  assert.deepEqual(overrides.map((override) => Object.keys(override)), Array(3).fill(["files", "rules"]));
   assert.deepEqual(overrides[0].rules, { "@typescript-eslint/no-unused-expressions": "off" });
   const mixed = [{ ...plainEntry(LINT_EXCEPTIONS[0], "rules"), expires: "2026-10-10" }, LINT_EXCEPTIONS[1]];
   assert.deepEqual(lintExceptionOverrides(mixed, "2026-10-11").map((override) => override.files), [
     ["tools/figures/player/player.js"],
   ]);
-  assert.equal(createEslintConfig({ today: engineFileLastDay }).length, createEslintConfig({ today: engineFileNextDay }).length + 2);
+  assert.equal(createEslintConfig({ today: engineFileLastDay }).length, createEslintConfig({ today: engineFileNextDay }).length + 3);
 });
 
-test("the lint exceptions hide exactly the rules their two files trip, and nothing after their last day", async () => {
+test("the lint exceptions hide exactly the rules their three files trip, and nothing after their last day", async () => {
   const declared = Object.fromEntries(LINT_EXCEPTIONS.map((entry) => [entry.path, [...entry.rules]]));
   const clean = Object.fromEntries(LINT_EXCEPTIONS.map((entry) => [entry.path, []]));
   assert.deepEqual(await lintRuleIds(engineFileLastDay), clean);

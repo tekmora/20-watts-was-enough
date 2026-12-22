@@ -1,6 +1,6 @@
 import { ESLint } from "eslint";
 import { execFile } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -361,10 +361,14 @@ export function exceptedFindings(
 }
 
 function readBaseline(baselinePath) {
-  if (!existsSync(baselinePath)) {
-    fail(`code-shape baseline is missing: ${baselinePath}`);
+  let text;
+  try {
+    text = readFileSync(baselinePath, "utf8");
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    throw new Error(`code-shape baseline is missing: ${baselinePath}`, { cause: error });
   }
-  return parseBaseline(readFileSync(baselinePath, "utf8"));
+  return parseBaseline(text);
 }
 
 function parseBaseline(text) {

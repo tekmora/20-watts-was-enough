@@ -236,6 +236,17 @@ function killIfAlive(pid) {
   }
 }
 
+async function killRecordedGrandchild(pidFile) {
+  let recorded;
+  try {
+    recorded = await readFile(pidFile, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return;
+    throw error;
+  }
+  killIfAlive(Number(recorded.trim()));
+}
+
 // waitForZombieState polls up to 2 s in 50 ms steps until procps or BSD ps reports pid in
 // zombie state.
 async function waitForZombieState(pid) {
@@ -611,9 +622,7 @@ test("a timed-out venv step kills the step's process group and leaves no staging
       const entries = existsSync(cacheRoot) ? await readdir(cacheRoot) : [];
       assert.deepEqual(entries.filter((name) => name.includes(".staging-")), []);
     } finally {
-      if (existsSync(pidFile)) {
-        killIfAlive(Number((await readFile(pidFile, "utf8")).trim()));
-      }
+      await killRecordedGrandchild(pidFile);
     }
   });
 });
