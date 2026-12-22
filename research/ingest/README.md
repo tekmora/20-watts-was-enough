@@ -87,6 +87,49 @@ are dispatched.
   text. The ingester names refused public links and reports only the count of
   refused private links.
 
+## Checking a private origin warning
+
+The ingester checks the public catalog against the private issue references,
+titles and node IDs known to that run. A match stops ingestion before anything
+is written. The check favours a false stop over a missed reference. A longer
+public repository name can end in a private name and share the same issue
+number.
+
+When the ingester follows a private repository move, it checks both the old
+and new issue addresses. The catalog keeps only the new address. On a
+later run, a public issue that names the old address can pass the check unless
+that run can link the old name to the same private issue again. Issue 631
+tracks this limit.
+The ingester reads fresh public text without a token, so that text was
+already public when GitHub returned it.
+
+Run `node scripts/research-watch-ingest.mjs --check` locally with `GH_TOKEN`
+or `GITHUB_TOKEN` set in the environment. Without either, the ingester exits
+with code `2` before checking. The publisher's `--token-file` option does not
+supply a token for this separate command.
+
+Compare the reported public lead with `.workingdir/ingest/private-leads.json`.
+A private issue first fetched during the stopped run is missing from that
+file. If you find no match, compare the lead locally with the private issues
+on GitHub labelled `research-watch` that your token can read. Never paste
+private issue details elsewhere.
+
+The ingester withholds the address if the full label
+`public lead owner/repo#number` contains a private issue reference, title or
+node ID. The publisher reports only the matching field.
+Treat the named public lead as a hint and check its text before acting.
+
+## Rolling back
+
+Do not run an ingester that predates the anonymous read, either by hand or on
+a timer. This check fetches public issue text without a token. Once GitHub
+marks a repository public, an older ingester can copy stored private titles
+and links into the public catalog. Restoring earlier catalogs does not prevent
+this.
+
+If this version fails, keep `research-watch.timer` disabled and fix the current
+version.
+
 ## Recovering from refused links
 
 The ingester fails with `Invalid source_links` when a retained lead holds a
@@ -116,8 +159,7 @@ for (const line of catalogLinkFindings(catalog)) console.log(line);
 ```
 
 If a refused value is missing from `leads.json`, check
-`.workingdir/ingest/private-leads.json`: retained private records move into the
-public catalog when their repository becomes public. Re-fetch the affected
+`.workingdir/ingest/private-leads.json`. Re-fetch the affected
 issue so its fresh record replaces the retained one. If re-fetching cannot
 restore it, remove only that origin from the private file. A value missing from
 both files came from a newly fetched issue; fix the extractor defect in
@@ -128,6 +170,17 @@ grammar (for example when IDNA maps a host character to a quote or brace) are
 skipped during extraction, so re-fetching never re-creates those refused
 values. The publisher stops at the same check, so the daily run keeps failing
 until the catalog that holds the refused value is repaired.
+
+After confirming that a repository is public, the ingester reads the issue
+text for the public catalog without a token. GitHub then returns only text
+that anyone can read. GitHub limits anonymous requests to 60 per hour.
+If the read fails, the run stops without writing any files.
+
+A retained private record stays in the private file even after its repository
+becomes public, because its stored text may predate a redaction. It is replaced
+only when a run fetches the issue as public; the public catalog then holds the
+fetched text alone. The re-fetch below does this for an issue that still carries
+the label.
 
 To repair it, run the ingester in a checkout of `main` with `GH_TOKEN` set and
 a `--watermark` earlier than the affected issue's last update. The issue is
