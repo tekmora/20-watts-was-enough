@@ -161,16 +161,6 @@ precedence = "override"
 SPDX-FileCopyrightText = "2025 Vectorize AI, Inc."
 SPDX-License-Identifier = "MIT"
 
-[[annotations]]
-path = ["tools/figures/player/**"]
-precedence = "override"
-SPDX-FileCopyrightText = [
-  "2026 lusoris contributors",
-  "2025 Vectorize AI, Inc.",
-  "Meta Platforms, Inc. and affiliates",
-]
-SPDX-License-Identifier = "EUPL-1.2 AND MIT"
-
 # Licence texts of packages the project redistributes, kept byte for byte.
 [[annotations]]
 path = ["third_party/licenses/fastdom-MIT.txt"]

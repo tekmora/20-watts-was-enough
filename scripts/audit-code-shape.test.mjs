@@ -106,11 +106,11 @@ test("malformed and stale baseline schemas fail closed", () => {
   );
 });
 
-const ENGINE_FILE = "tools/figures/dist/player.js";
+const ENGINE_FILE = "tools/markdownlint/no-private-scratch-links.mjs";
 const LAST_DAY = "2027-01-09";
 
 function exception(rule = "complexity", file = ENGINE_FILE, expires = LAST_DAY) {
-  return { expires, path: file, reason: "engine-written bundle", rule };
+  return { expires, path: file, reason: "engine-written Markdown rule", rule };
 }
 
 test("a dated exception covers its group through its last day and not after", () => {
@@ -129,9 +129,9 @@ test("a dated exception covers one path and one rule only", () => {
   const covered = finding("complexity", 27, 181, ENGINE_FILE);
   for (const other of [
     finding("max-statements", 3, 733, ENGINE_FILE),
-    finding("complexity", 1, 31, "tools/figures/dist/loader.js"),
+    finding("complexity", 1, 31, "tools/markdownlint/verify.mjs"),
     finding("complexity", 1, 31, `${ENGINE_FILE}.map.js`),
-    finding("complexity", 1, 31, "tools/figures/dist"),
+    finding("complexity", 1, 31, "tools/markdownlint"),
   ]) {
     const findings = [covered, other].sort((left, right) => (
       left.path.localeCompare(right.path, "en") || left.rule.localeCompare(right.rule, "en")
@@ -145,7 +145,7 @@ test("a dated exception covers one path and one rule only", () => {
 
 test("an exception path is literal, never a pattern", () => {
   const current = snapshot([finding("complexity", 27, 181, ENGINE_FILE)]);
-  for (const pattern of ["tools/figures/dist/*.js", "tools/figures/**", "tools/figures/dist/"]) {
+  for (const pattern of ["tools/markdownlint/*.mjs", "tools/markdownlint/**", "tools/markdownlint/"]) {
     const regressions = compareSnapshots(snapshot([]), current, {
       exceptions: [exception("complexity", pattern)],
       today: "2026-10-11",
@@ -177,7 +177,7 @@ test("an exception cannot name a group the baseline records", () => {
 test("malformed exception lists and comparison dates fail closed", () => {
   const cases = [
     ["not a list", { 0: exception() }, /must be an array/],
-    ["not an object", ["tools/figures/dist/player.js"], /must be an object/],
+    ["not an object", [ENGINE_FILE], /must be an object/],
     ["extra key", [{ ...exception(), files: ["a.js"] }], /must hold exactly/],
     ["missing reason key", [{ expires: LAST_DAY, path: ENGINE_FILE, rule: "complexity" }], /must hold exactly/],
     ["empty path", [exception("complexity", "")], /has no path/],
@@ -221,13 +221,11 @@ test("the comparison day is the UTC calendar day", () => {
   assert.equal(currentCalendarDate(new Date("2027-01-10T00:00:00Z")), "2027-01-10");
 });
 
-test("the declared exceptions are five engine-file groups with one last day", () => {
+test("the declared exceptions are three engine-file groups with one last day", () => {
   validateExceptions(CODE_SHAPE_EXCEPTIONS);
   assert.deepEqual(
     CODE_SHAPE_EXCEPTIONS.map((entry) => `${entry.path} · ${entry.rule} · ${entry.expires}`),
     [
-      "tools/figures/player/player.js · complexity · 2027-01-09",
-      "tools/figures/player/player.js · max-statements · 2027-01-09",
       "tools/figures/third_party/interfig/upstream/src/svg.ts · max-lines-per-function · 2027-01-09",
       "tools/figures/third_party/interfig/upstream/src/svg.ts · max-statements · 2027-01-09",
       "tools/markdownlint/no-private-scratch-links.mjs · complexity · 2027-01-09",
@@ -238,7 +236,7 @@ test("the declared exceptions are five engine-file groups with one last day", ()
 test("the live audit fails once the declared exceptions have ended", async () => {
   await assert.rejects(
     () => runCodeShapeAudit({ today: "2027-01-10" }),
-    /player\.js · complexity: new group with 27 finding\(s\), worst 181; its exception expired on 2027-01-09/,
+    /svg\.ts · max-statements: new group with 1 finding\(s\), worst 61; its exception expired on 2027-01-09/,
   );
 });
 

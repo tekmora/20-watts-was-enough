@@ -217,6 +217,11 @@ the exact diff; this file records why the project changed.
 
 ### Changed
 
+- The Praetor engine pin moves to `3ce7f7f51`. The API compatibility job
+  now stops after 30 minutes, so its timeout exception is gone. The
+  repository tracks `player.lock.json` instead of the figure player bundle.
+  `tools/markdownlint` now uses `parse5` 8.1.1 (GHSA-wp8c-jm64-5g84).
+
 - The CI, CodeQL, labeler and PR-title workflows now also run when a draft
   pull request is marked ready for review (`ready_for_review`), so a run held
   while the pull request was a draft restarts. The engineering policy refuses
