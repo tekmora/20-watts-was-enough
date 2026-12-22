@@ -90,6 +90,7 @@ function errorChain(error) {
 }
 
 function transport(overrides = {}) {
+  let candidates = [];
   return async (input, options) => {
     const url = new URL(input);
     assert.equal(options.method, "GET");
@@ -98,9 +99,17 @@ function transport(overrides = {}) {
     assert.equal(options.redirect, metadataRead ? "manual" : "error");
     assert.equal(options.headers.Authorization, "Bearer fixture-token");
     assert.ok(options.signal instanceof AbortSignal);
+    if (url.pathname === "/search/issues") {
+      const result = await (overrides[url.pathname]?.(url, options) ?? searchResponse([issue()]));
+      if (result.ok) candidates = (await result.clone().json()).items;
+      return result;
+    }
     if (overrides[url.pathname]) return overrides[url.pathname](url, options);
-    if (url.pathname === "/search/issues") return searchResponse([issue()]);
     if (url.pathname === "/repos/cordanaLLM/a") return response({ full_name: "cordanaLLM/a", visibility: "public" });
+    if (url.pathname.endsWith("/issues")) {
+      const listed = candidates.filter((item) => `${item.repository_url}/issues` === url.origin + url.pathname);
+      if (listed.length) return response(listed);
+    }
     assert.fail(`Unexpected offline request: ${url.pathname}`);
   };
 }
@@ -798,7 +807,7 @@ test("CLI writes atomically, caches visibility, and check mode is non-mutating",
   assert.equal((await runCli({ ...options, args: ["--check"] })).exitCode, 1);
   assert.deepEqual(await readdir(path.dirname(publicPath)), ["owners.json"]);
   assert.equal((await runCli(options)).exitCode, 0);
-  assert.equal(metadataCalls, 2);
+  assert.equal(metadataCalls, 4);
   const before = await readFile(publicPath, "utf8");
   const hiddenBefore = await readFile(privatePath, "utf8");
   const watermarkPath = path.join(options.root, "research/ingest/.watermark");
@@ -987,6 +996,165 @@ async function changeStoredOrigin(file, changes) {
   await writeFile(file, JSON.stringify(catalog));
 }
 
+for (const promotion of [false, true]) {
+  test(`only redacted listing text reaches the catalogs (${promotion ? "stored private node" : "new node"})`, async (t) => {
+    const { options, hidden, read } = await retainedFixture(t, []);
+    const candidate = { ...(promotion ? hidden : issue()), title: "private wording", body: "https://private.example/before" };
+    const redacted = { ...candidate, title: "Redacted lead", body: "https://public.example/after" };
+    const repo = new URL(candidate.repository_url).pathname;
+    const { calls, fetchImpl } = retainedRequests(promotion ? "public" : "private", {
+      "/search/issues": () => searchResponse([candidate]),
+      [`${repo}/issues`]: (url) => {
+        assert.equal(url.searchParams.get("since"), instant);
+        return response([redacted]);
+      },
+    });
+    assert.equal((await runCli({ ...options, fetchImpl })).exitCode, 0);
+    const { publicText, privateText } = await read();
+    const origins = JSON.parse(publicText).entries.flatMap((entry) => entry.origins);
+    assert.deepEqual(origins.map((origin) => origin.title), [redacted.title]);
+    assert.deepEqual(origins[0].source_links.urls, [redacted.body]);
+    assert.equal(origins[0].content_hash, contentHash(redacted.title, redacted.body));
+    for (const value of [candidate.title, candidate.body]) assert.ok(!(publicText + privateText).includes(value));
+    if (promotion) assert.deepEqual(JSON.parse(privateText).entries, []);
+    assert.deepEqual(calls.slice(0, 4), [
+      "api.github.com/search/issues error", `api.github.com${repo} manual`,
+      `api.github.com${repo}/issues error`, `api.github.com${repo} manual`,
+    ]);
+  });
+}
+
+for (const after of [
+  { full_name: "cordanaLLM/a", visibility: "private" },
+  { full_name: "other/a", visibility: "public" },
+]) {
+  test(`changed metadata after listing rejects before writing (${after.full_name}, ${after.visibility})`, async (t) => {
+    const { options, read } = await retainedFixture(t);
+    const before = await read();
+    let listed = false;
+    const { fetchImpl } = retainedRequests("private", {
+      "/search/issues": () => searchResponse([issue()]),
+      "/repos/cordanaLLM/a": () => response(listed ? after : { full_name: "cordanaLLM/a", visibility: "public" }),
+      "/repos/cordanaLLM/a/issues": () => { listed = true; return response([issue()]); },
+    });
+    await assert.rejects(runCli({ ...options, fetchImpl }), { message: "Invalid repository visibility changed" });
+    assert.deepEqual(await read(), before);
+  });
+}
+
+test("metadata without a visibility field cannot publish the first read", async (t) => {
+  const { options, read } = await retainedFixture(t);
+  const before = await read();
+  const { fetchImpl } = retainedRequests("private", {
+    "/search/issues": () => searchResponse([issue({ title: "private wording" })]),
+    "/repos/cordanaLLM/a": () => response({ full_name: "cordanaLLM/a", private: false }),
+  });
+  await assert.rejects(runCli({ ...options, fetchImpl }), { message: "Invalid repository.visibility" });
+  assert.deepEqual(await read(), before);
+});
+
+test("a listing from another repository rejects before writing", async (t) => {
+  const { options, hidden, read } = await retainedFixture(t);
+  const before = await read();
+  const { fetchImpl } = retainedRequests("private", {
+    "/search/issues": () => searchResponse([issue()]),
+    "/repos/cordanaLLM/a/issues": () => response([hidden]),
+  });
+  await assert.rejects(runCli({ ...options, fetchImpl }), { message: "Invalid issue.repository_url" });
+  assert.deepEqual(await read(), before);
+});
+
+test("an empty public listing drops new candidates and leaves stored public text intact", async (t) => {
+  const { options, read } = await retainedFixture(t);
+  const before = await read();
+  const { fetchImpl } = retainedRequests("private", {
+    "/search/issues": () => searchResponse([issue({ title: "Changed" }), issue({ number: 2, node_id: "I_NEW" })]),
+    "/repos/cordanaLLM/a/issues": () => response([]),
+  });
+  assert.equal((await runCli({ ...options, fetchImpl })).exitCode, 0);
+  assert.equal((await read()).publicText, before.publicText);
+});
+
+for (const visibility of ["private", "internal"]) {
+  test(`a ${visibility} repository keeps the first read without listing`, async (t) => {
+    const { options, hidden, read } = await retainedFixture(t, []);
+    const fresh = { ...hidden, title: "First read", updated_at: options.fetchedAt };
+    const { calls, fetchImpl } = retainedRequests(visibility, { "/search/issues": () => searchResponse([fresh]) });
+    assert.equal((await runCli({ ...options, fetchImpl })).exitCode, 0);
+    assert.deepEqual(calls, ["api.github.com/search/issues error", "api.github.com/repos/cordanaLLM/hidden manual"]);
+    const { publicText, privateText } = await read();
+    assert.deepEqual(JSON.parse(publicText).entries, []);
+    const origin = JSON.parse(privateText).entries[0].origins[0];
+    assert.equal(origin.title, fresh.title);
+    assert.equal(origin.visibility, visibility);
+  });
+}
+
+test("aliases share one public listing which can add issues missed by search", async (t) => {
+  const { options, read } = await retainedFixture(t, []);
+  const alias = issue({ repository_url: "https://api.github.com/repos/old/a" });
+  const listed = issue({ node_id: "I_LISTED", repository_url: "https://api.github.com/repos/CordanaLLM/A" });
+  const { calls, fetchImpl } = retainedRequests("private", {
+    "/search/issues": () => searchResponse([alias, issue()]),
+    "/repos/old/a": () => response({ full_name: "cordanaLLM/a", visibility: "public" }),
+    "/repos/cordanaLLM/a/issues": () => response([listed]),
+  });
+  assert.equal((await runCli({ ...options, fetchImpl })).exitCode, 0);
+  assert.equal(calls.filter((call) => call.endsWith("/issues error") && call.includes("/repos/")).length, 1);
+  const origins = JSON.parse((await read()).publicText).entries.flatMap((entry) => entry.origins);
+  assert.deepEqual(origins.map((origin) => origin.node_id), [listed.node_id]);
+});
+
+function inventoryRequests(lastPageSize, promotedId) {
+  const candidates = [];
+  const routes = { "/search/issues": () => searchResponse(candidates) };
+  // 20 * 4900 + 1900 copies before the final partial page.
+  for (let index = 0; index < 21; index += 1) {
+    const name = `org/r${index}`;
+    const item = issue({
+      node_id: index === 0 ? promotedId : `I_${index}`, body: "", repository_url: `https://api.github.com/repos/${name}`,
+    });
+    candidates.push(item);
+    routes[`/repos/${name}`] = () => response({ full_name: name, visibility: "public" });
+    routes[`/repos/${name}/issues`] = (url) => {
+      const offset = (Number(url.searchParams.get("page")) - 1) * 100;
+      const remaining = (index === 20 ? 1900 + lastPageSize : 4900) - offset;
+      return { ok: true, json: async () => Array(Math.min(100, remaining)).fill(item) };
+    };
+  }
+  return retainedRequests("private", routes);
+}
+
+test("the issue inventory limit counts candidates and public listings together", async (t) => {
+  const { options, hidden, read } = await retainedFixture(t, []);
+  const before = await read();
+  const { fetchImpl } = inventoryRequests(80, hidden.node_id); // 21 candidates + 99,980 listed.
+  await assert.rejects(runCli({ ...options, fetchImpl }), { message: "Invalid issue inventory limit" });
+  assert.deepEqual(await read(), before);
+});
+
+test("the record limit counts retained records and replacement listings before promotion", async (t) => {
+  const stored = Array.from({ length: 21 }, (_, index) => issue({ number: index + 1, node_id: `I_STORED_${index}` }));
+  const { options, hidden, read } = await retainedFixture(t, stored);
+  const before = await read();
+  const { fetchImpl } = inventoryRequests(79, hidden.node_id); // 22 stored + 99,979 listed, with 100,000 raw copies.
+  await assert.rejects(runCli({ ...options, fetchImpl }), { message: "Invalid records" });
+  assert.deepEqual(await read(), before);
+});
+
+test("a discarded search title still guards a node that remains private", async (t) => {
+  const { options, hidden, read } = await retainedFixture(t);
+  const before = await read();
+  const candidate = { ...hidden, title: "Unlisted wording" };
+  const { fetchImpl } = retainedRequests("public", {
+    "/search/issues": () => searchResponse([issue(), candidate]),
+    "/repos/cordanaLLM/a/issues": () => response([issue({ title: `See ${candidate.title}` })]),
+    "/repos/cordanaLLM/hidden/issues": () => response([]),
+  });
+  await assert.rejects(runCli({ ...options, fetchImpl }), { message: "Private origin leak in public catalog: title" });
+  assert.deepEqual(await read(), before);
+});
+
 test("public repository metadata alone keeps a retained private issue private without an issue read", async (t) => {
   const { options, hidden, read } = await retainedFixture(t);
   const { calls, fetchImpl } = retainedRequests("public", {
@@ -1000,6 +1168,20 @@ test("public repository metadata alone keeps a retained private issue private wi
   assert.equal(retained.visibility, "private");
   assert.ok(calls.every((call) => !call.includes("/issues/")));
 });
+
+for (const source of ["search only", "listing only"]) {
+  test(`mixed visibility rejects when the public copy appears in ${source}`, async (t) => {
+    const { options, hidden, read } = await retainedFixture(t, []);
+    const before = await read();
+    const publicCopy = issue({ node_id: hidden.node_id });
+    const { fetchImpl } = retainedRequests("private", {
+      "/search/issues": () => searchResponse([source === "search only" ? publicCopy : issue(), hidden]),
+      "/repos/cordanaLLM/a/issues": () => response(source === "listing only" ? [publicCopy] : []),
+    });
+    await assert.rejects(runCli({ ...options, fetchImpl }), { message: "Invalid fresh issue visibility" });
+    assert.deepEqual(await read(), before);
+  });
+}
 
 for (const order of ["public first", "private first"]) {
   test(`conflicting fresh visibility rejects before writing (${order})`, async (t) => {
@@ -1171,14 +1353,17 @@ test("the stored private URL remains protected when a fresh copy changes only it
 test("fresh issue URLs follow repository moves and issue numbers but preserve case-only differences", async (t) => {
   const options = await fixture(t);
   const mixedCase = "https://github.com/NewOwner/A/issues/2";
+  const issues = [
+    issue(),
+    issue({ node_id: "I_CASE", number: 2, html_url: mixedCase }),
+    issue({ node_id: "I_NUMBER", number: 3, html_url: "https://github.com/newowner/a/issues/4" }),
+  ];
   const { calls, fetchImpl } = recorded({
-    "/search/issues": () => searchResponse([
-      issue(),
-      issue({ node_id: "I_CASE", number: 2, html_url: mixedCase }),
-      issue({ node_id: "I_NUMBER", number: 3, html_url: "https://github.com/newowner/a/issues/4" }),
-    ]),
+    "/search/issues": () => searchResponse(issues),
     "/repos/cordanaLLM/a": moved("https://api.github.com/repositories/123"),
     "/repositories/123": () => response({ full_name: "newowner/a", visibility: "public" }),
+    "/repos/newowner/a/issues": () => response(issues.map((item) => ({ ...item, repository_url: "https://api.github.com/repos/newowner/a" }))),
+    "/repos/newowner/a": () => response({ full_name: "newowner/a", visibility: "public" }),
   });
   assert.equal((await runCli({ ...options, fetchImpl })).exitCode, 0);
   const catalog = JSON.parse(await readFile(path.join(options.root, "research/ingest/leads.json"), "utf8"));
@@ -1187,7 +1372,8 @@ test("fresh issue URLs follow repository moves and issue numbers but preserve ca
     ["newowner/a#2", mixedCase],
     ["newowner/a#3", "https://github.com/newowner/a/issues/3"],
   ]);
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 5);
+  assert.deepEqual(calls.slice(-2), ["api.github.com/repos/newowner/a/issues error", "api.github.com/repos/newowner/a manual"]);
 });
 
 test("retained public and non-public origins need no issue read without promotion", async (t) => {
@@ -1264,6 +1450,7 @@ test("a fresh transfer skips the old 404 repository and keeps newer private cont
   assert.equal((await runCli({ ...options, fetchImpl })).exitCode, 0);
   assert.deepEqual(calls, [
     "api.github.com/search/issues error", "api.github.com/repos/cordanaLLM/a manual", "api.github.com/repos/newowner/hidden manual",
+    "api.github.com/repos/cordanaLLM/a/issues error", "api.github.com/repos/cordanaLLM/a manual",
   ]);
   const { publicText, privateText } = await read();
   assert.ok(!publicText.includes(hidden.node_id));

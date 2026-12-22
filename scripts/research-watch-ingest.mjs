@@ -679,6 +679,41 @@ async function loadMetadata(names, metadata, options) {
   }
 }
 
+async function listPublicIssues(meta, watermark, options) {
+  const [owner, repo] = meta.full_name.split("/");
+  const listed = await listRepoIssues({ owner, repo, watermark, ...options });
+  const after = await repositoryMetadata(meta.full_name, options);
+  requireValue(after.visibility === "public" && after.full_name === meta.full_name, "repository visibility changed");
+  for (const issue of listed) {
+    requireValue(issueRepository(issue).toLowerCase() === meta.full_name.toLowerCase(), "issue.repository_url");
+  }
+  return listed;
+}
+
+async function normalizeFresh(issues, metadata, fetchedAt, watermark, options) {
+  // Keep both reads for the leak check. Only the listing can supply public text.
+  const rawIssues = issues.slice();
+  const fresh = [];
+  const publicRepos = new Map();
+  const publicIds = new Set();
+  for (const issue of issues) {
+    const meta = metadata.get(issueRepository(issue));
+    if (meta.visibility === "public") {
+      publicRepos.set(meta.full_name.toLowerCase(), meta);
+      publicIds.add(issue.node_id);
+    } else fresh.push(normalizeIssue(issue, meta, fetchedAt, watermark));
+  }
+  // A node missing from the listing can still have conflicting first reads.
+  for (const record of fresh) requireValue(!publicIds.has(record.node_id), "fresh issue visibility");
+  for (const meta of publicRepos.values()) {
+    const listed = await listPublicIssues(meta, watermark, options);
+    requireValue(rawIssues.length + listed.length <= maximumRecords, "issue inventory limit");
+    rawIssues.push(...listed);
+    for (const issue of listed) fresh.push(normalizeIssue(issue, meta, fetchedAt, watermark));
+  }
+  return { fresh, rawIssues };
+}
+
 async function normalizeAll(issues, previous, fetchedAt, watermark, options) {
   boundedArray(issues, "issues");
   requireValue(previous.length + issues.length <= maximumRecords, "records");
@@ -687,7 +722,8 @@ async function normalizeAll(issues, previous, fetchedAt, watermark, options) {
   const retainedNames = previous.map((record) => record.stable_key.split("#")[0]);
   requireValue(new Set([...freshNames, ...retainedNames]).size <= 5000, "repository metadata limit");
   await loadMetadata(freshNames, metadata, options);
-  const fresh = issues.map((issue, index) => normalizeIssue(issue, metadata.get(freshNames[index]), fetchedAt, watermark));
+  const { fresh, rawIssues } = await normalizeFresh(issues, metadata, fetchedAt, watermark, options);
+  requireValue(previous.length + fresh.length <= maximumRecords, "records");
   const freshById = latestById(fresh, { fresh: true });
   const missing = retainedNames.filter((_, index) => !freshById.has(previous[index].node_id));
   await loadMetadata(missing, metadata, options);
@@ -701,7 +737,7 @@ async function normalizeAll(issues, previous, fetchedAt, watermark, options) {
     if (copy?.visibility === "public" && hasNonPublicCopy) continue;
     records.push(normalizeRetained(record, metadata, copy, hasNonPublicCopy));
   }
-  return records.concat(fresh);
+  return { records: records.concat(fresh), rawIssues };
 }
 
 async function readOptional(file) {
@@ -866,9 +902,9 @@ export async function runCli(input = {}) {
   const watermark = await readWatermark(root, cli.watermark);
   const options = requestOptions({ token, fetchImpl, sleep });
   const issues = await collectIssues(owners, watermark, options);
-  const records = await normalizeAll(issues, previous, fetchedAt, watermark, options);
+  const { records, rawIssues } = await normalizeAll(issues, previous, fetchedAt, watermark, options);
   const { publicCatalog, privateCatalog } = buildLeads(records);
-  checkPrivateOrigins(publicCatalog, privateCatalog, previous, records, issues);
+  checkPrivateOrigins(publicCatalog, privateCatalog, previous, records, rawIssues);
   requireCleanLinks(publicCatalog, privateCatalog);
   const publicText = `${JSON.stringify(publicCatalog, null, 2)}\n`;
   const privateText = `${JSON.stringify(privateCatalog, null, 2)}\n`;
