@@ -446,21 +446,35 @@ export function buildLeads(records) {
   return { publicCatalog: finishCatalog(publicEntries), privateCatalog: finishCatalog(privateEntries) };
 }
 
+function containsIssueReference(catalog, needle) {
+  for (let start = 0; start < catalog.length;) {
+    const index = catalog.indexOf(needle, start);
+    if (index === -1) return false;
+    if (!/[0-9]/u.test(catalog[index + needle.length])) return true;
+    start = index + 1;
+  }
+  return false;
+}
+
 export function assertNoPrivateLeak(publicCatalog, privateRecords) {
   const serialized = JSON.stringify(publicCatalog);
   const lowercase = serialized.toLowerCase();
+  function checkField(field, value) {
+    requireValue(typeof value === "string" && value.length > 0, `private ${field}`);
+    const reference = field === "stable_key" || field === "url";
+    const needle = reference ? value.toLowerCase() : value;
+    const escaped = JSON.stringify(needle).slice(1, -1);
+    const matches = (text) => reference ? containsIssueReference(lowercase, text) : serialized.includes(text);
+    if (matches(needle) || (escaped !== needle && matches(escaped))) {
+      throw new Error(`Private origin leak in public catalog: ${field}`);
+    }
+  }
   boundedArray(privateRecords, "privateRecords");
   for (const record of privateRecords) {
-    for (const field of ["stable_key", "node_id", "title", "url"]) {
-      const value = record[field];
-      requireValue(typeof value === "string" && value.length > 0, `private ${field}`);
-      const ignoreCase = field === "stable_key" || field === "url";
-      const catalog = ignoreCase ? lowercase : serialized;
-      const needle = ignoreCase ? value.toLowerCase() : value;
-      if (catalog.includes(needle) || catalog.includes(JSON.stringify(needle).slice(1, -1))) {
-        throw new Error(`Private origin leak in public catalog: ${field}`);
-      }
-    }
+    for (const field of ["stable_key", "node_id", "title", "url"]) checkField(field, record[field]);
+    const [fullName, number] = record.stable_key.split("#");
+    const url = issueUrl(fullName, number, record.url);
+    if (url !== record.url) checkField("url", url);
   }
 }
 
