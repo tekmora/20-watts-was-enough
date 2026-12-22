@@ -460,15 +460,11 @@ export function assertNoPrivateLeak(publicCatalog, privateRecords) {
   }
 }
 
-function checkPrivateOrigins(publicCatalog, privateCatalog, previous) {
-  const origins = privateCatalog.entries.flatMap((entry) => entry.origins);
-  assertNoPrivateLeak(publicCatalog, origins);
-  const byId = new Map(origins.map((record) => [record.node_id, record]));
-  const moved = previous.filter((record) => {
-    const current = byId.get(record.node_id);
-    return current && (current.stable_key !== record.stable_key || current.url !== record.url);
-  });
-  if (moved.length > 0) assertNoPrivateLeak(publicCatalog, moved);
+function checkPrivateOrigins(publicCatalog, privateCatalog, previous, records) {
+  const privateIds = new Set(privateCatalog.entries.flatMap((entry) => entry.origins.map((record) => record.node_id)));
+  const endsPrivate = (record) => privateIds.has(record.node_id);
+  assertNoPrivateLeak(publicCatalog, previous.filter(endsPrivate));
+  assertNoPrivateLeak(publicCatalog, records.filter(endsPrivate));
 }
 
 function integerOption(value, maximum, field) {
@@ -644,7 +640,7 @@ function normalizeRetained(record, metadata, fresh) {
   const [fullName, number] = fresh ? fresh.stable_key.split("#") : [meta.full_name, oldNumber];
   const visibility = fresh?.visibility ?? (record.visibility === "public" ? meta.visibility : record.visibility);
   const stableKey = `${fullName}#${number}`;
-  const url = stableKey === record.stable_key ? record.url : issueUrl(fullName, number);
+  const url = issueUrl(fullName, number, record.url);
   return { ...record, stable_key: stableKey, visibility, url };
 }
 
@@ -671,11 +667,12 @@ async function normalizeAll(issues, previous, fetchedAt, watermark, options) {
   const missing = retainedNames.filter((_, index) => !freshById.has(previous[index].node_id));
   await loadMetadata(missing, metadata, options);
 
+  const storedNonPublicIds = new Set(previous.filter((record) => record.visibility !== "public").map((record) => record.node_id));
   const records = [];
   for (const record of previous) {
     const copy = freshById.get(record.node_id);
-    // Only the fresh public copy can supply public content, regardless of timestamps.
-    if (record.visibility !== "public" && copy?.visibility === "public") continue;
+    // A non-public history makes every stored copy ineligible for promotion.
+    if (copy?.visibility === "public" && storedNonPublicIds.has(record.node_id)) continue;
     records.push(normalizeRetained(record, metadata, copy));
   }
   return records.concat(fresh);
@@ -845,7 +842,7 @@ export async function runCli(input = {}) {
   const issues = await collectIssues(owners, watermark, options);
   const records = await normalizeAll(issues, previous, fetchedAt, watermark, options);
   const { publicCatalog, privateCatalog } = buildLeads(records);
-  checkPrivateOrigins(publicCatalog, privateCatalog, previous);
+  checkPrivateOrigins(publicCatalog, privateCatalog, previous, records);
   requireCleanLinks(publicCatalog, privateCatalog);
   const publicText = `${JSON.stringify(publicCatalog, null, 2)}\n`;
   const privateText = `${JSON.stringify(privateCatalog, null, 2)}\n`;

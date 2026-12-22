@@ -957,15 +957,25 @@ async function retainedFixture(t) {
   });
   assert.equal((await runCli({ ...options, fetchImpl: seed.fetchImpl })).exitCode, 0);
   const ingest = path.join(options.root, "research/ingest");
+  const publicPath = path.join(ingest, "leads.json");
+  const privatePath = path.join(options.root, ".workingdir/ingest/private-leads.json");
   return {
     hidden,
+    publicPath,
+    privatePath,
     options: { ...options, fetchedAt: "2026-10-15T14:00:00Z" },
     read: async () => ({
-      publicText: await readFile(path.join(ingest, "leads.json"), "utf8"),
-      privateText: await readFile(path.join(options.root, ".workingdir/ingest/private-leads.json"), "utf8"),
+      publicText: await readFile(publicPath, "utf8"),
+      privateText: await readFile(privatePath, "utf8"),
       watermark: await readFile(path.join(ingest, ".watermark"), "utf8"),
     }),
   };
+}
+
+async function changeStoredOrigin(file, changes) {
+  const catalog = JSON.parse(await readFile(file, "utf8"));
+  Object.assign(catalog.entries[0].origins[0], changes);
+  await writeFile(file, JSON.stringify(catalog));
 }
 
 test("public repository metadata alone keeps a retained private issue private without an issue read", async (t) => {
@@ -1008,6 +1018,59 @@ for (const owner of ["cordanaLLM", "newowner"]) {
     assert.deepEqual(await read(), before);
   });
 }
+
+test("a public link to the older of two fresh private copies rejects before writing", async (t) => {
+  const { options, read } = await retainedFixture(t);
+  const before = await read();
+  const older = issue({
+    node_id: "I_TRANSFER", title: "Private transfer", number: 7,
+    repository_url: "https://api.github.com/repos/old/a", html_url: "https://github.com/old/a/issues/7",
+  });
+  const newer = {
+    ...older, number: 9, updated_at: options.fetchedAt,
+    repository_url: "https://api.github.com/repos/new/b", html_url: "https://github.com/new/b/issues/9",
+  };
+  const { fetchImpl } = retainedRequests("private", {
+    "/search/issues": () => searchResponse([issue({ body: older.html_url }), older, newer]),
+    "/repos/old/a": () => response({ full_name: "old/a", visibility: "private" }),
+    "/repos/new/b": () => response({ full_name: "new/b", visibility: "private" }),
+  });
+  await assert.rejects(runCli({ ...options, fetchImpl }), { message: "Private origin leak in public catalog: url" });
+  assert.deepEqual(await read(), before);
+});
+
+test("a public title containing a replaced private title at the same address rejects before writing", async (t) => {
+  const { options, hidden, read } = await retainedFixture(t);
+  const before = await read();
+  const redacted = { ...hidden, title: "Redacted", updated_at: options.fetchedAt };
+  const { fetchImpl } = retainedRequests("private", {
+    "/search/issues": () => searchResponse([issue({ title: `See ${hidden.title}` }), redacted]),
+  });
+  await assert.rejects(runCli({ ...options, fetchImpl }), { message: "Private origin leak in public catalog: title" });
+  assert.deepEqual(await read(), before);
+});
+
+test("unchanged stable keys still repair stale public and private issue URLs", async (t) => {
+  const { options, publicPath, privatePath, hidden, read } = await retainedFixture(t);
+  await changeStoredOrigin(publicPath, { url: "https://github.com/oldowner/a/issues/1" });
+  await changeStoredOrigin(privatePath, { url: "https://github.com/oldowner/hidden/issues/7" });
+  const { fetchImpl } = retainedRequests("private");
+  assert.equal((await runCli({ ...options, fetchImpl })).exitCode, 0);
+  const { publicText, privateText } = await read();
+  assert.equal(JSON.parse(publicText).entries[0].origins[0].url, issue().html_url);
+  assert.equal(JSON.parse(privateText).entries[0].origins[0].url, hidden.html_url);
+});
+
+test("a public link to the repaired private URL rejects before writing", async (t) => {
+  const { options, privatePath, hidden, read } = await retainedFixture(t);
+  await changeStoredOrigin(privatePath, { url: "https://github.com/oldowner/hidden/issues/7" });
+  const before = await read();
+  const { fetchImpl } = retainedRequests("private", {
+    "/search/issues": () => searchResponse([issue({ body: hidden.html_url })]),
+  });
+  await assert.rejects(runCli({ ...options, fetchImpl }), { message: "Private origin leak in public catalog: url" });
+  assert.deepEqual(await read(), before);
+});
 
 test("the stored private URL remains protected when a fresh copy changes only its case", async (t) => {
   const { options, hidden, read } = await retainedFixture(t);
@@ -1073,6 +1136,18 @@ test("an older fresh public copy replaces newer private content without publishi
   assert.deepEqual(copies.map((origin) => origin.title), ["New public title"]);
   assert.deepEqual(copies[0].source_links, emptyLinks);
   for (const value of [hidden.title, hidden.body]) assert.ok(!publicText.includes(value));
+  assert.deepEqual(JSON.parse(privateText).entries, []);
+});
+
+test("a fresh public copy replaces both newer public and private stored copies of one node", async (t) => {
+  const { options, publicPath, hidden, read } = await retainedFixture(t);
+  await changeStoredOrigin(publicPath, { node_id: hidden.node_id, updated_at: "2026-10-15T13:00:00Z" });
+  const fresh = { ...hidden, title: "Fresh public title", body: "", updated_at: watermark };
+  const { fetchImpl } = retainedRequests("public", { "/search/issues": () => searchResponse([fresh]) });
+  assert.equal((await runCli({ ...options, fetchImpl })).exitCode, 0);
+  const { publicText, privateText } = await read();
+  const origins = JSON.parse(publicText).entries.flatMap((entry) => entry.origins);
+  assert.deepEqual(origins.map((origin) => origin.title), [fresh.title]);
   assert.deepEqual(JSON.parse(privateText).entries, []);
 });
 
