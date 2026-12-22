@@ -120,15 +120,14 @@ Treat the named public lead as a hint and check its text before acting.
 
 ## Rolling back
 
-The older ingester can read the catalogs this version writes. Once GitHub
-marks a repository public, the older ingester can copy stored private titles
-and links into the public catalog based on repository metadata alone. It
-does not check what GitHub returns without a token.
+Do not run an ingester that predates the anonymous read, either by hand or on
+a timer. This check fetches public issue text without a token. Once GitHub
+marks a repository public, an older ingester can copy stored private titles
+and links into the public catalog. Restoring earlier catalogs does not prevent
+this.
 
-Before running the older version, restore `research/ingest/leads.json`,
-`.workingdir/ingest/private-leads.json` and `research/ingest/.watermark`
-together from before the first run of this version. Keep
-`research-watch.timer` disabled until all three are restored.
+If this version fails, keep `research-watch.timer` disabled and fix the current
+version.
 
 ## Recovering from refused links
 
