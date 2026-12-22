@@ -253,10 +253,13 @@ func TestWriteDependencyBytesNeverExposesAnEmptyFile(t *testing.T) {
 	const maxStats = 500000
 	var done atomic.Bool
 	var empty, failed, observed atomic.Int64
+	firstStat := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
+		signalReady := sync.OnceFunc(func() { close(firstStat) })
+		defer signalReady()
 		for attempt := 0; attempt < maxStats && !done.Load(); attempt++ {
 			info, err := os.Stat(target)
 			switch {
@@ -269,8 +272,12 @@ func TestWriteDependencyBytesNeverExposesAnEmptyFile(t *testing.T) {
 			default:
 				observed.Add(1)
 			}
+			if attempt == 0 {
+				signalReady()
+			}
 		}
 	}()
+	<-firstStat
 	// The writer stays on the test goroutine because writeDependencyBytes may call t.Fatal.
 	for iteration := 0; iteration < writes; iteration++ {
 		writeDependencyBytes(t, root, relative, []byte(fmt.Sprintf(`{"name":"katex","version":"0.18.%d"}`, iteration)))
