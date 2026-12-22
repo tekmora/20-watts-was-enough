@@ -1131,3 +1131,31 @@ test("git config reads ignore a repository exported by an enclosing git hook", a
     }
   }
 });
+
+for (const [name, error, field] of [
+  ...["stable_key", "url", "title", "node_id"].map((field) => [
+    `reports only the leak field ${field}`,
+    new Error(`Private origin leak in public catalog: ${field} in public lead public/repo#1\nforged private/repo#7`),
+    ` Private origin leak in public catalog: ${field}.`,
+  ]),
+  ["rejects a forged field", new Error("Private origin leak in public catalog: title_extra in public lead public/repo#1"), ""],
+  ["rejects an unknown field", new Error("Private origin leak in public catalog: body in public lead public/repo#1"), ""],
+  ["keeps our own field diagnostic", new Error("Invalid repository redirect"), " Invalid repository redirect."],
+  ["echoes no remote detail", new Error("GitHub read failed secret-org/hidden"), ""],
+  ["echoes no text after a field", new Error("Invalid repository redirect: https://secret-org/hidden"), ""],
+  ["accepts a thrown value without a message", undefined, ""],
+]) {
+  test(`an ingest exception names the ingest step and ${name}`, async (t) => {
+    const fix = await createFixture(t, { runIngest: async () => { throw error; } });
+    const { handler, calls } = mockGraphQLHandler({ remoteLeadsText: null, branchRef: null, openPRs: [] });
+    const result = await main({
+      args: ["--token-file", fix.tokenPath], env: {}, root: fix.root, fetchImpl: handler,
+      runIngest: fix.runIngest, readIdentity: fix.readIdentity, readOrigin: fixtureReadOrigin,
+    });
+    assert.deepEqual(result, {
+      exitCode: 1,
+      message: `Research-watch ingest failed before publication; changes were not published.${field} Check inputs, visibility, request limits and credentials locally.`,
+    });
+    assert.equal(calls.length, 0);
+  });
+}
