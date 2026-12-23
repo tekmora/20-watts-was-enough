@@ -116,6 +116,11 @@ the committed `research/ingest/leads.json` and the public issues labelled
 `research-watch` in repositories owned by the accounts in
 `research/ingest/owners.json`.
 
+If one of these repositories has moved, also check the public
+`research-watch` issues at its new address. The ingester follows the move,
+even to an owner missing from `owners.json`, and a new issue there may not be
+in `leads.json` yet.
+
 On this machine only, compare each candidate with the local private catalog
 at `.workingdir/ingest/private-leads.json` and the private `research-watch`
 issues your token can read. Never paste private issue details elsewhere.
@@ -140,8 +145,10 @@ marks a repository public, an older ingester can copy stored private titles
 and links into the public catalog. Restoring earlier catalogs does not prevent
 this.
 
-If this version fails, disable `research-watch.timer` if it is enabled, and
-leave it disabled while you fix the current version.
+If this version fails, run
+`systemctl --user disable --now research-watch.timer`. This stops the timer
+if it is running and keeps it from starting again. Leave it disabled while
+you fix the current version.
 
 ## Recovering from refused links
 
