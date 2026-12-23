@@ -15,12 +15,12 @@
       "bootstrap": {
         "version": 1,
         "state": "source-bundle",
-        "builderImage": "docker.io/library/golang@sha256:f92b6ef800e499660581efdabdf25d9d817a9d124eaf900924f0504e7e27e12d",
+        "builderImage": "docker.io/library/golang@sha256:eb61c3873c97416fff0116553fff65d67a3549f72e11d9758849a689cdd8b523",
         "baseImage": "mcr.microsoft.com/devcontainers/base@sha256:91eff046d5c12318fc98e59258982b87ba896c467427ed8b5dab5a02107a5db7",
-        "sourceSHA256": "sha256:dfdbc6c640a4542d58daaa04f54d6461425cf7548e333da2834a726552381fa7",
-        "archiveSHA256": "sha256:e966b4ab04a83a830b74af6a0ffc937e634bdcbb7aa45fac652347e610862634",
-        "archiveParts": 6,
-        "dockerfileSHA256": "sha256:af3d7e6c781eb04b60ed7b395fb11257925e1b77e3d226df0784153633fcfaa2"
+        "sourceSHA256": "sha256:cc4ca51d0f409168fc28ff1398036d92fe8ff6d6177ab7af2586678e5b723573",
+        "archiveSHA256": "sha256:e4bb334af03ce1ac000fff7093134c0a90962c7ed2cbbca6e5b3e46547cc41e8",
+        "archiveParts": 8,
+        "dockerfileSHA256": "sha256:426b82b4bc66d07621cc3fcaefaf833474c0833a6a7c71a4ed98997d30ec1d7a"
       }
     },
     "vscode": {
