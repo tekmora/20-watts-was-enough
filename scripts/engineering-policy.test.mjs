@@ -1982,12 +1982,24 @@ test("CI runs the strict-JSON fuzzer with explicit time and process bounds", () 
   laneSteps.unshift(laneFuzz);
   assert.deepEqual(validateCiFuzzingWorkflowObject(fuzzBeforeTests), [laneFinding]);
 
-  const unboundedMinimisation = structuredClone(valid);
-  const fuzz = unboundedMinimisation.jobs["lane-go"].steps.find((step) => (
-    step.name === "Fuzz the untrusted JSON boundary"
-  ));
-  fuzz.run = fuzz.run.replace(" -fuzzminimizetime=5s", "");
-  assert.deepEqual(validateCiFuzzingWorkflowObject(unboundedMinimisation), [laneFinding]);
+  for (const [name, mutate] of [
+    ["missing step env", (step) => { delete step.env; }],
+    ["missing GOFLAGS", (step) => { delete step.env.GOFLAGS; }],
+    ["changed minimisation limit", (step) => { step.env.GOFLAGS = "-fuzzminimizetime=6s -parallel=2"; }],
+    ["changed parallelism", (step) => { step.env.GOFLAGS = "-fuzzminimizetime=5s -parallel=3"; }],
+    ["removed minimisation limit", (step) => { step.env.GOFLAGS = "-parallel=2"; }],
+    ["removed parallelism limit", (step) => { step.env.GOFLAGS = "-fuzzminimizetime=5s"; }],
+    ["extra flag", (step) => { step.env.GOFLAGS += " -v"; }],
+    ["limits back on the command line", (step) => {
+      step.run = step.run.replace("-timeout=2m", `${step.env.GOFLAGS} -timeout=2m`);
+      delete step.env;
+    }],
+    ["changed command", (step) => { step.run = step.run.replace("-timeout=2m", "-timeout=3m"); }],
+  ]) {
+    const broken = structuredClone(valid);
+    mutate(broken.jobs["lane-go"].steps.find((step) => step.name === "Fuzz the untrusted JSON boundary"));
+    assert.deepEqual(validateCiFuzzingWorkflowObject(broken), [laneFinding], name);
+  }
 
   const allowedFailure = structuredClone(valid);
   allowedFailure.jobs["lane-go"].steps.find((step) => (
@@ -5090,18 +5102,12 @@ const engineFileNextDay = "2027-01-10";
 const vendoredSource = "tools/figures/third_party/interfig/upstream/src/svg.ts";
 const plainEntry = (entry, listKey) => ({ ...entry, [listKey]: [...entry[listKey]] });
 
-async function lintRuleIds(today, exceptions = LINT_EXCEPTIONS) {
-  const eslint = new ESLint({
-    cwd: engineFileRoot,
-    overrideConfig: createEslintConfig({ exceptions, today }),
-    overrideConfigFile: true,
-  });
-  const results = await eslint.lintFiles(LINT_EXCEPTIONS.map((entry) => entry.path));
-  return Object.fromEntries(results.map((result) => [
-    path.relative(engineFileRoot, result.filePath).split(path.sep).join("/"),
-    [...new Set(result.messages.map((message) => String(message.ruleId)))].sort(),
-  ]));
-}
+const lintFixture = {
+  path: "tools/figures/example.mjs",
+  expires: engineFileLastDay,
+  reason: "Test a dated rule override",
+  rules: ["no-empty", "no-useless-escape"],
+};
 
 function typeCheckCodes(relativePath) {
   const read = ts.readConfigFile(path.join(engineFileRoot, "tsconfig.json"), ts.sys.readFile);
@@ -5238,11 +5244,9 @@ test("the dated-exception reader rejects malformed entries and duplicate hook jo
 test("engine-file exception lists are well formed and fail closed when they are not", () => {
   assert.deepEqual(engineFileExceptionFindings(LINT_EXCEPTIONS, "rules"), []);
   assert.deepEqual(engineFileExceptionFindings(TYPE_CHECK_EXCEPTIONS, "diagnostics"), []);
-  assert.deepEqual(LINT_EXCEPTIONS.map((entry) => [entry.path, entry.expires, entry.rules.length]), [
-    ["tools/figures/player/loader.js", engineFileLastDay, 1],
-    ["tools/figures/player/player.js", engineFileLastDay, 15],
-  ]);
-  const base = plainEntry(LINT_EXCEPTIONS[1], "rules");
+  assert.deepEqual(LINT_EXCEPTIONS, []);
+  assert.deepEqual(lintExceptionOverrides(), []);
+  const base = lintFixture;
   const label = "engine-file exception 0";
   for (const [name, entries, expected] of [
     ["not a list", { ...base }, ["engine-file exceptions must be an array"]],
@@ -5252,12 +5256,12 @@ test("engine-file exception lists are well formed and fail closed when they are 
     ["a short end day", [{ ...base, expires: "2027-1-9" }], [`${label} has no calendar end day`]],
     ["a day that does not exist", [{ ...base, expires: "2027-02-30" }], [`${label} has no calendar end day`]],
     ["no end day", [{ ...base, expires: undefined }], [`${label} has no calendar end day`]],
-    ["a glob", [{ ...base, path: "tools/figures/dist/*.js" }], [`${label} must name one file by its literal repository path`]],
+    ["a glob", [{ ...base, path: "tools/figures/*.mjs" }], [`${label} must name one file by its literal repository path`]],
     ["a recursive glob", [{ ...base, path: "tools/**" }], [`${label} must name one file by its literal repository path`]],
-    ["a directory", [{ ...base, path: "tools/figures/dist/" }], [`${label} must name one file by its literal repository path`]],
-    ["a relative prefix", [{ ...base, path: "./tools/figures/dist/player.js" }], [`${label} must name one file by its literal repository path`]],
-    ["an alternation", [{ ...base, path: "tools/figures/dist/@(player|x).js" }], [`${label} must name one file by its literal repository path`]],
-    ["a negation", [{ ...base, path: "!tools/figures/dist/player.js" }], [`${label} must name one file by its literal repository path`]],
+    ["a directory", [{ ...base, path: "tools/figures/" }], [`${label} must name one file by its literal repository path`]],
+    ["a relative prefix", [{ ...base, path: "./tools/figures/example.mjs" }], [`${label} must name one file by its literal repository path`]],
+    ["an alternation", [{ ...base, path: "tools/figures/@(example|x).mjs" }], [`${label} must name one file by its literal repository path`]],
+    ["a negation", [{ ...base, path: "!tools/figures/example.mjs" }], [`${label} must name one file by its literal repository path`]],
     ["no rules", [{ ...base, rules: [] }], [`${label} must list its rules as sorted, unique names`]],
     ["a repeated rule", [{ ...base, rules: ["no-empty", "no-empty"] }], [`${label} must list its rules as sorted, unique names`]],
     ["unsorted rules", [{ ...base, rules: ["no-undef", "no-empty"] }], [`${label} must list its rules as sorted, unique names`]],
@@ -5280,63 +5284,51 @@ test("engine-file exceptions apply through their last day and compare calendar d
   }
   assert.equal(currentCalendarDay(new Date("2027-01-09T23:59:59.999Z")), engineFileLastDay);
   assert.equal(currentCalendarDay(new Date("2027-01-10T00:00:00.000Z")), engineFileNextDay);
-  assert.equal(activeExceptions(LINT_EXCEPTIONS, engineFileLastDay).length, 2);
-  assert.deepEqual(activeExceptions(LINT_EXCEPTIONS, engineFileNextDay), []);
-  assert.deepEqual(lintExceptionOverrides(LINT_EXCEPTIONS, engineFileNextDay), []);
-  const overrides = lintExceptionOverrides(LINT_EXCEPTIONS, engineFileLastDay);
-  assert.deepEqual(overrides.map((override) => override.files), LINT_EXCEPTIONS.map((entry) => [entry.path]));
-  assert.deepEqual(overrides.map((override) => Object.keys(override)), Array(2).fill(["files", "rules"]));
-  assert.deepEqual(overrides[0].rules, { "@typescript-eslint/no-unused-expressions": "off" });
-  const mixed = [{ ...plainEntry(LINT_EXCEPTIONS[0], "rules"), expires: "2026-10-10" }, LINT_EXCEPTIONS[1]];
-  assert.deepEqual(lintExceptionOverrides(mixed, "2026-10-11").map((override) => override.files), [
-    ["tools/figures/player/player.js"],
+  const fixtures = [lintFixture];
+  assert.deepEqual(activeExceptions(fixtures, engineFileLastDay), fixtures);
+  assert.deepEqual(activeExceptions(fixtures, engineFileNextDay), []);
+  assert.deepEqual(lintExceptionOverrides(fixtures, engineFileNextDay), []);
+  assert.deepEqual(lintExceptionOverrides(fixtures, engineFileLastDay), [
+    { files: [lintFixture.path], rules: { "no-empty": "off", "no-useless-escape": "off" } },
   ]);
-  assert.equal(createEslintConfig({ today: engineFileLastDay }).length, createEslintConfig({ today: engineFileNextDay }).length + 2);
+  const mixed = [{ ...lintFixture, path: "tools/other.mjs", expires: "2026-10-10" }, lintFixture];
+  assert.deepEqual(lintExceptionOverrides(mixed, "2026-10-11").map((override) => override.files), [
+    [lintFixture.path],
+  ]);
 });
 
-test("the lint exceptions hide exactly the rules their two files trip, and nothing after their last day", async () => {
-  const declared = Object.fromEntries(LINT_EXCEPTIONS.map((entry) => [entry.path, [...entry.rules]]));
-  const clean = Object.fromEntries(LINT_EXCEPTIONS.map((entry) => [entry.path, []]));
-  assert.deepEqual(await lintRuleIds(engineFileLastDay), clean);
-  // Without the entries every declared rule fires and no other one does, so
-  // no entry is unused and none hides a rule it does not name.
-  assert.deepEqual(await lintRuleIds(engineFileNextDay), declared);
-  assert.deepEqual(await lintRuleIds("2026-10-11", []), declared);
-
-  const narrowed = LINT_EXCEPTIONS.map((entry) => plainEntry(entry, "rules"));
-  narrowed[1].rules = narrowed[1].rules.filter((rule) => rule !== "no-undef");
-  assert.deepEqual(await lintRuleIds("2026-10-11", narrowed), {
-    ...clean,
-    "tools/figures/player/player.js": ["no-undef"],
-  });
-});
-
-test("a lint exception covers its own file and no neighbour", async () => {
-  const eslint = new ESLint({
-    cwd: engineFileRoot,
-    overrideConfig: createEslintConfig({ today: "2026-10-11" }),
-    overrideConfigFile: true,
-  });
+test("a dated lint exception covers only its named rules and file through its last day", async () => {
   const source = "export const pattern = /a\\-b/;\nif (pattern) {}\n";
-  for (const [filePath, expected] of [
-    ["tools/figures/player/player.js", []],
-    ["tools/figures/player/player.test.js", ["no-empty", "no-useless-escape"]],
-    ["tools/figures/player/nested/player.js", ["no-empty", "no-useless-escape"]],
-    ["tools/figures/player.js", ["no-empty", "no-useless-escape"]],
-    ["scripts/player.js", ["no-empty", "no-useless-escape"]],
-  ]) {
+  const lint = async (exceptions, today, filePath = lintFixture.path) => {
+    const eslint = new ESLint({
+      cwd: engineFileRoot,
+      overrideConfig: createEslintConfig({ exceptions, today }),
+      overrideConfigFile: true,
+    });
     const [result] = await eslint.lintText(source, { filePath: path.join(engineFileRoot, filePath) });
-    assert.deepEqual(result.messages.map((message) => message.ruleId).sort(), expected, filePath);
+    return result.messages.map((message) => message.ruleId).sort();
+  };
+  assert.deepEqual(await lint(undefined, engineFileLastDay), lintFixture.rules);
+  assert.deepEqual(await lint([lintFixture], engineFileLastDay), []);
+  assert.deepEqual(await lint([lintFixture], engineFileNextDay), lintFixture.rules);
+  assert.deepEqual(await lint([{ ...lintFixture, rules: ["no-empty"] }], engineFileLastDay), ["no-useless-escape"]);
+  for (const neighbour of [
+    "tools/figures/example.test.mjs",
+    "tools/figures/nested/example.mjs",
+    "tools/example.mjs",
+    "scripts/example.mjs",
+  ]) {
+    assert.deepEqual(await lint([lintFixture], engineFileLastDay, neighbour), lintFixture.rules, neighbour);
   }
 });
 
-test("a lint exception is never a whole-file ignore: the lint reads every script under tools", async () => {
+test("ESLint ignores no whole script under tools", async () => {
   const scripts = readdirSync(path.join(engineFileRoot, "tools"), { recursive: true })
     .map((entry) => `tools/${entry.split(path.sep).join("/")}`)
-    .filter((entry) => /\.(?:[cm]?js|tsx?)$/u.test(entry))
+    .filter((entry) => /\.(?:[cm]?[jt]s|[jt]sx)$/u.test(entry))
     .sort();
   const markdownGates = ["tools/markdownlint/no-private-scratch-links.mjs", "tools/markdownlint/verify.mjs"];
-  for (const expected of [...LINT_EXCEPTIONS.map((entry) => entry.path), "tools/figures/checks.mjs", ...markdownGates]) {
+  for (const expected of ["tools/figures/checks.mjs", vendoredSource, ...markdownGates]) {
     assert.ok(scripts.includes(expected), expected);
   }
   const ignored = async (extra) => {

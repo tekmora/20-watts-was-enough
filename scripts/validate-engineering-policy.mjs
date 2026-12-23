@@ -1173,8 +1173,6 @@ export function validateCiFuzzingWorkflowObject(
     "-run '^$'",
     "-fuzz '^FuzzValidate$'",
     "-fuzztime=30s",
-    "-fuzzminimizetime=5s",
-    "-parallel=2",
     "-timeout=2m",
   ].join(" ");
   const findings = [];
@@ -1197,7 +1195,8 @@ function goLaneFuzzFindings(workflow, expectedCommand, relativePath) {
   ));
   const goFuzzIndex = goSteps.findIndex((step) => (
     step?.name === "Fuzz the untrusted JSON boundary"
-    && step?.run?.trim() === expectedCommand
+    && step.run === expectedCommand
+    && step.env?.GOFLAGS === "-fuzzminimizetime=5s -parallel=2"
     && step?.if === undefined
     && continueOnErrorIsDisabled(step)
   ));
