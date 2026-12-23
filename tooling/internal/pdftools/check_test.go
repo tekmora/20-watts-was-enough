@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -351,12 +352,8 @@ func changeRendererBuildxRevision(t *testing.T, path string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body = []byte(strings.Replace(
-		string(body),
-		`"buildx_revision": "360040a78d6113dc84e5d4dcdf0f438e1be7a41f"`,
-		`"buildx_revision": "160040a78d6113dc84e5d4dcdf0f438e1be7a41f"`,
-		1,
-	))
+	body = regexp.MustCompile(`"buildx_revision": "[0-9a-f]{40}"`).
+		ReplaceAll(body, []byte(`"buildx_revision": "`+strings.Repeat("a", 40)+`"`))
 	if err := os.WriteFile(path, body, 0o644); err != nil {
 		t.Fatal(err)
 	}
