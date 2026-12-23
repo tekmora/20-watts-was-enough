@@ -847,7 +847,7 @@ jobs:
             20w-fixture-019:test validate --output /workspace/results/ci-fixture-019
       - name: Install the pinned Trivy scanner
         env:
-          TRIVY_VERSION: 0.76.0
+          TRIVY_VERSION: 0.77.0
           TRIVY_SHA256: e24b1c51293c1b15e4ba8d45bbc7891ba053f90278ec2698f3562c993e145fe7
         run: |
           set -euo pipefail
