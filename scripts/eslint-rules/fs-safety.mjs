@@ -1,7 +1,8 @@
 const checks = new Set(["stat", "lstat", "statSync", "lstatSync", "existsSync", "access", "accessSync"]);
 const uses = new Set([
   "open", "openSync", "readFile", "readFileSync", "writeFile", "writeFileSync",
-  "createReadStream", "createWriteStream", "rm", "unlink", "chmod", "rename", "copyFile", "appendFile",
+  "createReadStream", "createWriteStream", "rm", "rmSync", "unlink", "unlinkSync", "chmod", "chmodSync",
+  "rename", "renameSync", "copyFile", "copyFileSync", "appendFile", "appendFileSync",
 ]);
 
 function callName({ callee }) {
@@ -19,10 +20,13 @@ function pathReferences(sourceCode, path) {
   return sourceCode.scopeManager.globalScope.through.filter((entry) => entry.identifier.name === path.name);
 }
 
-// A declaration without a value or with a literal one cannot throw.
+// A declarator without a value or with a literal one cannot throw.
+function isInertDeclarator({ id, init }) {
+  return id.type === "Identifier" && (!init || init.type === "Literal");
+}
+
 function isInert(statement) {
-  return statement.type === "VariableDeclaration"
-    && statement.declarations.every(({ id, init }) => id.type === "Identifier" && (!init || init.type === "Literal"));
+  return statement.type === "VariableDeclaration" && statement.declarations.every(isInertDeclarator);
 }
 
 function followingTry(call) {
@@ -30,6 +34,8 @@ function followingTry(call) {
   const declarator = initializer.parent;
   if (declarator.type !== "VariableDeclarator" || declarator.init !== initializer) return undefined;
   const declaration = declarator.parent;
+  const later = declaration.declarations.slice(declaration.declarations.indexOf(declarator) + 1);
+  if (!later.every(isInertDeclarator)) return undefined;
   const statements = declaration.parent.type === "SwitchCase" ? declaration.parent.consequent : declaration.parent.body;
   if (!Array.isArray(statements)) return undefined;
   const next = statements.slice(statements.indexOf(declaration) + 1).find((statement) => !isInert(statement));
@@ -64,7 +70,7 @@ const temporaryCleanup = {
     return {
       CallExpression(node) {
         const [path, mode] = node.arguments;
-        if (callName(node) !== "open" || path?.type !== "Identifier" || !privateName.test(path.name)) return;
+        if (!["open", "openSync"].includes(callName(node)) || path?.type !== "Identifier" || !privateName.test(path.name)) return;
         if (mode?.type !== "Literal" || typeof mode.value !== "string" || !mode.value.startsWith("wx")) return;
         if (!hasCleanup(context.sourceCode, node, path)) {
           context.report({ node, messageId: "cleanup", data: { path: path.name } });
@@ -75,11 +81,44 @@ const temporaryCleanup = {
 };
 
 function forcedCleanup(name, options) {
-  if ((name !== "rm" && name !== "unlink") || options?.type !== "ObjectExpression") return false;
+  if (!["rm", "rmSync", "unlink"].includes(name) || options?.type !== "ObjectExpression") return false;
   const force = options.properties.findLast((property) =>
     property.type === "SpreadElement" || property.computed
     || property.key.name === "force" || property.key.value === "force");
   return force?.value?.type === "Literal" && force.value.value === true && !force.computed;
+}
+
+// Children that run only on some paths through their parent.
+const optionalChildren = {
+  IfStatement: ["consequent", "alternate"],
+  ConditionalExpression: ["consequent", "alternate"],
+  LogicalExpression: ["right"],
+  AssignmentPattern: ["right"],
+  WhileStatement: ["body"],
+  ForStatement: ["body", "update"],
+  ForInStatement: ["body"],
+  ForOfStatement: ["body"],
+};
+
+function mayBeSkipped(child, parent, containsUse) {
+  if (parent.type === "TryStatement") {
+    return child === parent.handler || (child === parent.block && (containsUse || parent.handler !== null));
+  }
+  if (parent.type === "AssignmentExpression") return ["||=", "&&=", "??="].includes(parent.operator);
+  // A loop over an empty list assigns nothing, and only one switch case has to run.
+  if (["ForInStatement", "ForOfStatement", "SwitchCase"].includes(parent.type) && !containsUse) return true;
+  return (optionalChildren[parent.type] ?? []).some((key) => parent[key] === child);
+}
+
+// Whether every path to the use passes the write: no optional step up to their common ancestor.
+function writesBefore(write, use) {
+  for (let child = write; child.parent; child = child.parent) {
+    const { parent } = child;
+    const containsUse = parent.range[0] <= use.range[0] && use.range[1] <= parent.range[1];
+    if (mayBeSkipped(child, parent, containsUse)) return false;
+    if (containsUse) return true;
+  }
+  return true;
 }
 
 function checkedBefore(sourceCode, path) {
@@ -90,7 +129,7 @@ function checkedBefore(sourceCode, path) {
     const { identifier } = reference;
     const offset = identifier.range[0];
     if (offset >= path.range[0] || reference.from.variableScope !== owner) continue;
-    if (reference.isWrite()) lastWrite = Math.max(lastWrite, offset);
+    if (reference.isWrite() && writesBefore(identifier, path)) lastWrite = Math.max(lastWrite, offset);
     const call = identifier.parent;
     if (call.type === "CallExpression" && call.arguments[0] === identifier && checks.has(callName(call))) {
       lastCheck = Math.max(lastCheck, offset);

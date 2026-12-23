@@ -35,6 +35,16 @@ tester.run("temporary-cleanup", fsSafety.rules["temporary-cleanup"], {
       let renamed = false, failure;
       try { renamed = await write(handle); } finally { if (!renamed) await rm(tmp); }
     }`,
+    `async function save(tmp) {
+      const handle = await open(tmp, "wx"), mode = 0o600;
+      try { await write(handle, mode); } finally { await rm(tmp); }
+    }`,
+    `async function save(tmp) {
+      try {
+        const handle = await open(tmp, "wx"), bytes = encode(handle);
+        await write(bytes);
+      } finally { await rm(tmp); }
+    }`,
   ],
   invalid: [
     {
@@ -69,12 +79,23 @@ tester.run("temporary-cleanup", fsSafety.rules["temporary-cleanup"], {
       errors: [{ messageId: "cleanup", data: { path: "tmp" } }],
     },
     {
+      code: `async function save(tmp) {
+        const handle = await open(tmp, "wx"), bytes = encode(handle);
+        try { await write(bytes); } finally { await rm(tmp); }
+      }`,
+      errors: [{ messageId: "cleanup", data: { path: "tmp" } }],
+    },
+    {
       code: `function create(scratch) {
         const handle = open(scratch, "wx");
         write(handle);
         try { sync(handle); } finally { remove(scratch); }
       }`,
       errors: [{ messageId: "cleanup", data: { path: "scratch" } }],
+    },
+    {
+      code: 'function create(tmp) { const fd = fs.openSync(tmp, "wx"); write(fd); }',
+      errors: [{ messageId: "cleanup", data: { path: "tmp" } }],
     },
     {
       code: 'function create(tmp) { try {} finally { open(tmp, "wx"); } }',
@@ -101,7 +122,14 @@ tester.run("check-then-use", fsSafety.rules["check-then-use"], {
     'function read(file) { statSync(file); { const file = other; openSync(file); } }',
     'function clean(file) { accessSync(file); rm(file, { recursive: true, force: true }); }',
     'function clean(file) { lstatSync(file); fs.unlink(file, { "force": true }); }',
+    'function clean(file) { existsSync(file); rmSync(file, { force: true }); }',
     'function move(file, dest) { stat(file); rename(dest, file); }',
+    'function read(file) { stat(file); if (replace) { file = other; readFile(file); } }',
+    'function read(file) { stat(file); if ((file = next())) readFile(file); }',
+    'function read(file) { stat(file); try { file = next(); } finally { done(); } readFile(file); }',
+    'function read(file) { stat(file); for (file of files) readFile(file); }',
+    'function read(file) { stat(file); do { file = next(); } while (more()); readFile(file); }',
+    'function read(file) { stat(file); switch (kind) { case 1: file = other; readFile(file); } }',
   ],
   invalid: [
     {
@@ -139,6 +167,35 @@ tester.run("check-then-use", fsSafety.rules["check-then-use"], {
     },
     {
       code: 'function clean(file) { fs.statSync(file); fs.rm(file, { force: true, ...options }); }',
+      errors: [{ messageId: "race" }],
+    },
+    ...["rmSync", "unlinkSync", "chmodSync", "renameSync", "copyFileSync", "appendFileSync"].map((name) => ({
+      code: `function change(file) { if (existsSync(file)) fs.${name}(file, value); }`,
+      errors: [{ messageId: "race" }],
+    })),
+    // The assignment may not run, so the checked path can still reach the use.
+    ...[
+      "if (replace) file = other;",
+      "if (replace) keep(); else file = other;",
+      "replace && (file = other);",
+      "replace ? (file = other) : keep();",
+      "file ??= other;",
+      "while (more()) file = other;",
+      "for (; more(); file = other) keep();",
+      "for (file of files) keep();",
+      "switch (kind) { case 1: file = other; }",
+      "try { file = next(); } catch { keep(); }",
+      "try { keep(); } catch { file = other; }",
+    ].map((step) => ({
+      code: `function read(file) { stat(file); ${step} readFile(file); }`,
+      errors: [{ messageId: "race" }],
+    })),
+    {
+      code: 'function read(file) { stat(file); try { file = next(); } finally { readFile(file); } }',
+      errors: [{ messageId: "race" }],
+    },
+    {
+      code: 'function read(file) { stat(file); if (replace) file = other; else readFile(file); }',
       errors: [{ messageId: "race" }],
     },
   ],
