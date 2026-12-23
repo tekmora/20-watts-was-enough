@@ -250,13 +250,18 @@ func TestWriteDependencyBytesNeverExposesAnEmptyFile(t *testing.T) {
 	writeDependencyBytes(t, root, relative, []byte(`{"name":"katex","version":"0.18.5"}`))
 
 	const writes = 200
-	const maxStats = 500000
+	const overlapEvery = 50
+	const maxStats = 50000000
+	const overlapWait = 30 * time.Second
 	var done atomic.Bool
 	var empty, failed, observed atomic.Int64
+	firstStat := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
+		signalReady := sync.OnceFunc(func() { close(firstStat) })
+		defer signalReady()
 		for attempt := 0; attempt < maxStats && !done.Load(); attempt++ {
 			info, err := os.Stat(target)
 			switch {
@@ -269,19 +274,41 @@ func TestWriteDependencyBytesNeverExposesAnEmptyFile(t *testing.T) {
 			default:
 				observed.Add(1)
 			}
+			if attempt == 0 {
+				signalReady()
+			}
 		}
 	}()
+	// A t.Fatal below must not leave the reader running while the fixture is removed.
+	stopReader := sync.OnceFunc(func() {
+		done.Store(true)
+		wg.Wait()
+	})
+	defer stopReader()
+	<-firstStat
 	// The writer stays on the test goroutine because writeDependencyBytes may call t.Fatal.
 	for iteration := 0; iteration < writes; iteration++ {
 		writeDependencyBytes(t, root, relative, []byte(fmt.Sprintf(`{"name":"katex","version":"0.18.%d"}`, iteration)))
+		if iteration%overlapEvery == 0 && !waitForNewObservation(&observed, overlapWait) {
+			t.Fatalf("reader saw no complete file within %s after write %d", overlapWait, iteration)
+		}
 	}
-	done.Store(true)
-	wg.Wait()
+	stopReader()
 
 	if empty.Load() > 0 || failed.Load() > 0 {
 		t.Fatalf("reader saw %d empty files and %d stat errors", empty.Load(), failed.Load())
 	}
-	if observed.Load() == 0 {
-		t.Fatal("reader never observed the dependency file")
+}
+
+// waitForNewObservation reports whether the counter grows within the limit. Two increments are
+// required because the first may belong to a stat that began before the latest write.
+func waitForNewObservation(observed *atomic.Int64, limit time.Duration) bool {
+	target := observed.Load() + 2
+	// The clock bounds the wait: a short sleep can last many times longer than requested.
+	for deadline := time.Now().Add(limit); time.Now().Before(deadline); time.Sleep(50 * time.Microsecond) {
+		if observed.Load() >= target {
+			return true
+		}
 	}
+	return observed.Load() >= target
 }

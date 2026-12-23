@@ -653,7 +653,7 @@ test("the tracked semantic baseline is closed and records remaining debt", async
     "Experimentimplementationlane",
     "49",
     "COMPLETE WRITTEN",
-    "11",
+    "13",
     "VALIDATED SMOKE HARNESS",
     "0",
     "WORKSTATION-READY",

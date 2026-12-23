@@ -226,6 +226,11 @@ the exact diff; this file records why the project changed.
 
 ### Changed
 
+- The Praetor engine pin moves to `3ce7f7f51`. The API compatibility job
+  now stops after 30 minutes, so its timeout exception is gone. The
+  repository tracks `player.lock.json` instead of the figure player bundle.
+  `tools/markdownlint` now uses `parse5` 8.1.1 (GHSA-wp8c-jm64-5g84).
+
 - The CI, CodeQL, labeler and PR-title workflows now also run when a draft
   pull request is marked ready for review (`ready_for_review`), so a run held
   while the pull request was a draft restarts. The engineering policy refuses
@@ -367,6 +372,12 @@ the exact diff; this file records why the project changed.
   ([Decision 0138](decisions/0138-drop-the-declared-verify-skip.md)).
 
 ### Security
+
+- `es-toolkit` moves from 1.52.0 to 1.54.0 through `mermaid`
+  (GHSA-mc5p-3gj7-h877, HIGH, code injection through template options).
+  The declared range already admits the new version, so only the lock
+  file and the generated third-party notices change. The advisory failed
+  the CI dependency audit on every branch.
 
 - `parse5` moves from 7.3.0 to 8.1.1 through `hast-util-from-html` 2.1.0
   (GHSA-wp8c-jm64-5g84, HIGH, denial of service while parsing HTML).

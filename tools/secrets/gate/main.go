@@ -24,9 +24,12 @@ import (
 )
 
 const (
-	scanTimeout   = 5 * time.Minute
+	scanTimeout   = 12 * time.Minute // full history of every ref; see secretscan.ScanTimeout
 	defaultConfig = ".gitleaks.toml"
-	logOpts       = "--full-history --all -m"
+	// logOpts reads full history and merge commits (#1237). Order
+	// engine-secretscan-foreign-remote-refs-20261025: read only the repository's
+	// own refs (branches, tags, origin); --all walked refs of other remotes.
+	logOpts = "--full-history --branches --tags --remotes=origin -m"
 
 	exitPass       = 0
 	exitIncomplete = 2
@@ -75,6 +78,8 @@ func runGate(args []string, stdout, stderr io.Writer) int {
 	return reportGateResult(result, stdout, stderr)
 }
 
+// loadEnvironmentExceptions reads SECRETS_EXCEPTIONS and refuses any entry with an invalid target or with an expiry
+// its category (the field, or a reason prefix through ResolveCategory) does not allow on today.
 func loadEnvironmentExceptions(today time.Time) ([]Entry, error) {
 	raw := os.Getenv("SECRETS_EXCEPTIONS")
 	if strings.TrimSpace(raw) == "" {
@@ -94,7 +99,7 @@ func loadEnvironmentExceptions(today time.Time) ([]Entry, error) {
 		if prob := ValidateHISS12Target(e.Path, e.RuleID, e.Fingerprint, ""); prob != "" {
 			return nil, fmt.Errorf("entry[%d]: %s", i, prob)
 		}
-		if prob := CategoryExpiryProblem(e.Category, e.Entered, e.Expires, today); prob != "" {
+		if prob := CategoryExpiryProblem(ResolveCategory(e.Category, e.Reason), e.Entered, e.Expires, today); prob != "" {
 			return nil, fmt.Errorf("entry[%d]: %s", i, prob)
 		}
 	}

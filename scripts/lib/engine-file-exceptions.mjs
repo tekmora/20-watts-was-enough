@@ -15,7 +15,6 @@ import { fileURLToPath } from "node:url";
 import { withStableOpenedFileSync } from "./opened-file.mjs";
 import { parseStrictJson } from "./strict-json.mjs";
 
-const BUNDLE_REASON = "minified interfig bundle that the Praetor engine writes and its audit locks byte for byte";
 const FIGURE_BUILD_REASON = "figure build script that the Praetor engine writes and its audit locks byte for byte";
 const VENDOR_REASON = "interfig source that the Praetor engine vendors byte for byte from upstream";
 const CALENDAR_DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/u;
@@ -123,34 +122,13 @@ export const ENGINE_FILE_LAST_DAY = DATED_EXCEPTIONS.engineFiles.expires;
 // (decisions 0095 and 0129); scripts/validate-engineering-policy.mjs reads them.
 export const GENERATED_HOOK_JOB_SKIPS = DATED_EXCEPTIONS.hookJobSkips;
 
-function lintException(filePath, reason, rules) {
-  return Object.freeze({ expires: ENGINE_FILE_LAST_DAY, path: filePath, reason, rules: Object.freeze(rules) });
-}
-
 export const LINT_EXCEPTIONS = Object.freeze([
-  lintException("tools/figures/player/loader.js", BUNDLE_REASON, [
-    "@typescript-eslint/no-unused-expressions",
-  ]),
-  lintException("tools/figures/player/player.js", BUNDLE_REASON, [
-    "@typescript-eslint/no-this-alias",
-    "@typescript-eslint/no-unused-expressions",
-    "getter-return",
-    "no-cond-assign",
-    "no-constant-condition",
-    "no-control-regex",
-    "no-empty",
-    "no-fallthrough",
-    "no-misleading-character-class",
-    "no-prototype-builtins",
-    "no-undef",
-    "no-unreachable",
-    "no-useless-assignment",
-    "no-useless-escape",
-    "valid-typeof",
-  ]),
-  lintException("tools/figures/build.mjs", FIGURE_BUILD_REASON, [
-    "fs-safety/check-then-use",
-  ]),
+  Object.freeze({
+    expires: ENGINE_FILE_LAST_DAY,
+    path: "tools/figures/build.mjs",
+    reason: FIGURE_BUILD_REASON,
+    rules: Object.freeze(["fs-safety/check-then-use"]),
+  }),
 ]);
 
 // svg.ts imports its siblings with a `.ts` suffix, which this repository's

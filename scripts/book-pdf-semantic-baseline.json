@@ -6,9 +6,9 @@
   "artifact": {
     "pdf": "public/downloads/20-watts-was-enough-full-concept-book.pdf",
     "manifest": "public/downloads/book-manifest.json",
-    "pdf_sha256": "1c8ed7d5836e3fee8885ea54040332a092897b86bd2c8762f03cb8cca75fc6f2",
-    "manifest_sha256": "d1c3e7a8fe2fd4e1da2090e115237c1a62252a278a8bf77a3b3ee59ab44dad2f",
-    "size_bytes": 13410836,
+    "pdf_sha256": "da38066a863da17e1222be6a8fa8acb73113b8699f3bb06f60f09269036b4eb1",
+    "manifest_sha256": "9feeffd303528a0b162ff12d0c8e91132b46673964c6f87ca1b7fa2507e38766",
+    "size_bytes": 13409009,
     "pages": 412,
     "page_size_name": "A4",
     "page_size_points": {
@@ -18,7 +18,7 @@
     "pdf_version": "1.4",
     "tagged": true,
     "source_ref": "main",
-    "source_digest": "3354aeeb6a8ca0a3d1edba30299ce1fe322076e34cb01abf61de2c8da763a8a7",
+    "source_digest": "334a20ca47d32e19331805f6cc39f89cf4fa63ab8b764cca68736d7d90756627",
     "version": "0.5.0"
   },
   "tools": {
@@ -40,7 +40,7 @@
       },
       "stdout": {
         "bytes": 627,
-        "sha256": "04aae471e97fc9b6fdb0027b410bc8a866240045428e12795ff6f92d9ab1afbd"
+        "sha256": "b767a4bfe1ad20a534a8d20df7593b1bd1f232af1aed401d99131f37f1c8b7e8"
       }
     },
     "structure": {
@@ -50,8 +50,8 @@
         "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
       },
       "stdout": {
-        "bytes": 1221195,
-        "sha256": "36db8456e4f00aaf6a381f128631e3eac062c438293a852ec7781700193df60c"
+        "bytes": 1221217,
+        "sha256": "cdcad6cb35a48a79af05a0b9980dc3e07bd44148d47a26d68fd34fccca7f5348"
       }
     },
     "structure_text": {
@@ -61,8 +61,8 @@
         "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
       },
       "stdout": {
-        "bytes": 2608606,
-        "sha256": "5d20d7b60edc588238763990b46dd00696cc8ebd8211e2668b54b71a17a06161"
+        "bytes": 2608565,
+        "sha256": "53b38022d900bf7def621f5c14809450c4ee062d2dbc6f51b47abd371003db51"
       }
     },
     "default_text": {
@@ -72,8 +72,8 @@
         "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
       },
       "stdout": {
-        "bytes": 1102839,
-        "sha256": "a75698d39cead1f0c62ca7424b9fb5f1c10f10f9df479e9e1636afbb75f7a156"
+        "bytes": 1102844,
+        "sha256": "34cc71d53086420b86151c651984353629e396084a5730a1ea1737fa76ea6f7a"
       }
     },
     "raw_text": {
@@ -83,8 +83,8 @@
         "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
       },
       "stdout": {
-        "bytes": 1094280,
-        "sha256": "989be2537e292cccbf834a68c326a28715682ec7e8ddbf4ac14c80e8101d19e7"
+        "bytes": 1094287,
+        "sha256": "281111e9151fc48ca4ba4c83268d04aafef08ee17a097b35c0cfe909688bb1c9"
       }
     }
   },
@@ -116,7 +116,7 @@
         "Experimentimplementationlane",
         "49",
         "COMPLETE WRITTEN",
-        "11",
+        "13",
         "VALIDATED SMOKE HARNESS",
         "0",
         "WORKSTATION-READY",
