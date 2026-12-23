@@ -373,6 +373,11 @@ the exact diff; this file records why the project changed.
 
 ### Security
 
+- `wcmatch` moves from 11.2 to 13.0 for the Go read guard
+  (GHSA-5fhc-4v76-7q52, moderate, slow matching of crafted paths against
+  patterns with several `**`). Semgrep still pins 8.x, so the existing
+  override and the lock name the new version together.
+
 - `es-toolkit` moves from 1.52.0 to 1.54.0 through `mermaid`
   (GHSA-mc5p-3gj7-h877, HIGH, code injection through template options).
   The declared range already admits the new version, so only the lock
