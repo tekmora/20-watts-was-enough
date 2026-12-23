@@ -11,6 +11,7 @@ import {
   isCalendarDay,
   TYPE_CHECK_EXCEPTIONS,
 } from "./lib/engine-file-exceptions.mjs";
+import { buildxStepFindings, loadPinAuthority, pinnedAction } from "./lib/pin-authority.mjs";
 import {
   validatePortableOperationsTree,
   validatePortableWorkflowObject,
@@ -42,11 +43,6 @@ const runtimePolicy = Object.freeze({
 const nodeVersionFile = ".node-version";
 
 const sbomGenerator = "generator=docker.io/docker/buildkit-syft-scanner@sha256:ae4f3b554449e7e25548e7d8ccc029d17357348e30c6e3df01b92bc93654d6a9";
-
-const buildxPolicy = Object.freeze({
-  buildkit: "image=moby/buildkit:v0.32.2@sha256:28a898719c18a33f4e8000685287fa36fd0dd9560c6440227d3a732d79bb41d8",
-  version: "v0.39.0",
-});
 
 const releaseMutationGuard = "steps.release-preflight.outputs.release_state != 'published'";
 
@@ -91,34 +87,6 @@ const unpinnedImageDefinitions = [
   "experiments/workstation/Dockerfile.node-artifact",
   "experiments/workstation/fixture-019/Dockerfile",
 ];
-
-const approvedActionPins = new Map([
-  ["actions/attest-build-provenance", "4d101475d8b20a2381f78447822ac1eab6504dd8"],
-  ["actions/attest-sbom", "c604332985a26aa8cf1bdc465b92731239ec6b9e"],
-  ["anchore/sbom-action", "66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c"],
-  ["sigstore/cosign-installer", "6f9f17788090df1f26f669e9d70d6ae9567deba6"],
-  ["actions/cache/restore", "55cc8345863c7cc4c66a329aec7e433d2d1c52a9"],
-  ["actions/cache/save", "55cc8345863c7cc4c66a329aec7e433d2d1c52a9"],
-  ["actions/checkout", "3d3c42e5aac5ba805825da76410c181273ba90b1"],
-  ["actions/configure-pages", "45bfe0192ca1faeb007ade9deae92b16b8254a0d"],
-  ["actions/dependency-review-action", "a1d282b36b6f3519aa1f3fc636f609c47dddb294"],
-  ["actions/deploy-pages", "368f82528645a54fb793d4d04e342629a3f51346"],
-  ["actions/download-artifact", "9000827ccba6bdab643e8b6fd33ac0654aef8333"],
-  ["actions/labeler", "bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13"],
-  ["actions/setup-go", "b7ad1dad31e06c5925ef5d2fc7ad053ef454303e"],
-  ["actions/setup-node", "949feb2413d6458794dcd2491c4babbbce0c15c1"],
-  ["actions/setup-python", "5fda3b95a4ea91299a34e894583c3862153e4b97"],
-  ["actions/upload-artifact", "cf430e030ddbb5b0abf93d22962f4752f3646cd9"],
-  ["actions/upload-pages-artifact", "fc324d3547104276b827a68afc52ff2a11cc49c9"],
-  ["docker/build-push-action", "c3c9e263c25d99ce0380d002d59b67737d91b0dc"],
-  ["docker/login-action", "dbcb813823bdd20940b903addbd779551569679f"],
-  ["docker/metadata-action", "dc802804100637a589fabce1cb79ff13a1411302"],
-  ["docker/setup-buildx-action", "f87e5991a6d7451dcb8d9637bfbc97413f497069"],
-  ["github/codeql-action/analyze", "6f2ac81f5cd81fe351a197ba0b00d91d03cd2aee"],
-  ["github/codeql-action/init", "6f2ac81f5cd81fe351a197ba0b00d91d03cd2aee"],
-  ["github/codeql-action/upload-sarif", "6f2ac81f5cd81fe351a197ba0b00d91d03cd2aee"],
-  ["ossf/scorecard-action", "fa7117db83c52d787ae5a89f350999701505d78e"],
-]);
 
 const requiredFiles = [
   nodeVersionFile,
@@ -190,6 +158,7 @@ const requiredFiles = [
   "renovate.json",
   "requirements-ci.txt",
   "scripts/AGENTS.md",
+  "scripts/approved-action-pins.yml",
   "scripts/audit-code-shape.mjs",
   "scripts/audit-code-shape.test.mjs",
   "scripts/audit-prose-style.mjs",
@@ -368,7 +337,7 @@ function validateWorkflowJob(job, jobName, relativePath) {
   return findings;
 }
 
-function validateWorkflowActionPins(workflow, relativePath) {
+function validateWorkflowActionPins(workflow, relativePath, authority) {
   const findings = [];
   for (const action of collectUses(workflow)) {
     if (action.value.startsWith("./")) {
@@ -383,7 +352,7 @@ function validateWorkflowActionPins(workflow, relativePath) {
     const separator = action.value.lastIndexOf("@");
     const identity = action.value.slice(0, separator);
     const digest = action.value.slice(separator + 1);
-    const approvedDigest = approvedActionPins.get(identity);
+    const approvedDigest = authority.actionPins.get(identity);
     if (approvedDigest === undefined) {
       findings.push(`${relativePath}: ${action.location} uses unapproved external action ${identity}`);
     } else if (digest !== approvedDigest) {
@@ -412,7 +381,11 @@ function validatePullRequestTrigger(workflow, relativePath) {
   return [`${relativePath}: pull_request trigger must list ready_for_review so the merge train can restart a draft-held run`];
 }
 
-export function validateWorkflowObject(workflow, relativePath = "workflow.yml") {
+export function validateWorkflowObject(
+  workflow,
+  relativePath = "workflow.yml",
+  authority = loadPinAuthority(defaultRoot).authority,
+) {
   if (!workflow || typeof workflow !== "object") {
     return [`${relativePath}: workflow root must be a mapping`];
   }
@@ -444,7 +417,8 @@ export function validateWorkflowObject(workflow, relativePath = "workflow.yml") 
     }
   }
 
-  findings.push(...validateWorkflowActionPins(workflow, relativePath));
+  findings.push(...validateWorkflowActionPins(workflow, relativePath, authority));
+  findings.push(...buildxStepFindings(workflow, relativePath, authority));
   findings.push(...validatePortableWorkflowObject(workflow, relativePath));
 
   return findings;
@@ -1046,10 +1020,10 @@ function pagesPublicTransportExecutionStepsAreExact(steps, expectedCommand) {
   );
 }
 
-function pagesPublicTransportReceiptStepIsExact(steps, verifyCommand) {
+function pagesPublicTransportReceiptStepIsExact(steps, verifyCommand, authority) {
   const verifyIndex = steps.findIndex((step) => step?.run?.trim() === verifyCommand);
   const receiptIndex = steps.findIndex((step) => (
-    step?.uses === "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+    step?.uses === pinnedAction(authority, "actions/upload-artifact")
   ));
   const receipt = receiptIndex >= 0 ? steps[receiptIndex] : undefined;
   return (
@@ -1067,6 +1041,7 @@ function pagesPublicTransportReceiptStepIsExact(steps, verifyCommand) {
 export function validatePagesPublicTransportWorkflowObject(
   workflow,
   relativePath = ".github/workflows/github-pages.yml",
+  authority = loadPinAuthority(defaultRoot).authority,
 ) {
   const job = workflow?.jobs?.["verify-public-transport"];
   const steps = job?.steps;
@@ -1083,7 +1058,7 @@ export function validatePagesPublicTransportWorkflowObject(
   if (!pagesPublicTransportExecutionStepsAreExact(steps, expectedCommand)) {
     findings.push(`${relativePath}: Pages must run the exact public-transport command from canonical source with no credential persistence or failure bypass`);
   }
-  if (!pagesPublicTransportReceiptStepIsExact(steps, expectedCommand)) {
+  if (!pagesPublicTransportReceiptStepIsExact(steps, expectedCommand, authority)) {
     findings.push(`${relativePath}: Pages must retain the bounded public-transport observation for exactly 30 days`);
   }
   return findings;
@@ -1368,8 +1343,6 @@ export function validateCiGoRaceAndPlatformWorkflowObject(
 
 const crossPlatformGoTestCommand = "go -C tooling test -count=1 ./...";
 
-const pdfReproducibilitySetupAction ="docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069";
-const pdfReproducibilityBuildKit = "image=moby/buildkit:v0.32.2@sha256:28a898719c18a33f4e8000685287fa36fd0dd9560c6440227d3a732d79bb41d8";
 const privateGoCommandEnvironment = Object.freeze({
   CGO_ENABLED: "0",
   GOOS: "linux",
@@ -1418,7 +1391,6 @@ const pdfRendererCacheRestore = Object.freeze({
   name: "Restore the PDF renderer build cache",
   id: "pdf-renderer-cache",
   if: "needs.impact-plan.outputs.renderer_proof == 'render-pair'",
-  uses: "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
   "timeout-minutes": 10,
   env: { SEGMENT_DOWNLOAD_TIMEOUT_MINS: "2" },
   with: pdfRendererCacheInputs,
@@ -1441,7 +1413,6 @@ const pdfRendererCacheGuard = Object.freeze({
 const pdfRendererCacheSave = Object.freeze({
   name: "Save the verified PDF renderer build cache",
   if: "github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.pdf-renderer-proof.outcome == 'success' && steps.pdf-renderer-cache.outputs.cache-hit != 'true'",
-  uses: "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
   "timeout-minutes": 10,
   with: pdfRendererCacheInputs,
 });
@@ -1458,14 +1429,14 @@ const pdfReproducibilityReleaseCommand = [
   "--receipt build/release-inputs/pdf-renderer-reproducibility.json",
 ].join(" ");
 
-function pdfReproducibilitySetupIsExact(step) {
+function pdfReproducibilitySetupIsExact(step, authority) {
   return step?.name === "Set up the locked PDF Docker Buildx client"
-    && step?.uses === pdfReproducibilitySetupAction
+    && step?.uses === pinnedAction(authority, "docker/setup-buildx-action")
     && step?.if === undefined
     && continueOnErrorIsDisabled(step)
     && Object.keys(step?.with ?? {}).length === 2
-    && step.with.version === buildxPolicy.version
-    && step.with["driver-opts"] === pdfReproducibilityBuildKit;
+    && step.with.version === authority.buildx.version
+    && step.with["driver-opts"] === authority.buildx.buildkit;
 }
 
 function pdfRendererCacheStepIsExact(step, expected) {
@@ -1478,11 +1449,18 @@ function pdfRendererCacheStepIsExact(step, expected) {
   ));
 }
 
-function pdfRendererCacheStepsAreExact(steps, setupIndex, verifyIndex, receiptIndex) {
+function pdfRendererCacheStepsAreExact(steps, indices, authority) {
+  const { setupIndex, verifyIndex, receiptIndex } = indices;
   const locate = (expected) => steps.findIndex((step) => pdfRendererCacheStepIsExact(step, expected));
-  const restore = locate(pdfRendererCacheRestore);
+  const restore = locate({
+    ...pdfRendererCacheRestore,
+    uses: pinnedAction(authority, "actions/cache/restore"),
+  });
   const guard = locate(pdfRendererCacheGuard);
-  const save = locate(pdfRendererCacheSave);
+  const save = locate({
+    ...pdfRendererCacheSave,
+    uses: pinnedAction(authority, "actions/cache/save"),
+  });
   return restore > setupIndex && guard === restore + 1 && verifyIndex === guard + 1
     && save === verifyIndex + 1 && receiptIndex === save + 1
     && steps.filter((step) => step?.id === "pdf-renderer-cache").length === 1
@@ -1502,19 +1480,20 @@ function publishedBookRenderStepIsExact(steps, receiptIndex) {
     && continueOnErrorIsDisabled(step);
 }
 
-function pdfRendererSurroundingStepsAreExact(steps, setupIndex, verifyIndex, receiptIndex) {
-  return pdfRendererCacheStepsAreExact(steps, setupIndex, verifyIndex, receiptIndex)
-    && publishedBookRenderStepIsExact(steps, receiptIndex);
+function pdfRendererSurroundingStepsAreExact(steps, indices, authority) {
+  return pdfRendererCacheStepsAreExact(steps, indices, authority)
+    && publishedBookRenderStepIsExact(steps, indices.receiptIndex);
 }
 
 /**
  * Accepts a CI job object requiring impact-plan dependency, renderer gate condition, 13-minute timeout, read-only contents permission, disabled continue-on-error, and exact ordered proof verification and artifact retention steps.
  * @param {object} job - CI job object to validate.
+ * @param {object} authority - Approved action pins and locked Buildx client.
  * @returns {boolean} True if the job satisfies the exact PDF reproducibility CI boundary.
  */
-function pdfReproducibilityCiJobIsExact(job) {
+function pdfReproducibilityCiJobIsExact(job, authority) {
   const steps = job?.steps ?? [];
-  const setupIndex = steps.findIndex(pdfReproducibilitySetupIsExact);
+  const setupIndex = steps.findIndex((step) => pdfReproducibilitySetupIsExact(step, authority));
   const verifyIndex = steps.findIndex((step) => (
     step?.name === "Verify the selected PDF reproducibility proof"
     && step?.id === "pdf-renderer-proof"
@@ -1538,9 +1517,9 @@ function pdfReproducibilityCiJobIsExact(job) {
     && setupIndex >= 0
     && verifyIndex > setupIndex
     && receiptIndex > verifyIndex
-    && pdfRendererSurroundingStepsAreExact(steps, setupIndex, verifyIndex, receiptIndex)
+    && pdfRendererSurroundingStepsAreExact(steps, { setupIndex, verifyIndex, receiptIndex }, authority)
     && receipt?.if === "${{ always() && !cancelled() }}"
-    && receipt?.uses === "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+    && receipt?.uses === pinnedAction(authority, "actions/upload-artifact")
     && continueOnErrorIsDisabled(receipt)
     && Object.keys(receipt?.with ?? {}).length === 4
     && receipt.with.name === "pdf-renderer-reproducibility"
@@ -1554,9 +1533,14 @@ function pdfReproducibilityCiJobIsExact(job) {
  * Protects the real-Docker regression boundary without placing it in common or fast unit-test lanes.
  * @param {object} workflow - Workflow object to validate.
  * @param {string} relativePath - Relative path of the workflow file being validated.
+ * @param {object} authority - Approved action pins and locked Buildx client.
  * @returns {string[]} Validation failure findings, empty if the workflow satisfies policy.
  */
-export function validatePDFRendererReproducibilityWorkflowObject(workflow, relativePath) {
+export function validatePDFRendererReproducibilityWorkflowObject(
+  workflow,
+  relativePath,
+  authority = loadPinAuthority(defaultRoot).authority,
+) {
   if (relativePath === ".github/workflows/ci.yml") {
     const jobs = workflow?.jobs ?? {};
     const cacheActionCount = Object.values(jobs).flatMap((job) => job?.steps ?? [])
@@ -1570,14 +1554,14 @@ export function validatePDFRendererReproducibilityWorkflowObject(workflow, relat
     return privateGoJobHasNoInheritedEnvironment(workflow, jobs["pdf-renderer-reproducibility"])
       && cacheActionCount === 2
       && !broadJobsContainHeavyProof
-      && pdfReproducibilityCiJobIsExact(jobs["pdf-renderer-reproducibility"])
+      && pdfReproducibilityCiJobIsExact(jobs["pdf-renderer-reproducibility"], authority)
       ? []
       : [`${relativePath}: CI must run the exact selected PDF reproducibility proof only in its renderer-selected gate and retain its receipt plus mismatch bytes`];
   }
   if (relativePath === ".github/workflows/release-build.yml") {
     const job = workflow?.jobs?.release;
     const steps = job?.steps ?? [];
-    const setupIndex = steps.findIndex(pdfReproducibilitySetupIsExact);
+    const setupIndex = steps.findIndex((step) => pdfReproducibilitySetupIsExact(step, authority));
     const nativeIndex = steps.findIndex((step) => (
       step?.name === "Execute the native release binary and materialize the experiment plan"
     ));
@@ -2688,7 +2672,7 @@ function releaseVerificationStepIndices(steps) {
   };
 }
 
-function validateReleasePDFBuilder(steps, indices, relativePath) {
+function validateReleasePDFBuilder(steps, indices, relativePath, authority) {
   const findings = [];
   const setup = findStepByName(steps, "Set up the locked PDF Docker Buildx client");
   const setupPosition = stepPosition(steps, "Set up the locked PDF Docker Buildx client");
@@ -2702,8 +2686,8 @@ function validateReleasePDFBuilder(steps, indices, relativePath) {
     findings,
     actionUses(setup, "docker/setup-buildx-action")
       && propertiesMatch(setup?.with, {
-        version: buildxPolicy.version,
-        "driver-opts": buildxPolicy.buildkit,
+        version: authority.buildx.version,
+        "driver-opts": authority.buildx.buildkit,
       })
       && gatePosition >= 0
       && setupPosition > gatePosition
@@ -3143,6 +3127,7 @@ function validateReleaseAssetProvenance(workflow, relativePath) {
 export function validateReleaseWorkflowObject(
   workflow,
   relativePath = ".github/workflows/release-build.yml",
+  authority = loadPinAuthority(defaultRoot).authority,
 ) {
   const findings = [];
   const releaseRefStep = workflow?.jobs?.release?.steps?.find(
@@ -3156,7 +3141,7 @@ export function validateReleaseWorkflowObject(
   const steps = workflow?.jobs?.release?.steps ?? [];
   findings.push(...validateRequestedReleaseTag(steps, relativePath));
   const indices = releaseVerificationStepIndices(steps);
-  findings.push(...validateReleasePDFBuilder(steps, indices, relativePath));
+  findings.push(...validateReleasePDFBuilder(steps, indices, relativePath, authority));
   findings.push(...validateNativeReleaseBuild(steps, indices, relativePath));
   findings.push(...validateReleasePreparation(steps, indices, relativePath));
   findings.push(...validateReleaseAssetProvenance(workflow, relativePath));
@@ -3223,13 +3208,13 @@ function countOccurrences(value, fragment) {
   return typeof value === "string" ? value.split(fragment).length - 1 : 0;
 }
 
-function validateBuildxSetup(steps, relativePath, findings) {
+function validateBuildxSetup(steps, relativePath, authority, findings) {
   const setup = steps.find((step) => actionUses(step, "docker/setup-buildx-action"));
   recordExpectation(
     findings,
     propertiesMatch(setup?.with, {
-      version: buildxPolicy.version,
-      "driver-opts": buildxPolicy.buildkit,
+      version: authority.buildx.version,
+      "driver-opts": authority.buildx.buildkit,
     }),
     `${relativePath}: Docker Buildx and BuildKit must use the reviewed version and image digest`,
   );
@@ -3578,13 +3563,14 @@ export function validateCiExperimentImageWorkflowObject(
   workflow,
   relativePath = ".github/workflows/ci.yml",
   root = defaultRoot,
+  authority = loadPinAuthority(root).authority,
 ) {
   const findings = [];
   const steps = workflow?.jobs?.["container-smoke"]?.steps;
   if (!Array.isArray(steps)) {
     return [`${relativePath}: container-smoke job must validate the scoped Fixture 007 and Fixture 019 images`];
   }
-  validateBuildxSetup(steps, relativePath, findings);
+  validateBuildxSetup(steps, relativePath, authority, findings);
   validateRegistryRepositoryDerivation(steps, relativePath, findings, "Build the CLRS shakedown specialist image");
   validateCiManifestReleaseImageParity(root, workflow, relativePath, findings);
   validateCiFixture007Image(steps, relativePath, findings);
@@ -4174,6 +4160,7 @@ export function validateReleaseExperimentImageWorkflowObject(
   workflow,
   relativePath = ".github/workflows/release-build.yml",
   root = defaultRoot,
+  authority = loadPinAuthority(root).authority,
 ) {
   const findings = [];
   const releaseJob = workflow?.jobs?.release;
@@ -4186,7 +4173,7 @@ export function validateReleaseExperimentImageWorkflowObject(
     releaseJob.permissions?.packages === "write",
     `${relativePath}: release job needs packages write permission for per-artifact images`,
   );
-  validateBuildxSetup(steps, relativePath, findings);
+  validateBuildxSetup(steps, relativePath, authority, findings);
   validateRegistryRepositoryDerivation(steps, relativePath, findings, "Preflight the remote release without mutation");
   validateReleaseRepositoryIdentityConsumers(steps, relativePath, findings);
   validateManifestReleaseImageParity(root, workflow, relativePath, findings);
@@ -5489,9 +5476,10 @@ function validateReleaseSBOMSteps(steps, relativePath, findings) {
   `${relativePath}: tagged-source SPDX SBOM must bind the final release assets without independent uploads`);
 }
 
-function validateReleaseWorkflowPolicy(workflow, relativePath, lock, findings) {
-  findings.push(...validateReleaseWorkflowObject(workflow, relativePath));
-  findings.push(...validateReleaseExperimentImageWorkflowObject(workflow, relativePath));
+function validateReleaseWorkflowPolicy(workflow, relativePath, authorities, findings) {
+  const { lock, pins } = authorities;
+  findings.push(...validateReleaseWorkflowObject(workflow, relativePath, pins));
+  findings.push(...validateReleaseExperimentImageWorkflowObject(workflow, relativePath, defaultRoot, pins));
   findings.push(...validateScientificRuntimeWorkflowObject(
     workflow,
     lock,
@@ -5506,12 +5494,13 @@ function validateReleaseWorkflowPolicy(workflow, relativePath, lock, findings) {
     (step) => step?.run?.trim() === "npm run check",
     relativePath,
   ));
-  findings.push(...validatePDFRendererReproducibilityWorkflowObject(workflow, relativePath));
+  findings.push(...validatePDFRendererReproducibilityWorkflowObject(workflow, relativePath, pins));
 }
 
-function validateCiWorkflowPolicy(workflow, relativePath, lock, findings) {
+function validateCiWorkflowPolicy(workflow, relativePath, authorities, findings) {
+  const { lock, pins } = authorities;
   findings.push(...validateCiImpactWorkflowObject(workflow, relativePath));
-  findings.push(...validateCiExperimentImageWorkflowObject(workflow, relativePath));
+  findings.push(...validateCiExperimentImageWorkflowObject(workflow, relativePath, defaultRoot, pins));
   findings.push(...validateCiFuzzingWorkflowObject(workflow, relativePath));
   findings.push(...validateCiCodeShapeResetWorkflowObject(workflow, relativePath));
   findings.push(...validateCiNativeReleaseWorkflowObject(workflow, relativePath));
@@ -5537,7 +5526,7 @@ function validateCiWorkflowPolicy(workflow, relativePath, lock, findings) {
   for (const jobName of ["lane-go", "lane-release", "lane-research"]) {
     findings.push(...validateGoRuntimeWorkflowObject(workflow, jobName, relativePath));
   }
-  findings.push(...validatePDFRendererReproducibilityWorkflowObject(workflow, relativePath));
+  findings.push(...validatePDFRendererReproducibilityWorkflowObject(workflow, relativePath, pins));
 }
 
 // Workflows the Praetor engine writes and its audit compares byte for byte, so
@@ -5663,12 +5652,12 @@ export function validateSupersededRunCancellationWorkflowObject(
   return [];
 }
 
-function validateWorkflowPolicy(workflow, relativePath, lock, findings) {
+function validateWorkflowPolicy(workflow, relativePath, authorities, findings) {
   if (engineManagedWorkflowPaths.includes(relativePath)) {
     findings.push(...validateEngineManagedWorkflowObject(workflow, relativePath));
     return;
   }
-  findings.push(...validateWorkflowObject(workflow, relativePath));
+  findings.push(...validateWorkflowObject(workflow, relativePath, authorities.pins));
   if (relativePath === ".github/workflows/soak.yml") {
     findings.push(...validateScheduledSoakWorkflowObject(workflow, relativePath));
   }
@@ -5686,10 +5675,10 @@ function validateWorkflowPolicy(workflow, relativePath, lock, findings) {
   }
   if (relativePath === ".github/workflows/release-build.yml") {
     findings.push(...validateReleaseBuilderWorkflowObject(workflow, relativePath));
-    validateReleaseWorkflowPolicy(workflow, relativePath, lock, findings);
+    validateReleaseWorkflowPolicy(workflow, relativePath, authorities, findings);
   }
   if (relativePath === ".github/workflows/ci.yml") {
-    validateCiWorkflowPolicy(workflow, relativePath, lock, findings);
+    validateCiWorkflowPolicy(workflow, relativePath, authorities, findings);
   }
   if (relativePath === ".github/workflows/github-pages.yml") {
     findings.push(...validateJavaScriptRuntimeWorkflowObject(workflow, "build", relativePath));
@@ -5698,7 +5687,7 @@ function validateWorkflowPolicy(workflow, relativePath, lock, findings) {
       "verify-public-transport",
       relativePath,
     ));
-    findings.push(...validatePagesPublicTransportWorkflowObject(workflow, relativePath));
+    findings.push(...validatePagesPublicTransportWorkflowObject(workflow, relativePath, authorities.pins));
     findings.push(...validatePagesVerifiedRestoreWorkflowObject(workflow, relativePath));
   }
   if (relativePath === ".github/workflows/codeql.yml") {
@@ -5714,7 +5703,8 @@ function validateWorkflowPolicy(workflow, relativePath, lock, findings) {
 }
 
 export function validateWorkflowTree(root, scientificRuntimeLock) {
-  const findings = [];
+  const { authority, findings } = loadPinAuthority(root);
+  const authorities = { lock: scientificRuntimeLock, pins: authority };
   const directory = path.join(root, ".github", "workflows");
   let entries;
   try {
@@ -5731,7 +5721,7 @@ export function validateWorkflowTree(root, scientificRuntimeLock) {
     }
     const workflow = parseYaml(root, relativePath, findings);
     if (workflow) {
-      validateWorkflowPolicy(workflow, relativePath, scientificRuntimeLock, findings);
+      validateWorkflowPolicy(workflow, relativePath, authorities, findings);
     }
   }
   return findings;
