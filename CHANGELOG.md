@@ -217,6 +217,11 @@ the exact diff; this file records why the project changed.
 
 ### Changed
 
+- The update bot now moves every copy of a pin in one pull request: approved
+  action commits with the workflows, and the Trivy version with its checksum.
+  Buildx, Node and Python releases get update pull requests of their own
+  ([Decision 0139](decisions/0139-give-each-pin-one-source-and-let-the-update-bot-move-every-copy.md)).
+
 - The checks now read approved action commits from
   `scripts/approved-action-pins.yml`, and the Buildx and BuildKit values
   from the PDF renderer lock. The policy validator no longer holds copies of

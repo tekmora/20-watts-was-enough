@@ -16,6 +16,11 @@
     "**/__fixtures__/**",
     "tooling/clrs-generator/**"
   ],
+  "github-actions": {
+    "managerFilePatterns": [
+      "/^scripts/approved-action-pins\\.yml$/"
+    ]
+  },
   "customManagers": [
     {
       "customType": "regex",
@@ -30,6 +35,19 @@
       "packageNameTemplate": "docker/buildx",
       "datasourceTemplate": "github-tags",
       "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "The CI job names the Trivy scanner by release tag and archive checksum. The attachments data source returns the checksum of the same asset in the new release, so both lines move together.",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/ci\\.yml$/"
+      ],
+      "matchStrings": [
+        "TRIVY_VERSION: (?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+)\\n          TRIVY_SHA256: (?<currentDigest>[0-9a-f]{64})"
+      ],
+      "autoReplaceStringTemplate": "TRIVY_VERSION: {{{newValue}}}\n          TRIVY_SHA256: {{{newDigest}}}",
+      "depNameTemplate": "aquasecurity/trivy",
+      "datasourceTemplate": "github-release-attachments"
     },
     {
       "currentValueTemplate": "HEAD",
@@ -89,7 +107,7 @@
       ]
     },
     {
-      "description": "The custom manager moves the renderer lock's Buildx version and revision with the workflow inputs. The values derived from the lock still move by hand in the same pull request.",
+      "description": "The custom manager moves the renderer lock's Buildx version and revision with the workflow inputs. The contract digests derived from the lock still move by hand in the same pull request.",
       "matchManagers": [
         "custom.regex"
       ],
@@ -97,7 +115,7 @@
         "buildx"
       ],
       "prBodyNotes": [
-        "This update moves the Buildx version and revision in `tooling/pdf-renderer/lock.json`. Before merge, move the Buildx values and the BuildKit authority digest in `tooling/pdf-tools/contract.json` and `tooling/clrs-generator/image-contract.json`, set the new hash of the second contract in `tooling/internal/clrsfixture/image_test.go`, and re-record the book with `npm run generate:book-pdf` (decision 0115)."
+        "This update moves the Buildx version and revision in `tooling/pdf-renderer/lock.json`. Before merge, move the authority digest in `tooling/pdf-tools/contract.json`, the Buildx values and the BuildKit authority digest in `tooling/clrs-generator/image-contract.json`, set the new hash of the second contract in `tooling/internal/clrsfixture/image_test.go`, and re-record the book with `npm run generate:book-pdf` (decisions 0115 and 0139)."
       ]
     },
     {
@@ -226,6 +244,33 @@
         "tekmora/praetor/**"
       ],
       "enabled": false
+    },
+    {
+      "description": "One branch for every Buildx copy: the workflow inputs and the renderer lock fail the policy check when they move apart.",
+      "matchDepNames": [
+        "buildx"
+      ],
+      "groupName": null
+    },
+    {
+      "description": "A Node or Python release leaves the image batch: its bound copies move by hand, and the unrelated images need not wait for them. Digest refreshes stay in the batch.",
+      "matchPackageNames": [
+        "node",
+        "python",
+        "docker.io/library/node",
+        "docker.io/library/python",
+        "actions/node-versions",
+        "actions/python-versions"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor",
+        "patch"
+      ],
+      "groupName": null,
+      "prBodyNotes": [
+        "This repository binds the runtime version in locks, checks and experiment contracts that the update bot does not move. `npm run validate:policy` fails while they differ, but it does not name every copy that lags. Search the tree for the old version and move the bound copies in this pull request."
+      ]
     }
   ]
 }

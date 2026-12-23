@@ -140,3 +140,4 @@ than silently changing its outcome.
 | [0136](0136-keep-exception-end-days-where-the-deadline-scan-reads-them.md) | Keep exception end days where the deadline scan reads them | accepted; the item 5 end day superseded by [0137](0137-renew-the-declared-verify-skip-to-2026-12-12.md); its declared-verify entry dropped by [0138](0138-drop-the-declared-verify-skip.md) |
 | [0137](0137-renew-the-declared-verify-skip-to-2026-12-12.md) | Renew the declared-verify skip to 2026-12-12 | accepted; item 2 superseded by [0138](0138-drop-the-declared-verify-skip.md) |
 | [0138](0138-drop-the-declared-verify-skip.md) | Drop the declared-verify skip | accepted |
+| [0139](0139-give-each-pin-one-source-and-let-the-update-bot-move-every-copy.md) | Give each pin one source and let the update bot move every copy | accepted |

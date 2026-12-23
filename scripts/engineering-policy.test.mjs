@@ -4764,10 +4764,10 @@ test("the update bot leaves the CLRS generator folder alone and keeps the preset
     "renovate.json: timezone must be Europe/Berlin",
   ]);
   assert.deepEqual(
-    validateRenovateConfigObject({ ...config, packageRules: [{ automerge: true }] }),
+    validateRenovateConfigObject({ ...config, packageRules: [...config.packageRules, { automerge: true }] }),
     ["renovate.json: automerge stays disabled until required CI and repository rules are verified"],
   );
-  assert.equal(validateRenovateConfigObject(null).length, 12);
+  assert.equal(validateRenovateConfigObject(null).length, 17);
 });
 
 test("the update bot updates lock files with the pinned Node and npm", () => {
@@ -4817,24 +4817,24 @@ test("no update group of the bot carries a workflow tool version", () => {
   for (const [caseIndex, change] of refused.entries()) {
     assert.deepEqual(validateRenovateConfigObject(withGroupRule(change)), [finding(groupIndex)], `case ${caseIndex}`);
   }
-  const appended = (rule) => ({ ...config, packageRules: [...config.packageRules, rule] });
-  const last = config.packageRules.length;
+  // In front of the rules that take Buildx and the runtimes out of every group.
+  const inserted = (rule) => ({ ...config, packageRules: config.packageRules.toSpliced(1, 0, rule) });
   for (const matchManagers of [
     undefined, [], "npm", ["github-actions"], ["npm", "github-actions"], ["/.*/"], ["!npm"], ["*"],
     ["custom.regex"], [7],
   ]) {
     assert.deepEqual(
-      validateRenovateConfigObject(appended({ matchManagers, groupName: "planted group" })),
-      [finding(last)],
+      validateRenovateConfigObject(inserted({ matchManagers, groupName: "planted group" })),
+      [finding(1)],
       JSON.stringify(matchManagers),
     );
   }
-  assert.deepEqual(validateRenovateConfigObject(appended({ matchManagers: ["npm"], groupName: "npm tools" })), []);
+  assert.deepEqual(validateRenovateConfigObject(inserted({ matchManagers: ["npm"], groupName: "npm tools" })), []);
   assert.deepEqual(
-    validateRenovateConfigObject(appended({ matchPackageNames: ["*"], matchDepTypes: ["action", "!uses-with"], groupName: "wide" })),
+    validateRenovateConfigObject(inserted({ matchPackageNames: ["*"], matchDepTypes: ["action", "!uses-with"], groupName: "wide" })),
     [],
   );
-  assert.deepEqual(validateRenovateConfigObject(appended({ matchManagers: ["github-actions"], groupName: null })), []);
+  assert.deepEqual(validateRenovateConfigObject(inserted({ matchManagers: ["github-actions"], groupName: null })), []);
   assert.deepEqual(validateRenovateConfigObject({ ...config, groupName: "everything" }), [
     "renovate.json: groupName outside packageRules would group workflow tool versions with every other update",
   ]);

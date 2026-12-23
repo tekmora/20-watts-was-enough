@@ -10,7 +10,8 @@ import { fileURLToPath } from "node:url";
 
 import { parseApprovedActionPins } from "./lib/approved-action-pins.mjs";
 import { ACTION_PINS_PATH, loadPinAuthority, lockedBuildx, pinnedAction, RENDERER_LOCK_PATH } from "./lib/pin-authority.mjs";
-import { validateWorkflowTree } from "./validate-engineering-policy.mjs";
+import { trivyPinFindings } from "./lib/renovate-lockstep.mjs";
+import { validateRenovate, validateRenovateConfigObject, validateWorkflowTree } from "./validate-engineering-policy.mjs";
 
 const repositoryRoot = fileURLToPath(new URL("../", import.meta.url));
 const source = (relativePath) => readFileSync(path.join(repositoryRoot, relativePath), "utf8");
@@ -30,7 +31,7 @@ function plantedRoot(t, changes) {
   const root = mkdtempSync(path.join(tmpdir(), "20w-pin-lockstep-"));
   t.after(() => rmSync(root, { force: true, recursive: true }));
   cpSync(path.join(repositoryRoot, ".github/workflows"), path.join(root, ".github/workflows"), { recursive: true });
-  for (const relativePath of [ACTION_PINS_PATH, RENDERER_LOCK_PATH]) {
+  for (const relativePath of [ACTION_PINS_PATH, RENDERER_LOCK_PATH, "renovate.json"]) {
     mkdirSync(path.dirname(path.join(root, relativePath)), { recursive: true });
     writeFileSync(path.join(root, relativePath), source(relativePath));
   }
@@ -105,11 +106,14 @@ test("a workflow Buildx version or BuildKit image that lags the renderer lock is
 });
 
 test("a renderer lock that moved without the workflows names both workflows", (t) => {
-  const findings = findingsAfter(t, {
-    [RENDERER_LOCK_PATH]: (text) => text.replace(/"buildx_version": "[^"]+"/u, '"buildx_version": "99.0.0"'),
-  });
-  for (const relativePath of [ciPath, releasePath]) {
-    assert.ok(findings.some((finding) => finding.startsWith(`${relativePath}: `)), relativePath);
+  for (const change of [
+    (text) => text.replace(/"buildx_version": "[^"]+"/u, '"buildx_version": "99.0.0"'),
+    (text) => text.replace(/(moby\/buildkit:v[0-9.]+@sha256:)[0-9a-f]{64}/u, `$1${otherImage}`),
+  ]) {
+    const findings = findingsAfter(t, { [RENDERER_LOCK_PATH]: change });
+    for (const relativePath of [ciPath, releasePath]) {
+      assert.ok(findings.some((finding) => finding.startsWith(`${relativePath}: `)), relativePath);
+    }
   }
 });
 
@@ -143,7 +147,7 @@ test("a missing or malformed pin source approves nothing", (t) => {
   assert.match(lockedBuildx("{").findings[0], /invalid JSON/u);
 });
 
-test("the pins file accepts only one line shape", () => {
+test("the pins file accepts only the line shape the update bot moves", () => {
   const line = `  - uses: owner/action@${otherCommit} # v1.2.3`;
   const valid = `# why\napproved_actions:\n${line}\n  - uses: owner/repo/path@${otherCommit} # v4\n`;
   assert.deepEqual(parseApprovedActionPins(valid), {
@@ -173,4 +177,95 @@ test("the pins file accepts only one line shape", () => {
     assert.ok(findings.every((finding) => finding.startsWith(`${ACTION_PINS_PATH}: `)), name);
     assert.equal(pins.size, 0, name);
   }
+});
+
+test("Trivy stays in the shape that moves its version and checksum together", () => {
+  const text = source(ciPath);
+  assert.deepEqual(trivyPinFindings({ [ciPath]: text, "other.yml": "jobs: {}\n" }), []);
+  const [block] = /TRIVY_VERSION: .+\n +TRIVY_SHA256: .+/u.exec(text);
+  const [version, checksum] = block.split("\n");
+  const refused = {
+    "version without its tag prefix": block.replace(": v", ": "),
+    "quoted version": block.replace(/: (v.+)\n/u, ": \"$1\"\n"),
+    "checksum missing": version,
+    "checksum first": `${checksum.trimStart()}\n          ${version}`,
+    "short checksum": block.slice(0, -1),
+    "long checksum": `${block}0`,
+    "text after the checksum": `${block} # v0.1.0`,
+    "a second pair": `${block}\n          ${block}`,
+    "a second version line": `${block}\n          TRIVY_VERSION: v0.1.0`,
+  };
+  for (const [name, planted] of Object.entries(refused)) {
+    const findings = trivyPinFindings({ [ciPath]: text.replace(block, planted) });
+    assert.equal(findings.length, 1, name);
+    assert.ok(findings[0].startsWith(`${ciPath}: Trivy must be pinned once`), name);
+  }
+  assert.equal(trivyPinFindings({ [ciPath]: text, [releasePath]: block }).length, 1);
+});
+
+test("the policy check reads the Trivy lines of the workflows it validates", (t) => {
+  const renovateFindings = (changes) => {
+    const findings = [];
+    validateRenovate(plantedRoot(t, changes), findings);
+    return findings;
+  };
+  assert.deepEqual(renovateFindings({}), []);
+  const findings = renovateFindings({ [ciPath]: (text) => replaceOnce(text, "TRIVY_VERSION: v", "TRIVY_VERSION: ") });
+  assert.equal(findings.length, 1, findings.join("\n"));
+  assert.match(findings[0], /Trivy must be pinned once/u);
+});
+
+test("renovate.json keeps every manager and rule that moves copies together", () => {
+  const config = JSON.parse(source("renovate.json"));
+  assert.deepEqual(validateRenovateConfigObject(config), []);
+  const check = (changed) => validateRenovateConfigObject(changed);
+  const withoutManager = (depName) => ({
+    ...config,
+    customManagers: config.customManagers.filter((manager) => manager.depNameTemplate !== depName),
+  });
+  const ownBranch = config.packageRules.filter((rule) => rule.groupName === null);
+  assert.equal(ownBranch.length, 2);
+  const changeRule = (target, change) => ({
+    ...config,
+    packageRules: config.packageRules.map((rule) => (rule === target ? { ...rule, ...change } : rule)),
+  });
+  const refused = [
+    [{ ...config, "github-actions": undefined }, /github-actions\.managerFilePatterns/u],
+    [{ ...config, "github-actions": { managerFilePatterns: ["/other/"] } }, /github-actions\.managerFilePatterns/u],
+    [withoutManager("aquasecurity/trivy"), /Trivy version and its archive checksum/u],
+    [withoutManager("buildx"), /Buildx client of the PDF renderer lock/u],
+    ...["matchStrings", "packageNameTemplate", "datasourceTemplate", "extractVersionTemplate"].map((key) => [{
+      ...config,
+      customManagers: config.customManagers.map((manager) => (manager.depNameTemplate === "buildx" ? { ...manager, [key]: undefined } : manager)),
+    }, /Buildx client of the PDF renderer lock/u]),
+    ...ownBranch.flatMap((rule) => [
+      [{ ...config, packageRules: config.packageRules.filter((candidate) => candidate !== rule) }, /a branch of its own/u],
+      [changeRule(rule, { groupName: "tools" }), /a branch of its own/u],
+      [changeRule(rule, { matchManagers: ["npm"] }), /a branch of its own/u],
+    ]),
+    [changeRule(ownBranch[1], { matchUpdateTypes: ["major", "minor"] }), /Node and Python runtimes/u],
+  ];
+  for (const [index, [changed, expected]] of refused.entries()) {
+    const findings = check(changed);
+    assert.ok(findings.length > 0, `case ${index}`);
+    assert.match(findings.join("\n"), expected, `case ${index}`);
+  }
+  for (const name of ["buildx", "docker/buildx", "aquasecurity/trivy", ...ownBranch[1].matchPackageNames]) {
+    const disabled = [
+      ...["matchDepNames", "matchPackageNames"].map((key) => ({
+        ...config, packageRules: [...config.packageRules, { [key]: ["other", name], enabled: false }],
+      })),
+      { ...config, ignoreDeps: ["other", name] },
+    ];
+    for (const changed of disabled) {
+      const findings = check(changed);
+      assert.equal(findings.length, 1, name);
+      assert.ok(findings[0].endsWith(` disables the updates of ${name}`), name);
+    }
+  }
+  const regrouped = check({
+    ...config,
+    packageRules: [...config.packageRules, { matchPackageNames: ["*"], groupName: "everything" }],
+  });
+  assert.equal(regrouped.filter((finding) => finding.includes("groups updates after the rule")).length, 2);
 });

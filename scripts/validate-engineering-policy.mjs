@@ -16,6 +16,7 @@ import {
   validatePortableOperationsTree,
   validatePortableWorkflowObject,
 } from "./lib/portable-operations.mjs";
+import { renovateLockstepFindings, trivyPinFindings } from "./lib/renovate-lockstep.mjs";
 import { listRepositoryFiles } from "./lib/repository-inventory.mjs";
 import { validateResearchDisclosure } from "./prepare-release-assets.mjs";
 
@@ -5146,10 +5147,18 @@ export function validateRenovateConfigObject(config, relativePath = "renovate.js
     }
   }
   findings.push(...renovateGroupFindings(config, rules, relativePath));
+  findings.push(...renovateLockstepFindings(config, rules, relativePath));
   return findings;
 }
 
-function validateRenovate(root, findings) {
+function workflowTexts(root) {
+  const directory = ".github/workflows";
+  return Object.fromEntries(fs.readdirSync(path.join(root, directory))
+    .filter((name) => /\.ya?ml$/u.test(name))
+    .map((name) => [`${directory}/${name}`, readText(root, `${directory}/${name}`)]));
+}
+
+export function validateRenovate(root, findings) {
   const relativePath = "renovate.json";
   let config;
   try {
@@ -5159,6 +5168,7 @@ function validateRenovate(root, findings) {
     return;
   }
   findings.push(...validateRenovateConfigObject(config, relativePath));
+  findings.push(...trivyPinFindings(workflowTexts(root)));
 }
 
 function pullRequestTitleTriggerIsExact(trigger) {
