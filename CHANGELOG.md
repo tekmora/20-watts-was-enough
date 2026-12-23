@@ -11,6 +11,8 @@ the exact diff; this file records why the project changed.
   `scripts/eslint-rules/fs-safety.mjs`. `fs-safety/check-then-use`
   refuses a check of a path followed by a use of the same path, the
   shape behind the file-race alerts on four reviewed pull requests.
+  It follows plain variables within one function and allows a forced
+  removal after a check.
   `fs-safety/temporary-cleanup` refuses an exclusive open of a temporary
   file without a `finally` block that names the same path; it does not
   prove the removal. The existing hits are fixed, or carry a line-level
