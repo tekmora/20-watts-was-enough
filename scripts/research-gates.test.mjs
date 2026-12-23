@@ -268,15 +268,21 @@ test("test coverage check accepts the tree and refuses stale or missing reports"
   });
 });
 
-test("plot check accepts the committed plots and refuses a stale or missing plot", async (t) => {
-  await withSandbox(["public/plots"], async (root) => {
+// `npm run validate:plots` checks every committed plot. This test plants defects,
+// so its sandbox declares two plots and does not redraw the others on each run.
+test("plot check accepts committed plots and refuses a stale or missing plot", async (t) => {
+  await withSandbox(["public/plots", "assets/plots"], async (root) => {
+    const specsPath = path.join(root, "assets", "plots", "core-models.json");
+    const ids = new Set(["finite-error-erasure", "repeated-stimulus-skipping-cell"]);
+    const specs = JSON.parse(await readFile(specsPath, "utf8")).filter(({ id }) => ids.has(id));
+    await writeFile(specsPath, JSON.stringify(specs));
     const run = () => runGate(root, path.join(projectRoot, "scripts", "generate-plots.mjs"), ["--check"]);
     const plot = "public/plots/repeated-stimulus-skipping-cell.svg";
 
     await t.test("baseline passes", () => {
       const result = run();
       assert.equal(result.status, 0, result.output);
-      assert.match(result.output, /Validated \d+ plots in public\/plots/u);
+      assert.match(result.output, /Validated 2 plots in public\/plots/u);
     });
     await t.test("an edited plot is refused", () =>
       withPlant(
