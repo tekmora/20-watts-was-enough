@@ -366,8 +366,9 @@ the exact diff; this file records why the project changed.
 
 - `es-toolkit` moves from 1.52.0 to 1.54.0 through `mermaid`
   (GHSA-mc5p-3gj7-h877, HIGH, code injection through template options).
-  Only the lock file changes; the declared range already admits the new
-  version. The advisory failed the CI dependency audit on every branch.
+  The declared range already admits the new version, so only the lock
+  file and the generated third-party notices change. The advisory failed
+  the CI dependency audit on every branch.
 
 - `parse5` moves from 7.3.0 to 8.1.1 through `hast-util-from-html` 2.1.0
   (GHSA-wp8c-jm64-5g84, HIGH, denial of service while parsing HTML).

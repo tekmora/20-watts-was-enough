@@ -53,7 +53,7 @@ Bundled package inventory
 - devlop@1.1.0 — MIT
 - dompurify@3.5.1 — (MPL-2.0 OR Apache-2.0)
 - elkjs@0.9.3 — EPL-2.0
-- es-toolkit@1.52.0 — MIT
+- es-toolkit@1.54.0 — MIT
 - escape-string-regexp@5.0.0 — MIT
 - estree-util-is-identifier-name@3.0.0 — MIT
 - extend@3.0.2 — MIT
@@ -277,7 +277,7 @@ CONDITIONS OF ANY KIND, either express or implied. See the License for the
 specific language governing permissions and limitations under the License.
 
 ================================================================================
-Packages: es-toolkit@1.52.0
+Packages: es-toolkit@1.54.0
 Upstream notice file(s): NOTICE
 SHA-256: 11ee5e3bce9b0a4dde7f73811caf98978e710228d891c3111ad8ef8d7d2a916f
 --------------------------------------------------------------------------------
@@ -908,7 +908,7 @@ SOFTWARE.`;
 fs.writeFileSync(path.join(__dirname, 'LICENSE'), license);
 
 ================================================================================
-Packages: es-toolkit@1.52.0
+Packages: es-toolkit@1.54.0
 Upstream notice file(s): LICENSE
 SHA-256: 51f3674294d988d89dbebd31273baaeb3c697a15482d9699b14d1fded2e132a7
 --------------------------------------------------------------------------------
