@@ -474,8 +474,11 @@ function printExceptedFindings(excepted) {
   }
 }
 
+// `current` lets a caller compare one measured snapshot several times; without
+// it the audit lints the tree itself.
 export async function runCodeShapeAudit({
   root = repositoryRoot,
+  current: measured,
   baselinePath = DEFAULT_BASELINE_PATH,
   baseRevision,
   gitRoot = root,
@@ -483,7 +486,7 @@ export async function runCodeShapeAudit({
   exceptions = CODE_SHAPE_EXCEPTIONS,
   today = currentCalendarDate(),
 } = {}) {
-  const current = await createCurrentSnapshot({ root });
+  const current = measured ?? await createCurrentSnapshot({ root });
   const excepted = exceptedFindings(current, { exceptions, today });
   if (write) {
     const recorded = withoutExceptedFindings(current, excepted);

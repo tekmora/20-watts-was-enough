@@ -233,23 +233,45 @@ test("the declared exceptions are three engine-file groups with one last day", (
   );
 });
 
-test("the live audit fails once the declared exceptions have ended", async () => {
+// Linting the tree takes most of this suite's time, so the live tests share one
+// snapshot, which the default audit measures and returns.
+let liveAudit;
+function liveSnapshot() {
+  liveAudit ??= runCodeShapeAudit();
+  return liveAudit;
+}
+
+test("the tracked repository baseline passes the live ESLint audit", async () => {
+  const snapshot = await liveSnapshot();
+  assert.ok(snapshot.auditedFileCount > 0);
+});
+
+test("a supplied snapshot is compared in place of the live tree", async () => {
+  const current = await liveSnapshot();
+  const planted = {
+    ...current,
+    findings: [finding("complexity", 1, 31, "a/planted.mjs"), ...current.findings],
+  };
   await assert.rejects(
-    () => runCodeShapeAudit({ today: "2027-01-10" }),
+    () => runCodeShapeAudit({ current: planted }),
+    /a\/planted\.mjs · complexity: new group with 1 finding\(s\), worst 31/,
+  );
+});
+
+test("the live audit fails once the declared exceptions have ended", async () => {
+  const current = await liveSnapshot();
+  await assert.rejects(
+    () => runCodeShapeAudit({ current, today: "2027-01-10" }),
     /svg\.ts · max-statements: new group with 1 finding\(s\), worst 61; its exception expired on 2027-01-09/,
   );
 });
 
 test("the live audit fails without the declared exceptions", async () => {
+  const current = await liveSnapshot();
   await assert.rejects(
-    () => runCodeShapeAudit({ exceptions: [] }),
+    () => runCodeShapeAudit({ current, exceptions: [] }),
     /svg\.ts · max-statements: new group with 1 finding\(s\), worst 61\n/,
   );
-});
-
-test("the tracked repository baseline passes the live ESLint audit", async () => {
-  const snapshot = await runCodeShapeAudit();
-  assert.ok(snapshot.auditedFileCount > 0);
 });
 
 // A throwaway repository with one commit per entry in `commits`; an entry is
@@ -313,14 +335,18 @@ test("a base revision whose baseline is stricter rejects the live tree", async (
   const stricter = JSON.parse(trackedBaselineText);
   stricter.findings = stricter.findings.slice(1);
   const [base] = baseRepository(t, [`${JSON.stringify(stricter, null, 2)}\n`]);
+  const current = await liveSnapshot();
   await assert.rejects(
-    () => runCodeShapeAudit({ baseRevision: base.revision, gitRoot: base.root }),
+    () => runCodeShapeAudit({ current, baseRevision: base.revision, gitRoot: base.root }),
     /code-shape regression\(s\):/,
   );
 });
 
 test("the live tree passes against its own tracked baseline as a base revision", async (t) => {
   const [base] = baseRepository(t, [trackedBaselineText]);
-  const snapshot = await runCodeShapeAudit({ baseRevision: base.revision, gitRoot: base.root });
-  assert.ok(snapshot.auditedFileCount > 0);
+  const current = await liveSnapshot();
+  assert.equal(
+    await runCodeShapeAudit({ current, baseRevision: base.revision, gitRoot: base.root }),
+    current,
+  );
 });
