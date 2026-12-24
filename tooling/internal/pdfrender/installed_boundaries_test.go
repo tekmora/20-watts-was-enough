@@ -2,6 +2,7 @@ package pdfrender
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -111,12 +112,13 @@ func TestInstalledDependencyDriftNeverWritesAPassingReproducibilityReceipt(t *te
 
 // isInstalledDependencyDrift accepts every refusal a drifted package.json can
 // produce. The two reproducibility builds run concurrently, so the edit can land
-// while the other build's preflight reads the file (#319).
+// while the other build's preflight reads the file (#319). Windows refuses to
+// open the file while the edit holds it (#642).
 func isInstalledDependencyDrift(err error) bool {
 	if err == nil {
 		return false
 	}
-	for _, refusal := range []string{"metadata changed during rendering", "changed while it was read", "changed before it was opened"} {
+	for _, refusal := range []string{"metadata changed during rendering", "changed while it was read", "changed before it was opened", "being used by another process"} {
 		if strings.Contains(err.Error(), refusal) {
 			return true
 		}
@@ -182,5 +184,28 @@ func TestInstalledDependencyInventoryBoundsPackagesAcrossScopes(t *testing.T) {
 	}
 	if _, err := installedPackagePaths(context.Background(), root); err == nil || !strings.Contains(err.Error(), "4096-package bound") {
 		t.Fatalf("package count bound = %v", err)
+	}
+}
+
+func TestInstalledDependencyDriftRefusals(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		message string
+		want    bool
+	}{
+		"windows-sharing-violation": {`PDF installed dependency preflight: open node_modules/katex/package.json: The process cannot access the file because it is being used by another process.; rerun npm ci --no-audit with the locked toolchain`, true},
+		"changed-during-read":       {"node_modules/katex/package.json changed while it was read", true},
+		"missing-package":           {"PDF installed dependency preflight: open node_modules/katex/package.json: The system cannot find the file specified.", false},
+		"cancelled-only":            {"PDF installed dependency preflight: context canceled", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got := isInstalledDependencyDrift(errors.New(test.message)); got != test.want {
+				t.Fatalf("drift refusal = %t, want %t: %s", got, test.want, test.message)
+			}
+		})
+	}
+	if isInstalledDependencyDrift(nil) {
+		t.Fatal("a missing error counted as a drift refusal")
 	}
 }

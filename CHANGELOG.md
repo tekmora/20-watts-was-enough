@@ -235,6 +235,11 @@ the exact diff; this file records why the project changed.
 
 ### Changed
 
+- The checks now read approved action commits from
+  `scripts/approved-action-pins.yml`, and the Buildx and BuildKit values
+  from the PDF renderer lock. The policy validator no longer holds copies of
+  them.
+
 - The Praetor engine pin moves to `3ce7f7f51`. The API compatibility job
   now stops after 30 minutes, so its timeout exception is gone. The
   repository tracks `player.lock.json` instead of the figure player bundle.

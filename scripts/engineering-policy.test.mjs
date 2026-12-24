@@ -44,6 +44,7 @@ import {
   validatePortableWorkflowObject,
 } from "./lib/portable-operations.mjs";
 
+import { loadPinAuthority, pinnedAction } from "./lib/pin-authority.mjs";
 import {
   engineManagedWorkflowPaths,
   formatFindings,
@@ -112,6 +113,8 @@ import {
   validateWorkflowTree,
 } from "./validate-engineering-policy.mjs";
 
+const pinAuthority = loadPinAuthority(fileURLToPath(new URL("../", import.meta.url))).authority;
+const approved = (identity) => pinnedAction(pinAuthority, identity);
 const workflow = (name) => parse(readFileSync(new URL(`../.github/workflows/${name}.yml`, import.meta.url), "utf8"));
 
 test("every test file is run by a script the test script reaches", () => {
@@ -907,7 +910,7 @@ test("workflow validation bounds deploy-pages jobs above the action timeout", ()
         "runs-on": "ubuntu-26.04",
         "timeout-minutes": timeoutMinutes,
         steps: [{
-          uses: "actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346",
+          uses: approved("actions/deploy-pages"),
           ...(withInput === undefined ? {} : { with: withInput }),
         }],
       },
@@ -951,7 +954,7 @@ test("workflow validation rejects ambient writes, unbounded concurrency, and cre
         "runs-on": "ubuntu-26.04",
         "timeout-minutes": 5,
         steps: [{
-          uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          uses: approved("actions/checkout"),
         }],
       },
     },
@@ -1320,7 +1323,7 @@ test("workflow validation accepts only the reviewed action digests", () => {
       check: {
         "timeout-minutes": 5,
         steps: [{
-          uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          uses: approved("actions/checkout"),
           with: { "persist-credentials": false },
         }],
       },
@@ -1331,7 +1334,7 @@ test("workflow validation accepts only the reviewed action digests", () => {
   const stale = structuredClone(valid);
   stale.jobs.check.steps[0].uses = "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803";
   assert.deepEqual(validateWorkflowObject(stale), [
-    "workflow.yml: root.jobs.check.steps[0].uses must use the approved actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 pin; got actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+    `workflow.yml: root.jobs.check.steps[0].uses must use the approved ${approved("actions/checkout")} pin; got actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803`,
   ]);
 });
 
@@ -1375,7 +1378,7 @@ test("the Go lane installs Semgrep before both its race tests and its read guard
 test("scientific workflows must provision the fixture-locked Python and NumPy runtime", () => {
   const lock = { python_version: "3.15.2", packages: { numpy: "2.5.4" } };
   const validSteps = [
-    { uses: "actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97", with: { "python-version": "3.15.2" } },
+    { uses: approved("actions/setup-python"), with: { "python-version": "3.15.2" } },
     { run: "python -m pip install --disable-pip-version-check --no-deps --require-hashes -r requirements-ci.txt" },
   ];
   assert.deepEqual(validateScientificRuntimeWorkflowObject(
@@ -1427,7 +1430,7 @@ test("the scientific runtime lock is the exact reviewed CPython and NumPy artifa
 test("JavaScript workflows use the exact Node and npm toolchain in order", () => {
   const validSteps = [
     {
-      uses: "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+      uses: approved("actions/setup-node"),
       with: { "node-version-file": ".node-version", cache: "npm" },
     },
     { run: "node scripts/install-locked-npm.mjs" },
@@ -1481,7 +1484,7 @@ test("CI lane jobs enforce the locked Node and Go runtime policies", () => {
 
 test("every job reads the Node version from the one version file", () => {
   const setup = (inputs) => ({
-    uses: "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+    uses: approved("actions/setup-node"),
     with: inputs,
   });
   const jobsWith = (inputs) => ({
@@ -1558,7 +1561,7 @@ test("dependency installation suppresses audit fan-out and one full gate enforce
   preCommandFlagBypass.jobs.node = {
     steps: [
       {
-        uses: "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+        uses: approved("actions/setup-node"),
         with: { "node-version-file": ".node-version", cache: "npm" },
       },
       { run: "node scripts/install-locked-npm.mjs" },

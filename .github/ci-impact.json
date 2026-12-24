@@ -178,6 +178,18 @@
       ]
     },
     {
+      "id": "global-pin-authority",
+      "paths": [
+        "scripts/approved-action-pins.yml",
+        "scripts/lib/approved-action-pins.mjs",
+        "scripts/lib/pin-authority.mjs",
+        "scripts/pin-lockstep.test.mjs"
+      ],
+      "lanes": [
+        "full"
+      ]
+    },
+    {
       "id": "global-subprocess",
       "paths": [
         "tooling/internal/boundedexec/**"
