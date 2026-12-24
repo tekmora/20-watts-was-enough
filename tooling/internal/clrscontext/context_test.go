@@ -363,7 +363,7 @@ func checkedFoundation(t *testing.T, root string) clrsfixture.GeneratorImageFoun
 
 func changeFile(t *testing.T, file string, change func([]byte) []byte) {
 	t.Helper()
-	body, err := os.ReadFile(file)
+	body, err := boundedfile.Read(file, boundedfile.RepositoryFileLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
