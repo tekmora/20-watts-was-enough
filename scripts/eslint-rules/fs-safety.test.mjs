@@ -93,18 +93,16 @@ tester.run("temporary-cleanup", fsSafety.rules["temporary-cleanup"], {
       }`,
       errors: [{ messageId: "cleanup", data: { path: "scratch" } }],
     },
-    {
-      code: 'function create(tmp) { const fd = fs.openSync(tmp, "wx"); write(fd); }',
+    ...[
+      'function create(tmp) { const fd = fs.openSync(tmp, "wx"); write(fd); }',
+      'function save(tmp) { const [fd] = fs.openSync(tmp, "wx"); try { write(fd); } finally { fs.rmSync(tmp); } }',
+      'async function create(tmp) { switch (await open(tmp, "wx")) { default: } }',
+      'function create(tmp) { try {} finally { open(tmp, "wx"); } }',
+      ...["wx+", "xw", "xw+", "ax", "ax+", "xa", "xa+"].map((flag) => `function create(tmp) { return openSync(tmp, "${flag}"); }`),
+    ].map((code) => ({
+      code,
       errors: [{ messageId: "cleanup", data: { path: "tmp" } }],
-    },
-    {
-      code: 'async function create(tmp) { switch (await open(tmp, "wx")) { default: } }',
-      errors: [{ messageId: "cleanup", data: { path: "tmp" } }],
-    },
-    {
-      code: 'function create(tmp) { try {} finally { open(tmp, "wx"); } }',
-      errors: [{ messageId: "cleanup", data: { path: "tmp" } }],
-    },
+    })),
     {
       code: 'function save(outTMP) { try { open(outTMP, "wx"); } finally { unlink(paths.outTMP); } }',
       errors: [{ messageId: "cleanup", data: { path: "outTMP" } }],
@@ -127,6 +125,11 @@ tester.run("check-then-use", fsSafety.rules["check-then-use"], {
     'function clean(file) { accessSync(file); rm(file, { recursive: true, force: true }); }',
     'function clean(file) { lstatSync(file); fs.rm(file, { "force": true }); }',
     'function write(file) { if (ready) existsSync(file); else writeFileSync(file, data); }',
+    'function read(file, probe) { if (probe) return statSync(file); return readFileSync(file); }',
+    'function read(file) { switch (kind) { case 1: stat(file); break; default: readFile(file); } }',
+    'function read(file) { stat(file); file = next(file); readFile(file); }',
+    'function write(file) { for (const part of parts) { appendFile(file, part); stat(file); } }',
+    'function read(files) { for (const file of files) { if (ready) stat(file); else readFile(file); } }',
     'function read(file) { return ready ? existsSync(file) : readFileSync(file); }',
     'function read(file) { switch (readFileSync(file, "utf8")) { default: } }',
     'function clean(file) { existsSync(file); rmSync(file, { force: true }); }',
@@ -156,32 +159,26 @@ tester.run("check-then-use", fsSafety.rules["check-then-use"], {
       }`,
       errors: [{ messageId: "race", line: 4 }],
     },
-    {
-      code: 'function read(file) { if (fs.existsSync(file)) fs.readFileSync(file); }',
-      errors: [{ messageId: "race" }],
-    },
-    {
-      code: 'async function clean(file) { await fsp.access(file); await fsp.rm(file, { force: false }); }',
-      errors: [{ messageId: "race" }],
-    },
-    {
-      code: 'function read(file) { stat(file); run(() => { file = other; }); copyFile(file, dest); }',
-      errors: [{ messageId: "race" }],
-    },
-    {
-      code: 'function write(file) { stat(file); file = next; lstatSync(file); writeFile(file, data); }',
-      errors: [{ messageId: "race" }],
-    },
-    {
-      code: 'function clean(file) { fs.statSync(file); fs.rm(file, { force: true, ...options }); }',
-      errors: [{ messageId: "race" }],
-    },
     ...[
+      "if (fs.existsSync(file)) fs.readFileSync(file);",
+      "await fsp.access(file); await fsp.rm(file, { force: false });",
+      "stat(file); run(() => { file = other; }); copyFile(file, dest);",
+      "stat(file); file = next; lstatSync(file); writeFile(file, data);",
+      "fs.statSync(file); fs.rm(file, { force: true, ...options });",
+      "stat(file); try { file = next(); } finally { readFile(file); }",
+      "stat(file); if (replace) file = other; else readFile(file);",
       "stat(file); switch (readFileSync(file)) { default: }",
+      "readFile(file, statSync(file).size);",
       "if (ready) { stat(file); readFile(file); }",
       "if (existsSync(file)) keep(); else writeFile(file, data);",
       "stat(file); unlink(file, { force: true });",
-    ].map((body) => ({ code: `function change(file) { ${body} }`, errors: [{ messageId: "race" }] })),
+      "stat(file); file = readFile(file);",
+      "stat(file); do { if (done) break; file = other; } while (more()); readFile(file);",
+      "if (probe) { stat(file); if (done) return; } readFile(file);",
+      "stat(file); for (const part of parts) appendFile(file, part);",
+      "while (more()) { if (ready) stat(file); else readFile(file); }",
+      "try { start(); stat(file); return finish(); } catch { unlink(file); }",
+    ].map((body) => ({ code: `async function change(file) { ${body} }`, errors: [{ messageId: "race" }] })),
     ...["rmSync", "unlinkSync", "chmodSync", "renameSync", "copyFileSync", "appendFileSync"].map((name) => ({
       code: `function change(file) { if (existsSync(file)) fs.${name}(file, value); }`,
       errors: [{ messageId: "race" }],
@@ -203,13 +200,5 @@ tester.run("check-then-use", fsSafety.rules["check-then-use"], {
       code: `function read(file) { stat(file); ${step} readFile(file); }`,
       errors: [{ messageId: "race" }],
     })),
-    {
-      code: 'function read(file) { stat(file); try { file = next(); } finally { readFile(file); } }',
-      errors: [{ messageId: "race" }],
-    },
-    {
-      code: 'function read(file) { stat(file); if (replace) file = other; else readFile(file); }',
-      errors: [{ messageId: "race" }],
-    },
   ],
 });

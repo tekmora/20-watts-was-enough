@@ -38,7 +38,8 @@ function followingTry(call) {
   if (declarator.type !== "VariableDeclarator" || declarator.init !== initializer) return undefined;
   const declaration = declarator.parent;
   const later = declaration.declarations.slice(declaration.declarations.indexOf(declarator) + 1);
-  if (!later.every(isInertDeclarator)) return undefined;
+  // A destructuring pattern can throw after the open and before the try.
+  if (declarator.id.type !== "Identifier" || !later.every(isInertDeclarator)) return undefined;
   const statements = declaration.parent.type === "SwitchCase" ? declaration.parent.consequent : declaration.parent.body;
   if (!Array.isArray(statements)) return undefined;
   const next = statements.slice(statements.indexOf(declaration) + 1).find((statement) => !isInert(statement));
@@ -62,6 +63,8 @@ function hasCleanup(sourceCode, call, path) {
 
 // "pending" is left out: fixture 026 keeps its .pending records for manual recovery (PR 602).
 const privateName = /temp|tmp|stag|scratch/i;
+// Every spelling that Node maps to O_EXCL.
+const exclusiveFlag = /^(?:[wa]x|x[wa])\+?$/;
 
 const temporaryCleanup = {
   meta: {
@@ -74,7 +77,7 @@ const temporaryCleanup = {
       CallExpression(node) {
         const [path, mode] = node.arguments;
         if (!["open", "openSync"].includes(callName(node)) || path?.type !== "Identifier" || !privateName.test(path.name)) return;
-        if (mode?.type !== "Literal" || typeof mode.value !== "string" || !mode.value.startsWith("wx")) return;
+        if (mode?.type !== "Literal" || !exclusiveFlag.test(mode.value)) return;
         if (!hasCleanup(context.sourceCode, node, path)) {
           context.report({ node, messageId: "cleanup", data: { path: path.name } });
         }
@@ -91,63 +94,35 @@ function forcedCleanup(name, options) {
   return force?.value?.type === "Literal" && force.value.value === true && !force.computed;
 }
 
-// Children that run only on some paths through their parent.
-const optionalChildren = {
-  IfStatement: ["consequent", "alternate"],
-  ConditionalExpression: ["consequent", "alternate"],
-  LogicalExpression: ["right"],
-  AssignmentPattern: ["right"],
-  WhileStatement: ["body"],
-  ForStatement: ["body", "update"],
-  ForInStatement: ["body"],
-  ForOfStatement: ["body"],
-};
-
-function mayBeSkipped(child, parent, containsUse) {
-  if (parent.type === "TryStatement") {
-    return child === parent.handler || (child === parent.block && (containsUse || parent.handler !== null));
-  }
-  if (parent.type === "AssignmentExpression") return ["||=", "&&=", "??="].includes(parent.operator);
-  // A loop over an empty list assigns nothing, and only one switch case has to run.
-  if (["ForInStatement", "ForOfStatement", "SwitchCase"].includes(parent.type) && !containsUse) return true;
-  return (optionalChildren[parent.type] ?? []).some((key) => parent[key] === child);
-}
-
-// Whether every path to the use passes the write: no optional step up to their common ancestor.
-function writesBefore(write, use) {
-  for (let child = write; child.parent; child = child.parent) {
-    const { parent } = child;
-    const containsUse = parent.range[0] <= use.range[0] && use.range[1] <= parent.range[1];
-    if (mayBeSkipped(child, parent, containsUse)) return false;
-    if (containsUse) return true;
-  }
-  return true;
-}
-
-// The two branches of one condition never both run in one pass, so a check in the first does not lead to a use in the second.
-function inOtherBranch(check, use) {
-  let child = check;
-  while (child.parent && child.parent.range[1] < use.range[1]) child = child.parent;
-  const { parent } = child;
-  return ["IfStatement", "ConditionalExpression"].includes(parent?.type) && parent.consequent === child;
-}
-
-function checkedBefore(sourceCode, path) {
-  const owner = sourceCode.getScope(path).variableScope;
-  let lastCheck = -1;
-  let lastWrite = -1;
-  for (const reference of pathReferences(sourceCode, path)) {
-    const { identifier } = reference;
-    const offset = identifier.range[0];
-    if (offset >= path.range[0] || reference.from.variableScope !== owner) continue;
-    if (reference.isWrite() && writesBefore(identifier, path)) lastWrite = Math.max(lastWrite, offset);
-    const call = identifier.parent;
-    if (call.type === "CallExpression" && call.arguments[0] === identifier && checks.has(callName(call))
-      && !inOtherBranch(call, path)) {
-      lastCheck = Math.max(lastCheck, offset);
+// Apply the events of one segment to the checks that reach it. Report each use that an earlier check reaches.
+function applyEvents(events, reaching, report) {
+  let live = reaching;
+  for (const { kind, binding, node } of events) {
+    if (kind === "use") {
+      if (live.some((check) => check.binding === binding && check.node.range[1] < node.range[1])) report(node);
+    } else {
+      live = live.filter((check) => (kind === "write" ? check.binding !== binding : check.node !== node));
+      if (kind === "check") live.push({ binding, node });
     }
   }
-  return lastCheck > lastWrite;
+  return live;
+}
+
+// Follow the checks along the control flow until no segment gains one. Each round adds a check or is the last.
+function racingUses(segments) {
+  const racing = new Set();
+  const after = new Map();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const [segment, events] of segments) {
+      const reaching = new Map(segment.prevSegments.flatMap((previous) => after.get(previous) ?? []).map((check) => [check.node, check]));
+      const live = applyEvents(events, [...reaching.values()], (node) => racing.add(node));
+      changed ||= live.length > (after.get(segment)?.length ?? 0);
+      after.set(segment, live);
+    }
+  }
+  return racing;
 }
 
 const checkThenUse = {
@@ -159,13 +134,45 @@ const checkThenUse = {
     },
   },
   create(context) {
+    const references = context.sourceCode.scopeManager.scopes.flatMap((scope) => scope.references);
+    // An undeclared global has no Variable object, so its name stands for it.
+    const bindings = new Map(references.map((entry) => [entry.identifier, entry.resolved ?? entry.identifier.name]));
+    const paths = [];
+    function record(event) {
+      const { current, segments } = paths.at(-1);
+      for (const segment of current) segments.get(segment).push(event);
+    }
+    // A write counts once its value is known, so a use inside the value still sees the old path.
+    function recordWrites(value) {
+      for (const { identifier, writeExpr } of references) {
+        if (writeExpr === value) record({ kind: "write", binding: bindings.get(identifier) });
+      }
+    }
     return {
-      CallExpression(node) {
+      onCodePathStart() { paths.push({ current: new Set(), segments: new Map() }); },
+      onCodePathSegmentStart(segment) {
+        paths.at(-1).current.add(segment);
+        paths.at(-1).segments.set(segment, []);
+      },
+      onCodePathSegmentEnd(segment) { paths.at(-1).current.delete(segment); },
+      onCodePathEnd() {
+        for (const node of racingUses(paths.pop().segments)) context.report({ node, messageId: "race" });
+      },
+      // Any statement of the block can throw, so each check in it reaches the handler.
+      CatchClause({ parent: { block } }) {
+        const events = [...paths.at(-1).segments.values()].flat();
+        events.filter(({ kind, node }) => kind === "check" && block.range[0] < node.range[0] && node.range[1] < block.range[1])
+          .forEach(record);
+      },
+      "CallExpression:exit"(node) {
         const name = callName(node);
         const [path, options] = node.arguments;
-        if (!uses.has(name) || path?.type !== "Identifier" || forcedCleanup(name, options)) return;
-        if (checkedBefore(context.sourceCode, path)) context.report({ node, messageId: "race" });
+        if (path?.type !== "Identifier") return;
+        if (checks.has(name)) record({ kind: "check", binding: bindings.get(path), node });
+        if (uses.has(name) && !forcedCleanup(name, options)) record({ kind: "use", binding: bindings.get(path), node });
       },
+      ":matches(AssignmentExpression > .right, VariableDeclarator > .init):exit": recordWrites,
+      ":matches(ForInStatement, ForOfStatement) > .left:exit"({ parent }) { recordWrites(parent.right); },
     };
   },
 };
