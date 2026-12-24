@@ -94,6 +94,19 @@ func TestValidateGeneratorBuilderRejectsMalformedValues(t *testing.T) {
 		"rewrite timestamp":     func(b *GeneratorBuilder) { b.RewriteTimestamp = false },
 		"compatibility version": func(b *GeneratorBuilder) { b.CompatibilityVersion = 0 },
 		"subset digest":         func(b *GeneratorBuilder) { b.AuthoritySubsetSHA256 = "" },
+		"image without a version": func(b *GeneratorBuilder) {
+			b.BuildKitImage = strings.Replace(b.BuildKitImage, b.BuildKitVersion, "", 1)
+			b.BuildKitVersion = ""
+		},
+		"digest without an image": func(b *GeneratorBuilder) {
+			b.BuildKitImage = b.BuildKitImage[len(b.BuildKitImage)-64:]
+		},
+		"negative compatibility": func(b *GeneratorBuilder) { b.CompatibilityVersion = -1 },
+		"upper-case image digest": func(b *GeneratorBuilder) {
+			b.BuildKitImage = b.BuildKitImage[:len(b.BuildKitImage)-64] + strings.Repeat("A", 64)
+		},
+		"upper-case buildx revision": func(b *GeneratorBuilder) { b.BuildxRevision = strings.Repeat("A", 40) },
+		"upper-case subset digest":   func(b *GeneratorBuilder) { b.AuthoritySubsetSHA256 = strings.Repeat("A", 64) },
 	}
 	for name, change := range tests {
 		t.Run(name, func(t *testing.T) {
