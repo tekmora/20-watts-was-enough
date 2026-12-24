@@ -678,8 +678,9 @@ test("release preparation refuses notes that do not separate evidence, plan and 
       "## What this release shows\n\n## Contributors and responsibility",
       /exactly one ## What this release shows/u,
     ],
-    ["](../../research/claims.md)", "](../claims.md)", /may link only to https/u],
-    ["](../../research/claims.md)", "](#plan)", /may link only to https/u],
+    ["](../../research/claims.md)", "](../claims.md)", /only inline links to https/u],
+    ["](../../research/claims.md)", "](#plan)", /only inline links to https/u],
+    ["- No result.\n", "- No [result][r].\n\n[r]: ../claims.md\n", /only inline links to https/u],
   ]) {
     await writeFile(disclosurePath, complete.replace(from, to));
     await assert.rejects(prepareReleaseAssets({

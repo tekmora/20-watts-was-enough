@@ -109,8 +109,9 @@ its own `python-environment.lock.json` and `oci-images.json`:
 | Fixture 007 | `ghcr.io/tekmora/20-watts-was-enough-fixture-007` | Node.js 26.15.0 and the closed Fixture 007 runtime files |
 | Fixture 019 | `ghcr.io/tekmora/20-watts-was-enough-fixture-019` | Node.js 26.15.0, CPython 3.15.2, NumPy 2.5.4 and the closed Fixture 019 runtime files |
 
-Releases v0.3.0 to v0.4.1 were published under the project's former
-organisation. Their images stay at `ghcr.io/cordanallm/20-watts-was-enough-…`, and the
+Earlier images keep the owner they were published under:
+`ghcr.io/cordanallm/20-watts-was-enough-…` for v0.4.0 and v0.4.1, and
+`ghcr.io/lusoris/20-watts-was-enough-…` for v0.3.0. The
 `oci-images.json` of each release names the exact address.
 
 For an admitted release, download its checksum-bound and attested

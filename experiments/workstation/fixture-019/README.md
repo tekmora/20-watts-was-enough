@@ -29,8 +29,9 @@ assignment exactly.
 
 A v0.5.0 or later release whose source contains and passes the release workflow
 publishes the scoped Linux `amd64` image at
-`ghcr.io/tekmora/20-watts-was-enough-fixture-019`. Images of v0.3.0 to v0.4.1
-stay at `ghcr.io/cordanallm/20-watts-was-enough-fixture-019`. The image binds Node.js 26.15.0,
+`ghcr.io/tekmora/20-watts-was-enough-fixture-019`. Earlier
+images keep their [former addresses](../README.md#run-a-released-experiment-image).
+The image binds Node.js 26.15.0,
 CPython 3.15.2 and NumPy 2.5.4 for this fixture only at this source revision;
 an earlier release binds the versions in its own
 `python-environment.lock.json`. The Go packager gives the

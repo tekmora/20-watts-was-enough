@@ -240,8 +240,8 @@ the exact diff; this file records why the project changed.
 ### Changed
 
 - Name the experiment images under `ghcr.io/tekmora`, where the release
-  workflow publishes them. Images up to v0.4.1 stay under
-  `ghcr.io/cordanallm`. `20w experiment release-plan --image-repository`
+  workflow publishes them. Images of v0.4.0 and v0.4.1 stay
+  under `ghcr.io/cordanallm`, those of v0.3.0 under `ghcr.io/lusoris`. `20w experiment release-plan --image-repository`
   refuses a manifest that names another registry path, and both CI and the
   release build run it.
 

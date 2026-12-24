@@ -303,7 +303,8 @@ settings action is needed again, limited to these three package identities:
 - `ghcr.io/tekmora/20-watts-was-enough-fixture-007`
 - `ghcr.io/tekmora/20-watts-was-enough-fixture-019`
 
-Images up to v0.4.1 stay public under `ghcr.io/cordanallm/`.
+Images of v0.4.0 and v0.4.1 stay under `ghcr.io/cordanallm/`, those of v0.3.0
+under `ghcr.io/lusoris/`.
 
 The first run that creates the new packages can therefore stop at this gate.
 Set only these packages to **Public** in GitHub's package settings, then

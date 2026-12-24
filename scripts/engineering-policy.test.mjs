@@ -3853,7 +3853,21 @@ test("release policy binds native binaries and ingests them after the PDF render
     assert.ok(planStep.run.includes(from), reason);
     planStep.run = planStep.run.replace(from, () => to);
     assert.ok(validateReleaseWorkflowObject(uncheckedImageOwner).includes(
-      ".github/workflows/release-build.yml: the release plan must be compared with the image repository the workflow publishes to",
+      ".github/workflows/release-build.yml: the release plan step must be exactly the reviewed script that compares the image names with the repository",
+    ), reason);
+  }
+  for (const [reason, change] of [
+    ["step skipped", (step) => { step.if = "false"; }],
+    ["other shell", (step) => { step.shell = "true {0}"; }],
+    ["step environment", (step) => { step.env = { BASH_ENV: "other" }; }],
+    ["job shell", (step, job) => { job.defaults = { run: { shell: "true {0}" } }; }],
+    ["workflow shell", (step, job, root) => { root.defaults = { run: { shell: "true {0}" } }; }],
+  ]) {
+    const disarmed = structuredClone(valid);
+    const { release } = disarmed.jobs;
+    change(release.steps.find((step) => step.run?.includes("experiment release-plan")), release, disarmed);
+    assert.ok(validateReleaseWorkflowObject(disarmed).includes(
+      ".github/workflows/release-build.yml: the release plan step must be exactly the reviewed script that compares the image names with the repository",
     ), reason);
   }
 
@@ -4342,6 +4356,8 @@ test("CI and release image policy preserve separate tooling and experiment ident
     ["failure ignored", (steps, index) => { steps[index].run += " || true"; }],
     ["failure allowed", (steps, index) => { steps[index]["continue-on-error"] = true; }],
     ["step skipped", (steps, index) => { steps[index].if = "false"; }],
+    ["other shell", (steps, index) => { steps[index].shell = "true {0}"; }],
+    ["other repository", (steps, index) => { steps[index].env = { IMAGE_REPOSITORY: "owner/project" }; }],
     ["before the repository is known", (steps, index) => steps.unshift(...steps.splice(index, 1))],
   ]) {
     const uncheckedNames = structuredClone(ciWorkflow);

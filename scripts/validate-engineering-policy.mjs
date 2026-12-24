@@ -2741,7 +2741,17 @@ function validateNativeReleaseBuild(steps, indices, relativePath) {
   return findings;
 }
 
-function validateReleasePreparation(steps, indices, relativePath) {
+// A plain step has a name and a script and nothing else. A condition, shell,
+// environment, directory or tolerated failure can each disarm the script.
+function isPlainScriptStep(workflow, jobName, step, script) {
+  return typeof step?.run === "string"
+    && step.run.trim() === script
+    && Object.keys(step).every((key) => key === "name" || key === "run")
+    && workflow.defaults === undefined
+    && workflow.jobs[jobName].defaults === undefined;
+}
+
+function validateReleasePreparation(workflow, steps, indices, relativePath) {
   const findings = [];
   const preparationFollowsBinary = indices.prepare >= 0
     && indices.binary >= 0
@@ -2762,8 +2772,8 @@ function validateReleasePreparation(steps, indices, relativePath) {
   )) {
     findings.push(`${relativePath}: the release plan redirect must stay inside the repository release-input directory`);
   }
-  if (indices.execute >= 0 && steps[indices.execute].run.trim() !== releasePlanScript) {
-    findings.push(`${relativePath}: the release plan must be compared with the image repository the workflow publishes to`);
+  if (indices.execute >= 0 && !isPlainScriptStep(workflow, "release", steps[indices.execute], releasePlanScript)) {
+    findings.push(`${relativePath}: the release plan step must be exactly the reviewed script that compares the image names with the repository`);
   }
   return findings;
 }
@@ -3160,7 +3170,7 @@ export function validateReleaseWorkflowObject(
   const indices = releaseVerificationStepIndices(steps);
   findings.push(...validateReleasePDFBuilder(steps, indices, relativePath, authority));
   findings.push(...validateNativeReleaseBuild(steps, indices, relativePath));
-  findings.push(...validateReleasePreparation(steps, indices, relativePath));
+  findings.push(...validateReleasePreparation(workflow, steps, indices, relativePath));
   findings.push(...validateReleaseAssetProvenance(workflow, relativePath));
   return findings;
 }
@@ -3576,13 +3586,12 @@ function validateCiImageRuntimeSteps(steps, relativePath, findings) {
   validateHardenedDockerRuns(smokeSource, 3, relativePath, "Fixture 019", findings);
 }
 
-function validateCiImageNameStep(steps, relativePath, findings) {
+function validateCiImageNameStep(workflow, relativePath, findings) {
+  const { steps } = workflow.jobs["container-smoke"];
   const step = findStepByName(steps, ciImageNameStep.name);
   recordExpectation(
     findings,
-    step?.run?.trim() === ciImageNameStep.run
-      && step.if === undefined
-      && step["continue-on-error"] === undefined
+    isPlainScriptStep(workflow, "container-smoke", step, ciImageNameStep.run)
       && stepPosition(steps, ciImageNameStep.name) > stepPosition(steps, registryRepositoryDerivation.name),
     `${relativePath}: container-smoke must compare the manifest image names with the repository it runs in`,
   );
@@ -3601,7 +3610,7 @@ export function validateCiExperimentImageWorkflowObject(
   }
   validateBuildxSetup(steps, relativePath, authority, findings);
   validateRegistryRepositoryDerivation(steps, relativePath, findings, "Build the CLRS shakedown specialist image");
-  validateCiImageNameStep(steps, relativePath, findings);
+  validateCiImageNameStep(workflow, relativePath, findings);
   validateCiManifestReleaseImageParity(root, workflow, relativePath, findings);
   validateCiFixture007Image(steps, relativePath, findings);
   validateCiFixture019Context(steps, relativePath, findings);
