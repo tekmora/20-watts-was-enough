@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
 import {
   chmod,
   copyFile,
@@ -351,10 +350,16 @@ async function compileWindowsFakePoppler(root, executable) {
 
 async function windowsFakePopplerTools(root, bin, log, behavior) {
   const executable = path.join(root, "fake-poppler.exe");
-  if (!existsSync(executable)) await compileWindowsFakePoppler(root, executable);
   await writeFile(path.join(bin, "fixture.txt"), `${behavior}\n${log}\n`, "utf8");
   for (const name of ["pdfinfo", "pdftotext"]) {
-    await copyFile(executable, path.join(bin, `${name}.exe`));
+    const destination = path.join(bin, `${name}.exe`);
+    try {
+      await copyFile(executable, destination);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      await compileWindowsFakePoppler(root, executable);
+      await copyFile(executable, destination);
+    }
   }
 }
 

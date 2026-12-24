@@ -118,6 +118,7 @@ test("negative: one failing stub exits 1, names it, and later script still ran",
     assert.match(lines.at(-1), /workstation scripts failed: test:workstation:stub-fail/u);
 
     assert.ok(fs.existsSync(summaryFile));
+    // eslint-disable-next-line fs-safety/check-then-use -- This test checks both creation of the step summary and the reported exit status.
     const summary = fs.readFileSync(summaryFile, "utf8");
     assert.match(summary, /`test:workstation:stub-fail` \(exit 42\)/u);
   } finally {
@@ -251,6 +252,25 @@ test("negative: invalid timeout values exit 2 and run nothing", () => {
   }
 });
 
+function readDescendantPid(pidPath) {
+  try {
+    return Number(fs.readFileSync(pidPath, "utf8"));
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    return undefined;
+  }
+}
+
+function stopRecordedDescendant(pidPath) {
+  const pid = readDescendantPid(pidPath);
+  if (!Number.isInteger(pid) || pid <= 1) return;
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch (error) {
+    if (error.code !== "ESRCH") throw error;
+  }
+}
+
 test("negative: a hung script whose descendant ignores SIGTERM is killed and the next script still passes", (t) => {
   const dir = createStubWorkspace({
     "test:workstation:stub-baseline": "node -e 'process.exit(0)'",
@@ -278,24 +298,16 @@ test("negative: a hung script whose descendant ignores SIGTERM is killed and the
     assert.ok(Date.now() - started < HANG_MS, "runner must not wait for the hung script");
     assert.match(output, /workstation script failed: test:workstation:stub-descendant \(exit 124\)/u);
     assert.match(output, /workstation script passed: test:workstation:stub-next/u);
-    assert.ok(fs.existsSync(pidPath), "descendant pid must have been recorded");
-    const descendantPid = Number(fs.readFileSync(pidPath, "utf8"));
+    const descendantPid = readDescendantPid(pidPath);
+    assert.notEqual(descendantPid, undefined, "descendant pid must have been recorded");
     assert.ok(Number.isInteger(descendantPid) && descendantPid > 1, "descendant pid must be an integer above 1");
     assert.throws(() => process.kill(descendantPid, 0), { code: "ESRCH" });
   } finally {
-    if (fs.existsSync(pidPath)) {
-      try {
-        const descendantPid = Number(fs.readFileSync(pidPath, "utf8"));
-        if (Number.isInteger(descendantPid) && descendantPid > 1) {
-          process.kill(descendantPid, "SIGKILL");
-        }
-      } catch (cleanupError) {
-        if (cleanupError?.code !== "ESRCH") {
-          process.stderr.write(`cleanup failed: ${cleanupError?.message}\n`);
-        }
-      }
+    try {
+      stopRecordedDescendant(pidPath);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
-    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 

@@ -28,23 +28,27 @@ func TestMain(testingMain *testing.M) {
 		os.Exit(0)
 	}
 	if len(os.Args) == 3 && os.Args[1] == "workstation-grandchild" {
-		time.Sleep(400 * time.Millisecond)
-		if err := os.WriteFile(os.Args[2], []byte("survived\n"), 0o600); err != nil {
+		dir := os.Args[2]
+		if err := os.WriteFile(filepath.Join(dir, "grandchild.ready"), []byte("ready\n"), 0o600); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(20)
 		}
-		os.Exit(0)
-	}
-	if len(os.Args) == 3 && os.Args[1] == "workstation-orphan-grandchild" {
-		// A race-instrumented parent sleeps for about one second during exit.
-		// Keep this descendant alive beyond that delay so post-wait cleanup,
-		// rather than the helper's natural exit, determines the outcome.
-		time.Sleep(2 * time.Second)
-		if err := os.WriteFile(os.Args[2], []byte("survived\n"), 0o600); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(25)
+		const maxPolls = 6000 // 30 s at 5 ms per poll
+		for poll := 0; poll < maxPolls; poll++ {
+			if _, err := os.Lstat(filepath.Join(dir, "grandchild.release")); err == nil {
+				if err := os.WriteFile(filepath.Join(dir, "grandchild.survived"), []byte("survived\n"), 0o600); err != nil {
+					fmt.Fprintln(os.Stderr, err)
+					os.Exit(20)
+				}
+				os.Exit(0)
+			} else if !os.IsNotExist(err) {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(20)
+			}
+			time.Sleep(5 * time.Millisecond)
 		}
-		os.Exit(0)
+		fmt.Fprintln(os.Stderr, "grandchild was not released within 30 s")
+		os.Exit(1)
 	}
 	if len(os.Args) >= 2 && os.Args[1] == "--user" {
 		runMockSystemdRun(os.Args[1:])
@@ -63,7 +67,7 @@ func runHelper(script string) {
 		grandchild := exec.Command(
 			os.Args[0],
 			"workstation-grandchild",
-			filepath.Join(".", "grandchild.survived"),
+			".",
 		)
 		grandchild.Stdout = os.Stdout
 		grandchild.Stderr = os.Stderr
@@ -71,16 +75,12 @@ func runHelper(script string) {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(21)
 		}
-		if err := os.WriteFile("grandchild.ready", []byte("ready\n"), 0o600); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(22)
-		}
 		time.Sleep(time.Hour)
 	case strings.Contains(script, "orphan"):
 		grandchild := exec.Command(
 			os.Args[0],
-			"workstation-orphan-grandchild",
-			filepath.Join(".", "grandchild.survived"),
+			"workstation-grandchild",
+			".",
 		)
 		grandchild.Stdout = os.Stdout
 		grandchild.Stderr = os.Stderr
@@ -88,7 +88,18 @@ func runHelper(script string) {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(24)
 		}
-		return
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, err := os.Lstat("grandchild.ready"); err == nil {
+				return
+			} else if !os.IsNotExist(err) {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(24)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		fmt.Fprintln(os.Stderr, "grandchild did not signal ready within 5 s")
+		os.Exit(24)
 	case strings.Contains(script, "environment"):
 		fmt.Printf(
 			"secret=%q node_options=%q path=%q\n",
@@ -550,10 +561,7 @@ func TestRunSuiteCancellationTerminatesTheDescendantProcessTree(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("process-tree cancellation did not return")
 	}
-	time.Sleep(800 * time.Millisecond)
-	if _, err := os.Lstat(filepath.Join(root, "grandchild.survived")); !os.IsNotExist(err) {
-		t.Fatalf("cancelled descendant survived: %v", err)
-	}
+	requireNoSurvivor(t, root)
 }
 
 func TestRunSuiteCleansDescendantsAfterTheirParentExitsFirst(t *testing.T) {
@@ -567,10 +575,8 @@ func TestRunSuiteCleansDescendantsAfterTheirParentExitsFirst(t *testing.T) {
 	if err == nil || !strings.Contains(summary.String(), "FAIL orphan") {
 		t.Fatalf("runSuite() error/summary = %v/%q, want leaked-pipe failure", err, summary.String())
 	}
-	time.Sleep(2200 * time.Millisecond)
-	if _, err := os.Lstat(filepath.Join(root, "grandchild.survived")); !os.IsNotExist(err) {
-		t.Fatalf("parent-exit descendant survived cleanup: %v", err)
-	}
+	waitForPath(t, filepath.Join(root, "grandchild.ready"))
+	requireNoSurvivor(t, root)
 }
 
 func TestRunSuiteBoundsCombinedOutputAndFailsTheJob(t *testing.T) {
@@ -785,6 +791,17 @@ func waitForPath(t *testing.T, path string) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatalf("did not observe %s", path)
+}
+
+func requireNoSurvivor(t *testing.T, root string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(root, "grandchild.release"), []byte("release\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(800 * time.Millisecond)
+	if _, err := os.Lstat(filepath.Join(root, "grandchild.survived")); !os.IsNotExist(err) {
+		t.Fatalf("descendant survived: %v", err)
+	}
 }
 
 func markerCount(t *testing.T, root string) int {

@@ -305,6 +305,7 @@ process.stdout.write("ready\\n");`,
     if (!exited) {
       await stopProcess(browserProcess, { terminationGraceMs: 50, forcedExitWaitMs: 2_000 });
     }
+    // eslint-disable-next-line fs-safety/check-then-use -- The absence assertion tests shutdown and profileRemovalOptions forces cleanup even if it fails.
     await rm(profile, profileRemovalOptions);
   }
 });
