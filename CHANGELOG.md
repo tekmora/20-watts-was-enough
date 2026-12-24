@@ -12,10 +12,12 @@ the exact diff; this file records why the project changed.
   refuses a check of a path followed by a use of the same path, the
   shape behind the file-race alerts on four reviewed pull requests.
   It follows plain variables within one function and allows a forced
-  removal after a check.
-  `fs-safety/temporary-cleanup` refuses an exclusive open of a temporary
-  file without a `finally` block that names the same path; it does not
-  prove the removal. The existing hits are fixed, or carry a line-level
+  `rm` after a check.
+  `fs-safety/temporary-cleanup` covers `open` and `openSync` with a
+  literal `wx` mode on a plain variable named like a temporary file. It
+  refuses the call without a `finally` block that names the same path;
+  it does not prove the removal. `writeFile` with a `wx` flag is not
+  covered. The existing hits are fixed, or carry a line-level
   reason where the check is the purpose. The engine-written
   `tools/figures/build.mjs` has a dated exception.
 

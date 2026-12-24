@@ -98,6 +98,10 @@ tester.run("temporary-cleanup", fsSafety.rules["temporary-cleanup"], {
       errors: [{ messageId: "cleanup", data: { path: "tmp" } }],
     },
     {
+      code: 'async function create(tmp) { switch (await open(tmp, "wx")) { default: } }',
+      errors: [{ messageId: "cleanup", data: { path: "tmp" } }],
+    },
+    {
       code: 'function create(tmp) { try {} finally { open(tmp, "wx"); } }',
       errors: [{ messageId: "cleanup", data: { path: "tmp" } }],
     },
@@ -121,7 +125,10 @@ tester.run("check-then-use", fsSafety.rules["check-then-use"], {
     'function read(file) { run(() => stat(file)); open(file, "r"); }',
     'function read(file) { statSync(file); { const file = other; openSync(file); } }',
     'function clean(file) { accessSync(file); rm(file, { recursive: true, force: true }); }',
-    'function clean(file) { lstatSync(file); fs.unlink(file, { "force": true }); }',
+    'function clean(file) { lstatSync(file); fs.rm(file, { "force": true }); }',
+    'function write(file) { if (ready) existsSync(file); else writeFileSync(file, data); }',
+    'function read(file) { return ready ? existsSync(file) : readFileSync(file); }',
+    'function read(file) { switch (readFileSync(file, "utf8")) { default: } }',
     'function clean(file) { existsSync(file); rmSync(file, { force: true }); }',
     'function move(file, dest) { stat(file); rename(dest, file); }',
     'function read(file) { stat(file); if (replace) { file = other; readFile(file); } }',
@@ -169,6 +176,12 @@ tester.run("check-then-use", fsSafety.rules["check-then-use"], {
       code: 'function clean(file) { fs.statSync(file); fs.rm(file, { force: true, ...options }); }',
       errors: [{ messageId: "race" }],
     },
+    ...[
+      "stat(file); switch (readFileSync(file)) { default: }",
+      "if (ready) { stat(file); readFile(file); }",
+      "if (existsSync(file)) keep(); else writeFile(file, data);",
+      "stat(file); unlink(file, { force: true });",
+    ].map((body) => ({ code: `function change(file) { ${body} }`, errors: [{ messageId: "race" }] })),
     ...["rmSync", "unlinkSync", "chmodSync", "renameSync", "copyFileSync", "appendFileSync"].map((name) => ({
       code: `function change(file) { if (existsSync(file)) fs.${name}(file, value); }`,
       errors: [{ messageId: "race" }],

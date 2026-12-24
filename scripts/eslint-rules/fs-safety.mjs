@@ -13,9 +13,12 @@ function callName({ callee }) {
 
 // Scope references exclude property keys and distinguish shadowed bindings.
 function pathReferences(sourceCode, path) {
-  const scope = sourceCode.getScope(path);
-  const reference = scope.references.find((entry) => entry.identifier === path);
-  if (reference.resolved) return reference.resolved.references;
+  let reference;
+  // The scope of a switch covers its condition, but the condition's references belong to the scope around it.
+  for (let scope = sourceCode.getScope(path); scope && !reference; scope = scope.upper) {
+    reference = scope.references.find((entry) => entry.identifier === path);
+  }
+  if (reference?.resolved) return reference.resolved.references;
   // Undeclared globals have no Variable object. Match only other unresolved uses.
   return sourceCode.scopeManager.globalScope.through.filter((entry) => entry.identifier.name === path.name);
 }
@@ -81,7 +84,7 @@ const temporaryCleanup = {
 };
 
 function forcedCleanup(name, options) {
-  if (!["rm", "rmSync", "unlink"].includes(name) || options?.type !== "ObjectExpression") return false;
+  if (!["rm", "rmSync"].includes(name) || options?.type !== "ObjectExpression") return false;
   const force = options.properties.findLast((property) =>
     property.type === "SpreadElement" || property.computed
     || property.key.name === "force" || property.key.value === "force");
@@ -121,6 +124,14 @@ function writesBefore(write, use) {
   return true;
 }
 
+// The two branches of one condition never both run, so a check in the first does not lead to a use in the second.
+function inOtherBranch(check, use) {
+  let child = check;
+  while (child.parent && child.parent.range[1] < use.range[1]) child = child.parent;
+  const { parent } = child;
+  return ["IfStatement", "ConditionalExpression"].includes(parent?.type) && parent.consequent === child;
+}
+
 function checkedBefore(sourceCode, path) {
   const owner = sourceCode.getScope(path).variableScope;
   let lastCheck = -1;
@@ -131,7 +142,8 @@ function checkedBefore(sourceCode, path) {
     if (offset >= path.range[0] || reference.from.variableScope !== owner) continue;
     if (reference.isWrite() && writesBefore(identifier, path)) lastWrite = Math.max(lastWrite, offset);
     const call = identifier.parent;
-    if (call.type === "CallExpression" && call.arguments[0] === identifier && checks.has(callName(call))) {
+    if (call.type === "CallExpression" && call.arguments[0] === identifier && checks.has(callName(call))
+      && !inOtherBranch(call, path)) {
       lastCheck = Math.max(lastCheck, offset);
     }
   }
