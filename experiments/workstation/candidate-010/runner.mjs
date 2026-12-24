@@ -199,43 +199,47 @@ async function atomicCreateJson(filePath, document) {
   await mkdir(path.dirname(filePath), { recursive: true });
   const temporary = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
   let handle;
+  let closed = false;
+  let failure;
+  const cleanupErrors = [];
   try {
     handle = await open(temporary, "wx", 0o600);
     await handle.writeFile(serialized);
     await handle.sync();
     await handle.close();
-    handle = null;
+    closed = true;
     await link(temporary, filePath);
-    await rm(temporary, { force: true });
-    return true;
   } catch (error) {
-    const cleanupErrors = [];
+    failure = error;
+  } finally {
+    // An exclusive open that failed never gave us ownership of this name.
     if (handle) {
+      if (!closed) {
+        try {
+          await handle.close();
+        } catch (error) {
+          cleanupErrors.push(error);
+        }
+      }
       try {
-        await handle.close();
-      } catch (closeError) {
-        if (closeError?.code !== "ENOENT") cleanupErrors.push(closeError);
+        await rm(temporary, { force: true });
+      } catch (error) {
+        cleanupErrors.push(error);
       }
     }
-    try {
-      await rm(temporary, { force: true });
-    } catch (rmError) {
-      if (rmError?.code !== "ENOENT") cleanupErrors.push(rmError);
-    }
-    if (error.code === "EEXIST") {
-      const existing = JSON.parse(await readFile(filePath, "utf8"));
-      if (canonical(existing) === canonical(document)) return false;
-      const existError = new Error(`Concurrent durable provenance differs: ${path.basename(filePath)}`, { cause: error });
-      if (cleanupErrors.length > 0) {
-        throw new AggregateError([existError, ...cleanupErrors], `Failed to clean up temporary file ${temporary}`, { cause: error });
-      }
-      throw existError;
-    }
-    if (cleanupErrors.length > 0) {
-      throw new AggregateError([error, ...cleanupErrors], `Failed to clean up temporary file ${temporary}`, { cause: error });
-    }
-    throw error;
   }
+  if (cleanupErrors.length > 0) {
+    throw new AggregateError(
+      failure ? [failure, ...cleanupErrors] : cleanupErrors,
+      `Failed to clean up temporary file ${temporary}`,
+      { cause: failure ?? cleanupErrors[0] },
+    );
+  }
+  if (!failure) return true;
+  if (failure.code !== "EEXIST") throw failure;
+  const existing = JSON.parse(await readFile(filePath, "utf8"));
+  if (canonical(existing) === canonical(document)) return false;
+  throw new Error(`Concurrent durable provenance differs: ${path.basename(filePath)}`, { cause: failure });
 }
 
 function exactHashObject(value, keys, label) {

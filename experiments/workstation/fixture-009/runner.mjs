@@ -672,6 +672,7 @@ async function removeWritten(directory, written) {
     const entry = descriptorEntry(directory.handle, name);
     try {
       const information = await lstat(entry);
+      // eslint-disable-next-line fs-safety/check-then-use -- Rollback must compare the directory entry with the published inode before unlinking it.
       if (information.isFile() && sameFile(information, identity)) await unlink(entry);
     } catch (error) {
       if (error.code !== "ENOENT") failures.push(error);

@@ -187,6 +187,7 @@ export async function acquireExclusiveFileLock(file, label = "generated publicat
         }
         await handle.close();
         handle = undefined;
+        // eslint-disable-next-line fs-safety/check-then-use -- Lock release must reject a replacement at the held lock's pathname.
         await rm(file);
         released = true;
       },

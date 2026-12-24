@@ -560,6 +560,7 @@ export async function destroyImmutableExecutionCapsule(descriptor) {
     refuse("destroy target is a symbolic link, reparse point, or non-directory");
   }
   await makeWritableForRemoval(capsuleRoot);
+  // eslint-disable-next-line fs-safety/check-then-use -- Recursive teardown must reject a symlink or non-directory at the capsule root.
   await rm(capsuleRoot, { recursive: true, force: false });
   return true;
 }
