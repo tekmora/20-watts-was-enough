@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import { parseApprovedActionPins } from "./lib/approved-action-pins.mjs";
 import { ACTION_PINS_PATH, loadPinAuthority, lockedBuildx, pinnedAction, RENDERER_LOCK_PATH } from "./lib/pin-authority.mjs";
-import { trivyPinFindings } from "./lib/renovate-lockstep.mjs";
+import { renovateActionNames, trivyPinFindings } from "./lib/renovate-lockstep.mjs";
 import { validateRenovate, validateRenovateConfigObject, validateWorkflowTree } from "./validate-engineering-policy.mjs";
 
 const repositoryRoot = fileURLToPath(new URL("../", import.meta.url));
@@ -195,12 +195,17 @@ test("Trivy stays in the shape that moves its version and checksum together", ()
     "a quoted version line": `${block}\n          "TRIVY_VERSION": v0.1.0`,
     "a shell assignment": `${block}\n          # TRIVY_VERSION=v0.1.0`,
     "a second version line": `${block}\n          TRIVY_VERSION: v0.1.0`,
+    "a version line in a comment": `# ${block}`,
+    "a longer variable name": `OLD_${block}`,
+    "a workflow that does not parse": `${block}\n          BROKEN: [`,
   };
   for (const [name, planted] of Object.entries(refused)) {
     const findings = trivyPinFindings({ [ciPath]: text.replace(block, planted) });
     assert.equal(findings.length, 1, name);
     assert.ok(findings[0].startsWith(`${ciPath}: Trivy must be pinned once`), name);
   }
+  const inScript = replaceOnce(text, `env:\n          ${block}\n        run: |`, `run: |\n          ${block}`);
+  assert.equal(trivyPinFindings({ [ciPath]: inScript }).length, 1);
   assert.equal(trivyPinFindings({ [ciPath]: text, [releasePath]: block }).length, 1);
 });
 
@@ -223,10 +228,24 @@ test("the policy check reads the Trivy lines of the workflows it validates", (t)
   assert.ok(elsewhere[0].startsWith(".github/workflows/other.yaml: Trivy must be pinned once"), elsewhere[0]);
 });
 
+test("a directory named like a workflow gives a finding and stops no check", (t) => {
+  const root = plantedRoot(t, {});
+  mkdirSync(path.join(root, ".github/workflows/archive.yml"));
+  const findings = [];
+  validateRenovate(root, findings);
+  assert.deepEqual(findings, []);
+  assert.deepEqual(validateWorkflowTree(root, scientificLock), [
+    ".github/workflows/archive.yml: workflow policy surface must be a regular file",
+  ]);
+});
+
 test("renovate.json keeps every manager and rule that moves copies together", () => {
   const config = JSON.parse(source("renovate.json"));
-  assert.deepEqual(validateRenovateConfigObject(config), []);
-  const check = (changed) => validateRenovateConfigObject(changed);
+  const { authority } = loadPinAuthority(repositoryRoot);
+  const actionNames = renovateActionNames(authority.actionPins);
+  const check = (changed) => validateRenovateConfigObject(changed, { actionNames });
+  assert.deepEqual(check(config), []);
+  assert.ok(["actions/checkout", "actions/cache", "actions/cache/restore"].every((name) => actionNames.has(name)));
   const withoutManager = (depName) => ({
     ...config,
     customManagers: config.customManagers.filter((manager) => manager.depNameTemplate !== depName),
@@ -265,7 +284,7 @@ test("renovate.json keeps every manager and rule that moves copies together", ()
     assert.ok(findings.length > 0, `case ${index}`);
     assert.match(findings.join("\n"), expected, `case ${index}`);
   }
-  for (const name of ["buildx", "docker/buildx", "aquasecurity/trivy", ...ownBranch[1].matchPackageNames]) {
+  for (const name of ["buildx", "docker/buildx", "aquasecurity/trivy", ...ownBranch[1].matchPackageNames, ...actionNames]) {
     const disabled = [
       ...["matchDepNames", "matchPackageNames"].map((key) => ({
         ...config, packageRules: [...config.packageRules, { [key]: ["other", name], enabled: false }],

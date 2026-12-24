@@ -16,7 +16,7 @@ import {
   validatePortableOperationsTree,
   validatePortableWorkflowObject,
 } from "./lib/portable-operations.mjs";
-import { renovateLockstepFindings, trivyPinFindings } from "./lib/renovate-lockstep.mjs";
+import { renovateActionNames, renovateLockstepFindings, trivyPinFindings } from "./lib/renovate-lockstep.mjs";
 import { listRepositoryFiles } from "./lib/repository-inventory.mjs";
 import { validateResearchDisclosure } from "./prepare-release-assets.mjs";
 
@@ -5125,7 +5125,7 @@ function renovateToolConstraintFindings(config, relativePath) {
     .map(([tool, version]) => `${relativePath}: constraints.${tool} must be ${JSON.stringify(version)}`);
 }
 
-export function validateRenovateConfigObject(config, relativePath = "renovate.json") {
+export function validateRenovateConfigObject(config, { actionNames, relativePath = "renovate.json" }) {
   const findings = [];
   findings.push(...renovateToolConstraintFindings(config, relativePath));
   const rules = Array.isArray(config?.packageRules) ? config.packageRules : [];
@@ -5147,15 +5147,16 @@ export function validateRenovateConfigObject(config, relativePath = "renovate.js
     }
   }
   findings.push(...renovateGroupFindings(config, rules, relativePath));
-  findings.push(...renovateLockstepFindings(config, rules, relativePath));
+  findings.push(...renovateLockstepFindings(config, rules, { actionNames, relativePath }));
   return findings;
 }
 
+// validateWorkflowTree reports an entry that is not a regular file.
 function workflowTexts(root) {
   const directory = ".github/workflows";
-  return Object.fromEntries(fs.readdirSync(path.join(root, directory))
-    .filter((name) => /\.ya?ml$/u.test(name))
-    .map((name) => [`${directory}/${name}`, readText(root, `${directory}/${name}`)]));
+  return Object.fromEntries(fs.readdirSync(path.join(root, directory), { withFileTypes: true })
+    .filter((entry) => entry.isFile() && /\.ya?ml$/u.test(entry.name))
+    .map(({ name }) => [`${directory}/${name}`, readText(root, `${directory}/${name}`)]));
 }
 
 export function validateRenovate(root, findings) {
@@ -5167,7 +5168,9 @@ export function validateRenovate(root, findings) {
     findings.push(`${relativePath}: invalid JSON: ${error.message}`);
     return;
   }
-  findings.push(...validateRenovateConfigObject(config, relativePath));
+  // validateWorkflowTree reports what is wrong with the pin sources.
+  const actionNames = renovateActionNames(loadPinAuthority(root).authority.actionPins);
+  findings.push(...validateRenovateConfigObject(config, { actionNames, relativePath }));
   findings.push(...trivyPinFindings(workflowTexts(root)));
 }
 

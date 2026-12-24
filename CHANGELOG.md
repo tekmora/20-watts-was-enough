@@ -240,6 +240,9 @@ the exact diff; this file records why the project changed.
   Buildx, Node and Python releases get update pull requests of their own
   ([Decision 0140](decisions/0140-let-the-update-bot-move-every-copy-of-a-pin.md)).
 
+- The CLRS context packager now refuses a `pyproject.toml` that differs from the
+  hash in the image contract.
+
 - The checks now read approved action commits from
   `scripts/approved-action-pins.yml`, and the Buildx and BuildKit values
   from the PDF renderer lock. The policy validator no longer holds copies of
