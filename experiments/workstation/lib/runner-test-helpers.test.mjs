@@ -35,7 +35,7 @@ import {
 test("releaseEnvironment produces valid default and artifact-specific configs", () => {
   const def = releaseEnvironment();
   assert.equal(def.EXPERIMENT_ARTIFACT, "fixture-019");
-  assert.equal(def.EXPERIMENT_IMAGE_NAME, "ghcr.io/cordanallm/20-watts-was-enough-fixture-019");
+  assert.equal(def.EXPERIMENT_IMAGE_NAME, "ghcr.io/tekmora/20-watts-was-enough-fixture-019");
   assert.equal(def.EXPERIMENT_IMAGE_VERSION, "v1.2.3");
   assert.equal(def.EXPERIMENT_SOURCE_REVISION.length, 40);
   assert.equal(def.EXPERIMENT_RESULT_AUTHORITY, "NO_RESULT");
@@ -43,7 +43,7 @@ test("releaseEnvironment produces valid default and artifact-specific configs", 
 
   const custom = releaseEnvironment("fixture-007");
   assert.equal(custom.EXPERIMENT_ARTIFACT, "fixture-007");
-  assert.equal(custom.EXPERIMENT_IMAGE_NAME, "ghcr.io/cordanallm/20-watts-was-enough-fixture-007");
+  assert.equal(custom.EXPERIMENT_IMAGE_NAME, "ghcr.io/tekmora/20-watts-was-enough-fixture-007");
 });
 
 test("releaseIdentityMismatches creates four single-field divergences", () => {

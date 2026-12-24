@@ -5,7 +5,7 @@
   "distribution": {
     "state": "release-image",
     "runtime_class": "node-python",
-    "image": "ghcr.io/cordanallm/20-watts-was-enough-fixture-019",
+    "image": "ghcr.io/tekmora/20-watts-was-enough-fixture-019",
     "platforms": ["linux/amd64"],
     "build_context": "closed-go-package",
     "dockerfile": "experiments/workstation/fixture-019/Dockerfile",

@@ -239,6 +239,12 @@ the exact diff; this file records why the project changed.
 
 ### Changed
 
+- Name the experiment images under `ghcr.io/tekmora`, where the release
+  workflow publishes them. Images up to v0.4.1 stay under
+  `ghcr.io/cordanallm`. `20w experiment release-plan --image-repository`
+  refuses a manifest that names another registry path, and both CI and the
+  release build run it.
+
 - The update bot now moves approved action commits with the workflows, and the
   Trivy version with its checksum, in one pull request each.
   Buildx, Node and Python releases get update pull requests of their own

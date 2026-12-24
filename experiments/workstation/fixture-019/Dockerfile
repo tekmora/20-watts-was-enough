@@ -3,7 +3,7 @@ FROM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe6407
 FROM python:3.15.2-slim-trixie@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928
 
 ARG IMAGE_VERSION=development
-ARG IMAGE_NAME=ghcr.io/cordanallm/20-watts-was-enough-fixture-019
+ARG IMAGE_NAME=ghcr.io/tekmora/20-watts-was-enough-fixture-019
 ARG SOURCE_REVISION=unknown
 
 LABEL org.opencontainers.image.title="20 Watts Was Enough Fixture 019 runtime" \

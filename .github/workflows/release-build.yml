@@ -140,7 +140,7 @@ jobs:
           set -euo pipefail
           ./build/release-inputs/20w-linux-amd64 version --json
           ./build/release-inputs/20w-linux-amd64 validate docs --root .
-          go -C tooling run ./cmd/20w experiment release-plan --root .. --json > build/release-inputs/experiment-release-plan.json
+          go -C tooling run ./cmd/20w experiment release-plan --root .. --json --image-repository "ghcr.io/${GITHUB_REPOSITORY,,}" > build/release-inputs/experiment-release-plan.json
       - name: Rebuild the final PDF renderer twice without cache
         env:
           RELEASE_COMMIT: ${{ steps.release-ref.outputs.commit }}

@@ -3837,6 +3837,15 @@ test("release policy binds native binaries and ingests them after the PDF render
     ".github/workflows/release-build.yml: the release plan redirect must stay inside the repository release-input directory",
   ));
 
+  const uncheckedImageOwner = structuredClone(valid);
+  const planStep = uncheckedImageOwner.jobs.release.steps.find((step) => (
+    typeof step.run === "string" && step.run.includes("experiment release-plan")
+  ));
+  planStep.run = planStep.run.replace(' --image-repository "ghcr.io/${GITHUB_REPOSITORY,,}"', "");
+  assert.ok(validateReleaseWorkflowObject(uncheckedImageOwner).includes(
+    ".github/workflows/release-build.yml: the release plan must be compared with the image repository the workflow publishes to",
+  ));
+
   const ambientPDFBuilder = structuredClone(valid);
   ambientPDFBuilder.jobs.release.steps.find(
     (step) => step.name === "Set up the locked PDF Docker Buildx client",

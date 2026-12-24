@@ -21,11 +21,15 @@ const (
 	maxManifestBytes = 1 << 20
 	maxManifestFiles = 128
 	maxLockfiles     = 16
+
+	// imageRepository is the registry path the release workflow publishes to:
+	// ghcr.io and the lowercase repository name. CheckImageRepository compares
+	// it with the repository the workflow runs in.
+	imageRepository = "ghcr.io/tekmora/20-watts-was-enough"
 )
 
 var (
 	artifactPattern = regexp.MustCompile(`^(candidate|fixture)-[0-9]{3}$`)
-	imagePattern    = regexp.MustCompile(`^ghcr\.io/cordanallm/20-watts-was-enough-(candidate|fixture)-[0-9]{3}$`)
 	lockfilePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,511}$`)
 	platformPattern = regexp.MustCompile(`^linux/(amd64|arm64)$`)
 	readinessLevels = map[string]bool{
@@ -179,6 +183,23 @@ func LoadReleasePlan(repositoryRoot string) ([]Entry, error) {
 	return plan, nil
 }
 
+// CheckImageRepository refuses a plan whose image names differ from the
+// repository the release workflow publishes to.
+func CheckImageRepository(plan []Entry, published string) error {
+	if published == "" {
+		return errors.New("published image repository is empty")
+	}
+	if len(plan) == 0 {
+		return errors.New("no release images are declared")
+	}
+	for _, entry := range plan {
+		if want := published + "-" + entry.Artifact; entry.Distribution.Image != want {
+			return fmt.Errorf("%s names image %q, the release would publish %q", entry.Artifact, entry.Distribution.Image, want)
+		}
+	}
+	return nil
+}
+
 func readManifest(path string) (manifest, error) {
 	information, err := fileidentity.Lstat(path)
 	if err != nil {
@@ -273,7 +294,7 @@ func hasImageFields(distribution Distribution) bool {
 }
 
 func validateReleaseImage(root, artifact string, distribution Distribution) error {
-	if !imagePattern.MatchString(distribution.Image) || distribution.Image != "ghcr.io/cordanallm/20-watts-was-enough-"+artifact {
+	if !artifactPattern.MatchString(artifact) || distribution.Image != imageRepository+"-"+artifact {
 		return errors.New("release image name does not match its artifact")
 	}
 	if distribution.RuntimeClass != "transitional-node" && distribution.RuntimeClass != "node-python" {

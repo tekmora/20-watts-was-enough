@@ -10,7 +10,7 @@ import (
 func Usage(writer io.Writer) {
 	fmt.Fprintln(writer, "  20w experiment list [--root <repository>] [--json]")
 	fmt.Fprintln(writer, "  20w experiment validate [--root <repository>]")
-	fmt.Fprintln(writer, "  20w experiment release-plan [--root <repository>] [--json]")
+	fmt.Fprintln(writer, "  20w experiment release-plan [--root <repository>] [--image-repository <registry path>] [--json]")
 	fmt.Fprintln(writer, "  20w experiment package-node-image --artifact <id> --output <directory> [--root <repository>]")
 	fmt.Fprintln(writer, "  20w experiment render-clrs-wheelhouse-manifest --wheelhouse <directory> --output <new.json> [--root <repository>]")
 	fmt.Fprintln(writer, "  20w experiment verify-clrs-wheelhouse --wheelhouse <directory> [--root <repository>]")

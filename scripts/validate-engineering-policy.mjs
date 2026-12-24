@@ -78,6 +78,8 @@ const fixture019ImagePolicy = Object.freeze({
   packageCommand: "go -C tooling run ./cmd/20w experiment package-node-image --root .. --artifact fixture-019 --output ../build/container-contexts/fixture-019",
 });
 
+const releaseImageRepositoryArgument = '--image-repository "ghcr.io/${GITHUB_REPOSITORY,,}"';
+
 const canonicalRepositoryUrl = "https://github.com/cordanaLLM/20-watts-was-enough";
 
 // Container definitions whose bytes no digest contract pins (decision 0085).
@@ -2748,6 +2750,9 @@ function validateReleasePreparation(steps, indices, relativePath) {
     "> build/release-inputs/experiment-release-plan.json",
   )) {
     findings.push(`${relativePath}: the release plan redirect must stay inside the repository release-input directory`);
+  }
+  if (indices.execute >= 0 && !steps[indices.execute].run.includes(releaseImageRepositoryArgument)) {
+    findings.push(`${relativePath}: the release plan must be compared with the image repository the workflow publishes to`);
   }
   return findings;
 }

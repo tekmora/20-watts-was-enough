@@ -3,7 +3,7 @@ FROM golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e8
 ARG TARGETARCH
 ARG TARGETOS
 ARG IMAGE_VERSION=development
-ARG IMAGE_NAME=ghcr.io/cordanallm/20-watts-was-enough-20w
+ARG IMAGE_NAME=ghcr.io/tekmora/20-watts-was-enough-20w
 ARG SOURCE_REVISION=unknown
 ARG SOURCE_TIMESTAMP=unknown
 
@@ -29,7 +29,7 @@ RUN GOARCH="${TARGETARCH}" GOOS="${TARGETOS}" go build \
 FROM scratch
 
 ARG IMAGE_VERSION=development
-ARG IMAGE_NAME=ghcr.io/cordanallm/20-watts-was-enough-20w
+ARG IMAGE_NAME=ghcr.io/tekmora/20-watts-was-enough-20w
 ARG SOURCE_REVISION=unknown
 
 LABEL org.opencontainers.image.title="20 Watts Was Enough command" \
