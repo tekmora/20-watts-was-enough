@@ -203,7 +203,7 @@ export async function executeActuatorCommandTrial({
       try {
         // An exclusive hard-link publication is a single-filesystem atomic
         // commit. If another generation was linked first, link fails with EEXIST
-        // and this trial records a stale version.
+        // and this trial marks its version stale.
         await link(preparedPath, committedPath);
       } catch (error) {
         if (error.code !== "EEXIST") throw error;

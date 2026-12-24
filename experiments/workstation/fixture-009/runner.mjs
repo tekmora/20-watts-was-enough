@@ -711,7 +711,7 @@ async function publishOrRemove(directory, publish, keep = async () => false) {
 
 // Writes the ledger and the run record into the bound run directory, then
 // requires the directory and both files to still be the ones written; a
-// refused run removes both.
+// refused run attempts to remove both.
 // Test: "a run record whose private name cannot be removed goes with its refused run"
 // Test: "a parent swapped to a link during the ledger write leaves no file outside the repository"
 function publishRun(directory, inputs, identity, executionReceipt) {
