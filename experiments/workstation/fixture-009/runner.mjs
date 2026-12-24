@@ -259,7 +259,8 @@ async function assertFresh(bound) {
 // and the directory opened must be the one this call made. Every binding goes
 // through here. The rename guard sees parent a second time with its opened
 // entry, for the sticky case. The first check comes before anything is made in
-// parent, so a run below a directory other users can write is refused.
+// parent, so a run below a directory that other users can write, and that is
+// not sticky, is refused.
 // Test: "a run below a directory other users can write is refused before it writes"
 async function bindChild(parent, component, { create = false, fresh = false } = {}) {
   const uid = process.getuid();
@@ -668,9 +669,10 @@ function frozenRunIdentity(profile, inputs) {
 }
 
 // Removes the files a refused step created, through the directory's
-// descriptor, so a directory moved out of the repository during the step keeps
-// none of them. written holds at most the two files one step publishes. Every entry is attempted, so one failed removal
-// does not keep the others.
+// descriptor, which still reaches a directory moved out of the repository
+// during the step. A name that no longer holds the written inode is left in
+// place. written holds at most the two files one step publishes. Every entry
+// is attempted, so one failed removal does not keep the others.
 // Test: "a refused run tries to remove every file it wrote and reports each failure"
 async function removeWritten(directory, written) {
   const failures = [];
