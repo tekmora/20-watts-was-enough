@@ -4,6 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/pdfrenderlock"
 )
 
 const maximumGeneratorImageContractBytes = 16 << 10
@@ -104,20 +107,18 @@ func (contract GeneratorImageContract) validateHeader(
 	return nil
 }
 
+// validateGeneratorBuilder checks what the contract alone can show. The Buildx
+// and BuildKit values have one source, the renderer lock, and
+// checkGeneratorBuilderAuthority compares every one of them with it.
 func validateGeneratorBuilder(builder GeneratorBuilder) error {
-	want := GeneratorBuilder{
-		AuthorityPath:         "tooling/pdf-renderer/lock.json",
-		AuthoritySubsetSHA256: "37625b21e2272af151f64d8fe93cb4ab09dab1f431f709cef7cadc3bdc15fea5",
-		BuildxVersion:         "0.39.0",
-		BuildxRevision:        "360040a78d6113dc84e5d4dcdf0f438e1be7a41f",
-		BuildKitVersion:       "0.32.2",
-		BuildKitImage:         "moby/buildkit:v0.32.2@sha256:28a898719c18a33f4e8000685287fa36fd0dd9560c6440227d3a732d79bb41d8",
-		RewriteTimestamp:      true,
-		CompatibilityVersion:  30,
-		SourceDateEpoch:       1_787_658_740,
-	}
-	if builder != want {
+	if builder.AuthorityPath != pdfrenderlock.RelativePath || builder.SourceDateEpoch != 1_787_658_740 {
 		return errors.New("generator image builder differs from the reviewed deterministic authority")
+	}
+	digest, tagged := strings.CutPrefix(builder.BuildKitImage, "moby/buildkit:v"+builder.BuildKitVersion+"@sha256:")
+	if builder.BuildxVersion == "" || builder.BuildKitVersion == "" || !builder.RewriteTimestamp ||
+		builder.CompatibilityVersion <= 0 || !tagged || !lowerHex(digest, 64) ||
+		!lowerHex(builder.BuildxRevision, 40) || !lowerHex(builder.AuthoritySubsetSHA256, 64) {
+		return errors.New("generator image builder values are malformed")
 	}
 	return nil
 }

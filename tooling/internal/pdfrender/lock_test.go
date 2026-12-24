@@ -3,11 +3,13 @@ package pdfrender
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/boundedfile"
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/pdfrenderlock"
 )
 
 func TestCheckAcceptsTheTrackedRendererAuthority(t *testing.T) {
@@ -163,18 +165,13 @@ func TestCheckRejectsAnUnboundBuilderIdentity(t *testing.T) {
 	t.Parallel()
 	for name, mutate := range map[string]func(string) string{
 		"short-buildx-revision": func(body string) string {
-			return strings.Replace(body, "360040a78d6113dc84e5d4dcdf0f438e1be7a41f", "360040a7", 1)
+			return regexp.MustCompile(`("buildx_revision": "[0-9a-f]{8})[0-9a-f]{32}`).ReplaceAllString(body, "$1")
 		},
 		"mutable-buildkit-image": func(body string) string {
-			return strings.Replace(
-				body,
-				"moby/buildkit:v0.32.2@sha256:28a898719c18a33f4e8000685287fa36fd0dd9560c6440227d3a732d79bb41d8",
-				"moby/buildkit:v0.32.2",
-				1,
-			)
+			return regexp.MustCompile(`(moby/buildkit:v[0-9.]+)@sha256:[0-9a-f]{64}`).ReplaceAllString(body, "$1")
 		},
 		"mismatched-buildkit-tag": func(body string) string {
-			return strings.Replace(body, "moby/buildkit:v0.32.2@", "moby/buildkit:v0.32.1@", 1)
+			return regexp.MustCompile(`moby/buildkit:v[0-9.]+@`).ReplaceAllString(body, "moby/buildkit:v0.1.0@")
 		},
 	} {
 		name, mutate := name, mutate
@@ -213,6 +210,20 @@ func rendererFixture(t *testing.T) string {
 		}
 	}
 	return root
+}
+
+// trackedBuildxVersionLine returns what `docker buildx version` prints for the
+// client in the tracked lock.
+func trackedBuildxVersionLine() (string, error) {
+	body, err := boundedfile.Read(filepath.Join("..", "..", "..", filepath.FromSlash(lockRelativePath)), boundedfile.RepositoryFileLimit)
+	if err != nil {
+		return "", err
+	}
+	lock, err := pdfrenderlock.Parse(body)
+	if err != nil {
+		return "", err
+	}
+	return "github.com/docker/buildx " + lock.Builder.BuildxVersion + " " + lock.Builder.BuildxRevision, nil
 }
 
 func projectRoot(t *testing.T) string {
