@@ -405,6 +405,9 @@ func hardenedRunArguments(configuration Configuration, imageID, containerName, o
 		"--cap-drop", "ALL",
 		"--security-opt", "no-new-privileges",
 		"--memory", decimal(limits.MemoryBytes),
+		// Without this flag Docker lets the container use as much swap again, so
+		// the same render passes on a host with swap and is killed on one without.
+		"--memory-swap", decimal(limits.MemoryBytes),
 		"--pids-limit", decimal(int64(limits.PIDs)),
 		"--ulimit", "core=0:0",
 		"--ulimit", "nofile=1024:1024",

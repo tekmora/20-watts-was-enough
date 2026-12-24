@@ -34,7 +34,7 @@
     "build_seconds": 900,
     "render_seconds": 600,
     "output_bytes": 4194304,
-    "memory_bytes": 4294967296,
+    "memory_bytes": 6442450944,
     "pids": 512,
     "temporary_bytes": 1073741824
   }

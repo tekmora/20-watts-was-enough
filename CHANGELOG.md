@@ -239,6 +239,11 @@ the exact diff; this file records why the project changed.
 
 ### Changed
 
+- Give the book renderer 6 GiB of memory and no swap. The 4 GiB limit held only
+  on a host with swap: Docker allows as much swap again when no swap limit is
+  set. On a clean machine without swap the browser was killed during printing.
+  Four measured renders used 4.8 to 5.3 GiB.
+
 - Name the experiment images under `ghcr.io/tekmora`, where the release
   workflow publishes them. Images of v0.4.0 and v0.4.1 stay
   under `ghcr.io/cordanallm`, those of v0.3.0 under `ghcr.io/lusoris`. `20w experiment release-plan --image-repository`

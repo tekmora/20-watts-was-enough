@@ -47,6 +47,12 @@ func TestVisualArgumentsReuseThePDFHardening(t *testing.T) {
 			t.Fatalf("missing hardening %s", flag)
 		}
 	}
+	want := decimal(configuration.Lock.Limits.MemoryBytes)
+	for _, flag := range []string{"--memory", "--memory-swap"} {
+		if at := slices.Index(prefix, flag); at < 0 || prefix[at+1] != want {
+			t.Fatalf("%s is not the locked memory limit in %v", flag, prefix)
+		}
+	}
 }
 
 func TestVisualCaptureBuildOrderAndCleanup(t *testing.T) {
