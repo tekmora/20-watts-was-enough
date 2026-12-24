@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -122,7 +123,7 @@ func TestContextPreservesLongPinnedWheelFilename(t *testing.T) {
 
 func TestContextEncodesEveryCanonicalWheelFilename(t *testing.T) {
 	root := filepath.Clean(filepath.Join("..", "..", ".."))
-	_, input, image, authority, err := loadAuthority(context.Background(), root)
+	_, input, image, authority, err := loadAuthority(context.Background(), root, checkedFoundation(t, root))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +289,7 @@ func TestStableInputsRejectSymlinksAndOversize(t *testing.T) {
 
 func TestOfflineDockerfileUsesExistingAuthority(t *testing.T) {
 	root := filepath.Clean(filepath.Join("..", "..", ".."))
-	_, input, image, _, err := loadAuthority(context.Background(), root)
+	_, input, image, _, err := loadAuthority(context.Background(), root, checkedFoundation(t, root))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,6 +305,74 @@ func TestOfflineDockerfileUsesExistingAuthority(t *testing.T) {
 	requirement := requirements(clrsfixture.GeneratorWheelhouseManifest{Artifacts: []clrsfixture.GeneratorWheelhouseEntry{{Package: "test", Version: "1.2", SHA256: strings.Repeat("a", 64)}}})
 	if string(requirement) != "test==1.2 --hash=sha256:"+strings.Repeat("a", 64)+"\n" {
 		t.Fatalf("requirements = %q", requirement)
+	}
+}
+
+// The packager reads the authority files again after the foundation check. Each
+// case changes one file between the two reads.
+func TestLoadAuthorityRejectsFilesChangedAfterTheFoundationCheck(t *testing.T) {
+	t.Parallel()
+	root := filepath.Clean(filepath.Join("..", "..", ".."))
+	foundation := checkedFoundation(t, root)
+	const authority = "tooling/clrs-generator"
+	version := regexp.MustCompile(`("buildx_version": ")[^"]+`)
+	otherVersion := func(body []byte) []byte { return version.ReplaceAll(body, []byte("${1}9.9.9")) }
+	newline := func(body []byte) []byte { return append(body, '\n') }
+	for _, test := range []struct {
+		name, file string
+		change     func([]byte) []byte
+	}{
+		{"unchanged", "", nil},
+		{"other Buildx version", "image-contract.json", otherVersion},
+		{"image contract", "image-contract.json", newline},
+		{"lock input", "lock-input.json", newline},
+		{"dependency lock", "uv.lock", newline},
+		{"wheelhouse", "wheelhouse.json", newline},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			copied := t.TempDir()
+			if err := os.CopyFS(filepath.Join(copied, authority), os.DirFS(filepath.Join(root, authority))); err != nil {
+				t.Fatal(err)
+			}
+			if test.file != "" {
+				changeFile(t, filepath.Join(copied, authority, test.file), test.change)
+			}
+			_, _, _, _, err := loadAuthority(context.Background(), copied, foundation)
+			if test.file == "" {
+				if err != nil {
+					t.Fatalf("unchanged authority refused: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), test.file+" differs from the checked foundation") {
+				t.Fatalf("loadAuthority() error = %v, want a refusal that names %s", err, test.file)
+			}
+		})
+	}
+}
+
+func checkedFoundation(t *testing.T, root string) clrsfixture.GeneratorImageFoundation {
+	t.Helper()
+	foundation, err := clrsfixture.CheckGeneratorImageFoundation(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return foundation
+}
+
+func changeFile(t *testing.T, file string, change func([]byte) []byte) {
+	t.Helper()
+	body, err := boundedfile.Read(file, boundedfile.RepositoryFileLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := change(bytes.Clone(body))
+	if bytes.Equal(changed, body) {
+		t.Fatalf("the planted change left %s as it was", file)
+	}
+	if err := os.WriteFile(file, changed, 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
 
