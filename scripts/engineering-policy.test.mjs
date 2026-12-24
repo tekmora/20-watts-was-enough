@@ -3408,6 +3408,18 @@ test("Go renderer and CI owners retain their path-derived pull-request labels", 
   ]) assert.deepEqual(labelsFor(file), [], file);
 });
 
+test("the pull-request labeler builds without a cache", () => {
+  const valid = workflow("labeler");
+  // setup-go restores a cache by default, and other jobs of the pull request can write that cache.
+  for (const cacheInputs of [{}, { cache: true }, { "cache-dependency-path": "tooling/go.sum" }]) {
+    const sharedCache = structuredClone(valid);
+    sharedCache.jobs.label.steps.find(
+      (step) => step.uses?.startsWith("actions/setup-go@"),
+    ).with = { "go-version-file": "tooling/go.mod", ...cacheInputs };
+    assert.match(validatePullRequestMetadataWorkflowObject(sharedCache).join("\n"), /build without a cache/u);
+  }
+});
+
 test("pull-request metadata uses only trusted main and explicit bounded authority", () => {
   const relativePath = ".github/workflows/labeler.yml";
   const valid = workflow("labeler");
@@ -3452,15 +3464,6 @@ test("pull-request metadata uses only trusted main and explicit bounded authorit
     (step) => step.uses?.startsWith("actions/checkout@"),
   ).with.ref = "${{ github.event.pull_request.head.sha }}";
   assert.ok(validatePullRequestMetadataWorkflowObject(untrustedCheckout).includes(stepsFinding));
-
-  // setup-go restores a cache by default, and other jobs of the pull request can write that cache.
-  for (const cacheInputs of [{}, { cache: true }, { "cache-dependency-path": "tooling/go.sum" }]) {
-    const sharedCache = structuredClone(valid);
-    sharedCache.jobs.label.steps.find(
-      (step) => step.uses?.startsWith("actions/setup-go@"),
-    ).with = { "go-version-file": "tooling/go.mod", ...cacheInputs };
-    assert.ok(validatePullRequestMetadataWorkflowObject(sharedCache).includes(stepsFinding));
-  }
 
   const stalePathLabels = structuredClone(valid);
   stalePathLabels.jobs.label.steps.find(
