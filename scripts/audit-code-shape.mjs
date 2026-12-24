@@ -342,7 +342,7 @@ export function compareSnapshots(
 }
 
 // The groups an unexpired exception covers. They stay out of a written
-// baseline, so an exception does not turn into recorded debt.
+// baseline for as long as the exception is active.
 export function exceptedFindings(
   current,
   { exceptions = [], today = currentCalendarDate() } = {},

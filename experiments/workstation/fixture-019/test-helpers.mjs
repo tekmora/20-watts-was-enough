@@ -60,7 +60,8 @@ function runtimeCacheKey(command, environment) {
 // verifiedFixture019Python lazily provisions the cached runtime via provisionFixture019Python
 // once per process when TWENTYW_FIXTURE_019_PYTHON is unset, resolves the interpreter via
 // fixture019PythonCommand, and refuses it unless its worker environment matches the lock.
-// A (command, environment) pair that passed is not probed again in this process.
+// A (command, environment) pair that passed skips this function's own probe; while the
+// variable is unset, fixture019PythonCommand may still probe.
 // Test: experiments/workstation/fixture-019/python-runtime.test.mjs
 // "a configured interpreter that reports another runtime is refused"
 export function verifiedFixture019Python(environment = process.env) {

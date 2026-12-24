@@ -776,9 +776,9 @@ the exact diff; this file records why the project changed.
 
 ### Fixed
 
-- Correct code comments that promised more than a test shows. They now
-  name a test that fails when the promised behaviour is broken, or
-  describe the code without a promise.
+- Correct code comments that promised more than a test shows. A
+  promise now names a test that fails when the behaviour is broken;
+  other sentences only describe the code.
   The Fixture 026 digests move because they cover the comments of the
   checkpoint library. No code behaviour changes.
 
