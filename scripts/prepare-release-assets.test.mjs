@@ -46,6 +46,21 @@ function fixtureDisclosure(outputVersion = version) {
     "- **Record date:** 2026-08-05",
     "- **Authority:** fixture release boundary; no scientific result",
     "",
+    "## What this release shows",
+    "",
+    "### Evidence",
+    "",
+    "- One sourced claim in the",
+    "  [ledger](../../research/claims.md).",
+    "",
+    "### Plan",
+    "",
+    "- One written protocol.",
+    "",
+    "### Missing",
+    "",
+    "- No result.",
+    "",
     "## Contributors and responsibility",
     "",
     "The fixture maintainer is the accountable approver.",
@@ -205,7 +220,13 @@ test("release preparation binds versions, the locked graph, licence material, no
 
   assert.equal(result.version, version);
   assert.deepEqual(result.assetNames, [...result.assetNames].sort());
-  assert.match(await readFile(path.join(outputRoot, "release-notes.md"), "utf8"), /^## \[0\.1\.0\] - 2026-08-05/mu);
+  const notes = await readFile(path.join(outputRoot, "release-notes.md"), "utf8");
+  assert.ok(notes.startsWith("## What this release shows\n\n### Evidence\n"));
+  assert.ok(notes.includes(
+    `- One sourced claim in the [ledger](https://github.com/cordanaLLM/20-watts-was-enough/blob/${tag}/research/claims.md).\n`,
+  ));
+  assert.ok(notes.indexOf("### Missing") < notes.indexOf("## [0.1.0] - 2026-08-05"));
+  assert.match(notes, /^## \[0\.1\.0\] - 2026-08-05/mu);
   assert.doesNotMatch(await readFile(path.join(outputRoot, "release-notes.md"), "utf8"), /0\.0\.9/u);
   assert.match(
     await readFile(path.join(outputRoot, "release-notes.md"), "utf8"),
@@ -639,6 +660,25 @@ test("rc tags bind to the version before the first hyphen", () => {
   }
   for (const tag of ["", "0.5.0", "v0.5.0-rc", "v0.5.0-rc.01", "v0.5.0-rc.1.2", "v0.5.0-beta.1", "v0.5.0-RC.1", "v05.0.0", "v0.05.0", "v0.5.00", "v0.5.0+meta", "v0.5.0-rc.1-x", "v0.5.0-rc.-1", "v0.5.0-rc.", "v0.5.0\n", " v0.5.0", "v0.5.0 "]) {
     assert.throws(() => parseReleaseTag(tag), /exact form/u);
+  }
+});
+
+test("release preparation refuses notes that do not separate evidence, plan and gaps", async (t) => {
+  const fixture = await createFixture(t);
+  const disclosurePath = path.join(fixture.root, disclosureRelativePath);
+  const complete = fixtureDisclosure();
+  for (const [from, to, message] of [
+    ["## What this release shows\n", "", /exactly one ## What this release shows/u],
+    ["### Missing\n\n- No result.\n\n", "", /must hold ### Evidence, ### Plan, ### Missing in that order/u],
+    ["- No result.\n", "", /### Missing must contain content/u],
+    ["### Plan", "### Evidence", /in that order/u],
+  ]) {
+    await writeFile(disclosurePath, complete.replace(from, to));
+    await assert.rejects(prepareReleaseAssets({
+      root: fixture.root,
+      outputRoot: path.join(fixture.root, "build", "release"),
+      tag,
+    }), message);
   }
 });
 

@@ -7,6 +7,10 @@ the exact diff; this file records why the project changed.
 
 ### Added
 
+- Open the release notes with a section that separates evidence, plan and what
+  is missing. The disclosure of each release holds the section, and the release
+  build refuses a disclosure without it.
+
 - Lint file handling with two local ESLint rules in
   `scripts/eslint-rules/fs-safety.mjs`. `fs-safety/check-then-use`
   refuses a check of a path followed by a read, write, open, rename or
