@@ -13,8 +13,10 @@ the exact diff; this file records why the project changed.
   removal call from the rule's list with the same first argument, the
   shape behind the file-race alerts on four reviewed pull requests.
   It follows plain variables along the control flow of one function and
-  allows a forced `rm` after a check. A loop that uses the path above
-  its check is not reported.
+  allows a forced `rm` after a check. A path that gets a value after its
+  declaration is reported too: scope analysis finds the write, and the
+  rule asks for a `const` per path. A loop that uses the path above its
+  check is not reported.
   `fs-safety/temporary-cleanup` covers `open` and `openSync` with a
   literal exclusive flag such as `wx` on a plain variable named like a
   temporary file. It refuses the call without a `finally` block that

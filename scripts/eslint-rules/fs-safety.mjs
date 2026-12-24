@@ -101,7 +101,7 @@ function applyEvents(events, reaching, report) {
     if (kind === "use") {
       if (live.some((check) => check.binding === binding && check.node.range[1] < node.range[1])) report(node);
     } else {
-      live = live.filter((check) => (kind === "write" ? check.binding !== binding : check.node !== node));
+      live = live.filter((check) => (kind === "value" ? check.binding !== binding : check.node !== node));
       if (kind === "check") live.push({ binding, node });
     }
   }
@@ -131,21 +131,27 @@ const checkThenUse = {
     schema: [],
     messages: {
       race: "Check and use name the same path. Open once and check the descriptor (handle.stat / fstat) instead.",
+      reassigned: "This path is checked and used but gets a value after its declaration. Give each path its own const, so check and use can be compared.",
     },
   },
   create(context) {
     const references = context.sourceCode.scopeManager.scopes.flatMap((scope) => scope.references);
     // An undeclared global has no Variable object, so its name stands for it.
     const bindings = new Map(references.map((entry) => [entry.identifier, entry.resolved ?? entry.identifier.name]));
+    // Scope analysis decides this, not the order of execution: only a declaration may give the path its value.
+    function isReassigned(binding) {
+      return references.some((entry) => entry.isWrite() && !entry.init && bindings.get(entry.identifier) === binding);
+    }
     const paths = [];
     function record(event) {
       const { current, segments } = paths.at(-1);
       for (const segment of current) segments.get(segment).push(event);
     }
-    // A write counts once its value is known, so a use inside the value still sees the old path.
-    function recordWrites(value) {
+    // A declaration starts a new path, for example in each round of a loop.
+    function recordValue(value) {
       for (const { identifier, writeExpr } of references) {
-        if (writeExpr === value) record({ kind: "write", binding: bindings.get(identifier) });
+        const binding = bindings.get(identifier);
+        if (writeExpr === value && !isReassigned(binding)) record({ kind: "value", binding });
       }
     }
     return {
@@ -156,7 +162,10 @@ const checkThenUse = {
       },
       onCodePathSegmentEnd(segment) { paths.at(-1).current.delete(segment); },
       onCodePathEnd() {
-        for (const node of racingUses(paths.pop().segments)) context.report({ node, messageId: "race" });
+        for (const node of racingUses(paths.pop().segments)) {
+          const messageId = isReassigned(bindings.get(node.arguments[0])) ? "reassigned" : "race";
+          context.report({ node, messageId });
+        }
       },
       // Any statement of the block can throw, so each check in it reaches the handler.
       CatchClause({ parent: { block } }) {
@@ -171,8 +180,8 @@ const checkThenUse = {
         if (checks.has(name)) record({ kind: "check", binding: bindings.get(path), node });
         if (uses.has(name) && !forcedCleanup(name, options)) record({ kind: "use", binding: bindings.get(path), node });
       },
-      ":matches(AssignmentExpression > .right, VariableDeclarator > .init):exit": recordWrites,
-      ":matches(ForInStatement, ForOfStatement) > .left:exit"({ parent }) { recordWrites(parent.right); },
+      "VariableDeclarator > .init:exit": recordValue,
+      ":matches(ForInStatement, ForOfStatement) > .left:exit"({ parent }) { recordValue(parent.right); },
     };
   },
 };
