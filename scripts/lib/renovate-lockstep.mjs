@@ -54,6 +54,11 @@ function carries(entry, expected) {
   return Object.entries(expected).every(([key, value]) => isDeepStrictEqual(entry?.[key], value));
 }
 
+// A further template or switch would change what the manager proposes.
+function sameManager(manager, expected) {
+  return isDeepStrictEqual({ ...manager, description: undefined }, { ...expected, description: undefined });
+}
+
 // Every matcher of a rule narrows it, so the matchers must be exactly these.
 function rulesOwnBranch(rule, match) {
   const matchers = Object.keys(rule ?? {}).filter((key) => key.startsWith("match"));
@@ -77,8 +82,8 @@ function ownBranchFindings(rules, relativePath) {
 }
 
 // A disabled update would leave its pins behind without a pull request. Only
-// package rules and an ignoreDeps list that spell a name out are found, not
-// patterns that cover it.
+// package rules and an ignoreDeps list that spell a name out are found. A
+// pattern, a rule by manager or file, an ignored path and a version limit are not.
 function disabledFindings(config, rules, relativePath) {
   const names = new Set([
     buildxManager.depNameTemplate,
@@ -109,13 +114,17 @@ function disabledFindings(config, rules, relativePath) {
 export function renovateLockstepFindings(config, rules, relativePath) {
   const findings = [];
   const managers = Array.isArray(config?.customManagers) ? config.customManagers : [];
-  if (!isDeepStrictEqual(config?.["github-actions"]?.managerFilePatterns, [actionPinsPattern])) {
-    findings.push(`${relativePath}: github-actions.managerFilePatterns must be ${JSON.stringify([actionPinsPattern])} so the approved commits move with the workflows`);
+  const actionsManager = { managerFilePatterns: [actionPinsPattern] };
+  if (!isDeepStrictEqual(config?.["github-actions"], actionsManager)) {
+    findings.push(`${relativePath}: github-actions must be ${JSON.stringify(actionsManager)} so the approved commits move with the workflows`);
   }
-  if (!managers.some((manager) => carries(manager, trivyManager))) {
+  if (config?.enabledManagers !== undefined) {
+    findings.push(`${relativePath}: enabledManagers would turn off managers that move pins together`);
+  }
+  if (!managers.some((manager) => sameManager(manager, trivyManager))) {
     findings.push(`${relativePath}: customManagers must move the Trivy version and its archive checksum together`);
   }
-  if (!managers.some((manager) => carries(manager, buildxManager))) {
+  if (!managers.some((manager) => sameManager(manager, buildxManager))) {
     findings.push(`${relativePath}: customManagers must move the Buildx client of the PDF renderer lock`);
   }
   findings.push(...ownBranchFindings(rules, relativePath), ...disabledFindings(config, rules, relativePath));

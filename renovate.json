@@ -115,7 +115,7 @@
         "buildx"
       ],
       "prBodyNotes": [
-        "This update moves the Buildx version and revision in `tooling/pdf-renderer/lock.json`. Before merge, move the authority digest in `tooling/pdf-tools/contract.json`, the Buildx values and the BuildKit authority digest in `tooling/clrs-generator/image-contract.json`, set the new hash of the second contract in `tooling/internal/clrsfixture/image_test.go`, and re-record the book with `npm run generate:book-pdf` (decisions 0115 and 0140)."
+        "This update moves the Buildx version and revision in `tooling/pdf-renderer/lock.json`. Before merge, move the authority digest in `tooling/pdf-tools/contract.json`, the Buildx values and the BuildKit authority digest in `tooling/clrs-generator/image-contract.json`, set the new hash of the second contract in `tooling/internal/clrsfixture/image_test.go`, re-record the book with `npm run generate:book-pdf` and set its new hashes in `scripts/book-pdf-semantic-baseline.json` (decisions 0115 and 0140)."
       ]
     },
     {
@@ -269,7 +269,7 @@
       ],
       "groupName": null,
       "prBodyNotes": [
-        "This repository binds the runtime version in locks, checks and experiment contracts that the update bot does not move. `npm run validate:policy` fails while they differ, but it does not name every copy that lags. Search the tree for the old version and move the bound copies in this pull request."
+        "This repository binds the runtime version in locks, checks and experiment contracts that the update bot does not move. `npm run validate:policy` finds some copies that lag, not all. Search the tree for the old version and move the bound copies in this pull request."
       ]
     }
   ]

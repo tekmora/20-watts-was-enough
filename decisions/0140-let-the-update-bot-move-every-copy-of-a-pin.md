@@ -6,15 +6,15 @@
   (paraphrased: repair the cause of the failing update pull requests, not each
   pull request; let the bot move every copy and the checksum together).
 - **Authority:** `renovate.json`, `scripts/lib/renovate-lockstep.mjs`,
-  `scripts/approved-action-pins.yml` and `scripts/pin-lockstep.test.mjs`. No
-  pinned version changes.
+  `scripts/approved-action-pins.yml`, `.github/workflows/ci.yml` and
+  `scripts/pin-lockstep.test.mjs`. No pinned version changes.
 - **Extends:** [0139](0139-read-approved-action-buildx-and-buildkit-pins-from-one-file.md),
   which gave the action, Buildx and BuildKit pins one source, and
   [0097](0097-keep-workflow-tool-versions-out-of-the-action-update-group.md).
 - **Supersedes in part:**
   [0115](0115-move-the-renderer-lock-to-buildx-0-38-1-and-let-the-update-bot-carry-it.md).
-  Item 3: the policy check compares the workflows with the lock, not with one
-  fixed value. Item 4: a package rule now gives Buildx its own branch, and the
+  Item 3: since 0139 the policy check compares the workflows with the lock, not
+  with one fixed value. Item 4: a package rule now gives Buildx its own branch, and the
   note names other files.
 
 ## Context
@@ -41,10 +41,10 @@ left others behind:
 3. Two package rules after all grouping rules set `groupName` to `null`:
    one for Buildx, one for Node and Python version updates. Runtime image
    digests stay in the image batch.
-4. `npm run validate:policy` refuses a `renovate.json` without these managers
-   and rules, and a Trivy pin outside the shape the manager reads. It also
-   refuses a disabled package rule or an `ignoreDeps` entry that names one of
-   these updates.
+4. `npm run validate:policy` refuses a `renovate.json` without exactly these
+   managers and rules, and a Trivy pin outside the shape the manager reads. It
+   also refuses `enabledManagers`, and a disabled package rule or an
+   `ignoreDeps` entry that names one of these updates.
 
 ## Consequences
 
@@ -57,8 +57,11 @@ left others behind:
   derived from the lock, one test hash and the recorded book. A Node or Python
   release still needs its bound copies moved. Each now waits in its own pull
   request.
-- A disabled rule that covers one of these updates through a pattern is not
-  found.
+- The check does not model every option of the bot. It does not find a disabled
+  rule that covers one of these updates through a pattern, a manager or a file
+  name, an ignored path, or a version limit.
+- A new grouping rule must stand before the two `null` rules, even when it
+  cannot match their updates.
 
 ## Alternatives considered
 
@@ -79,8 +82,8 @@ update, the action list and the workflows on `renovate/github-actions`, the
 renderer lock and the workflow inputs on `renovate/buildx-0.x`, and Node and
 Python on branches of their own. The hosted bot has not yet run with it.
 
-`scripts/pin-lockstep.test.mjs` plants each weakened configuration and Trivy
-lines outside the shape the manager moves. A well-formed checksum of another
+`scripts/pin-lockstep.test.mjs` plants weakened configurations and Trivy lines
+outside the shape the manager moves. A well-formed checksum of another
 release passes the policy check; the CI job compares the checksum with the
 archive it downloads and stops.
 

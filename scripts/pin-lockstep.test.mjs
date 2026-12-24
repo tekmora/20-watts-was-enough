@@ -192,6 +192,8 @@ test("Trivy stays in the shape that moves its version and checksum together", ()
     "long checksum": `${block}0`,
     "text after the checksum": `${block} # v0.1.0`,
     "a second pair": `${block}\n          ${block}`,
+    "a quoted version line": `${block}\n          "TRIVY_VERSION": v0.1.0`,
+    "a shell assignment": `${block}\n          # TRIVY_VERSION=v0.1.0`,
     "a second version line": `${block}\n          TRIVY_VERSION: v0.1.0`,
   };
   for (const [name, planted] of Object.entries(refused)) {
@@ -212,6 +214,13 @@ test("the policy check reads the Trivy lines of the workflows it validates", (t)
   const findings = renovateFindings({ [ciPath]: (text) => replaceOnce(text, "TRIVY_VERSION: v", "TRIVY_VERSION: ") });
   assert.equal(findings.length, 1, findings.join("\n"));
   assert.match(findings[0], /Trivy must be pinned once/u);
+
+  const root = plantedRoot(t, {});
+  writeFileSync(path.join(root, ".github/workflows/other.yaml"), "env:\n  TRIVY_VERSION: v0.1.0\n");
+  const elsewhere = [];
+  validateRenovate(root, elsewhere);
+  assert.equal(elsewhere.length, 1, elsewhere.join("\n"));
+  assert.ok(elsewhere[0].startsWith(".github/workflows/other.yaml: Trivy must be pinned once"), elsewhere[0]);
 });
 
 test("renovate.json keeps every manager and rule that moves copies together", () => {
@@ -222,6 +231,10 @@ test("renovate.json keeps every manager and rule that moves copies together", ()
     ...config,
     customManagers: config.customManagers.filter((manager) => manager.depNameTemplate !== depName),
   });
+  const changeManager = (depName, change) => ({
+    ...config,
+    customManagers: config.customManagers.map((manager) => (manager.depNameTemplate === depName ? { ...manager, ...change } : manager)),
+  });
   const ownBranch = config.packageRules.filter((rule) => rule.groupName === null);
   assert.equal(ownBranch.length, 2);
   const changeRule = (target, change) => ({
@@ -229,14 +242,16 @@ test("renovate.json keeps every manager and rule that moves copies together", ()
     packageRules: config.packageRules.map((rule) => (rule === target ? { ...rule, ...change } : rule)),
   });
   const refused = [
-    [{ ...config, "github-actions": undefined }, /github-actions\.managerFilePatterns/u],
-    [{ ...config, "github-actions": { managerFilePatterns: ["/other/"] } }, /github-actions\.managerFilePatterns/u],
+    [{ ...config, "github-actions": undefined }, /github-actions must be/u],
+    [{ ...config, "github-actions": { managerFilePatterns: ["/other/"] } }, /github-actions must be/u],
+    [{ ...config, "github-actions": { ...config["github-actions"], enabled: false } }, /github-actions must be/u],
+    [{ ...config, enabledManagers: ["npm"] }, /enabledManagers would turn off/u],
     [withoutManager("aquasecurity/trivy"), /Trivy version and its archive checksum/u],
     [withoutManager("buildx"), /Buildx client of the PDF renderer lock/u],
-    ...["matchStrings", "packageNameTemplate", "datasourceTemplate", "extractVersionTemplate"].map((key) => [{
-      ...config,
-      customManagers: config.customManagers.map((manager) => (manager.depNameTemplate === "buildx" ? { ...manager, [key]: undefined } : manager)),
-    }, /Buildx client of the PDF renderer lock/u]),
+    ...["customType", "managerFilePatterns", "matchStrings", "packageNameTemplate", "datasourceTemplate", "extractVersionTemplate", "currentValueTemplate"]
+      .map((key) => [changeManager("buildx", { [key]: "other" }), /Buildx client of the PDF renderer lock/u]),
+    ...["customType", "managerFilePatterns", "matchStrings", "autoReplaceStringTemplate", "datasourceTemplate", "currentValueTemplate"]
+      .map((key) => [changeManager("aquasecurity/trivy", { [key]: "other" }), /Trivy version and its archive checksum/u]),
     ...ownBranch.flatMap((rule) => [
       [{ ...config, packageRules: config.packageRules.filter((candidate) => candidate !== rule) }, /a branch of its own/u],
       [changeRule(rule, { groupName: "tools" }), /a branch of its own/u],
