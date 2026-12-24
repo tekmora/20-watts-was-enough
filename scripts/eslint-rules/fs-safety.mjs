@@ -124,7 +124,7 @@ function writesBefore(write, use) {
   return true;
 }
 
-// The two branches of one condition never both run, so a check in the first does not lead to a use in the second.
+// The two branches of one condition never both run in one pass, so a check in the first does not lead to a use in the second.
 function inOtherBranch(check, use) {
   let child = check;
   while (child.parent && child.parent.range[1] < use.range[1]) child = child.parent;

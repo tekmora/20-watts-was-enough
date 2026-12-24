@@ -9,7 +9,8 @@ the exact diff; this file records why the project changed.
 
 - Lint file handling with two local ESLint rules in
   `scripts/eslint-rules/fs-safety.mjs`. `fs-safety/check-then-use`
-  refuses a check of a path followed by a use of the same path, the
+  refuses a check of a path followed by a read, write, open, rename or
+  removal call from the rule's list with the same first argument, the
   shape behind the file-race alerts on four reviewed pull requests.
   It follows plain variables within one function and allows a forced
   `rm` after a check.
