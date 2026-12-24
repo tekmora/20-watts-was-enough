@@ -44,7 +44,7 @@ left others behind:
 4. `npm run validate:policy` refuses a `renovate.json` without exactly these
    managers and rules, and a Trivy pin outside the shape the manager reads. It
    also refuses `enabledManagers`, and a disabled package rule or an
-   `ignoreDeps` entry that names one of these updates.
+   `ignoreDeps` entry that names one of these updates or an approved action.
 
 ## Consequences
 
@@ -53,6 +53,13 @@ left others behind:
 - The check proves that workflows and list agree. It does not prove that a
   person reviewed the new commit: a bot pull request can satisfy it alone, and
   the pull request stays the review point.
+- CI runs a proposed Trivy release, like a proposed action, before a person has
+  reviewed it. The checksum shows which archive ran, not that it is safe. The
+  job runs on a hosted runner. Its token can only read repository contents, the
+  checkout keeps no credential and no repository secret reaches the job. The job
+  also writes the build cache of the pull request. A changed scanner could still
+  report its own scan as clean, so a reviewer of such a pull request must not
+  take the green scan as evidence for the scanner.
 - A Buildx release still needs hand work: the contract values and digests
   derived from the lock, one test hash and the recorded book. A Node or Python
   release still needs its bound copies moved. Each now waits in its own pull

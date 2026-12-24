@@ -165,7 +165,7 @@ func preparePlan(ctx context.Context, o Options) (plan, error) {
 		return p, err
 	}
 	p.epoch = wheels.SourceDateEpoch
-	source, input, image, authority, err := loadAuthority(ctx, o.RepositoryRoot)
+	source, input, image, authority, err := loadAuthority(ctx, o.RepositoryRoot, p.foundation)
 	if err != nil {
 		return p, err
 	}
@@ -199,7 +199,26 @@ func preparePlan(ctx context.Context, o Options) (plan, error) {
 	return p, nil
 }
 
-func loadAuthority(ctx context.Context, root string) (clrsfixture.SourceRecord, clrsfixture.GeneratorLockInput, clrsfixture.GeneratorImageContract, []member, error) {
+// checkAuthorityBinding compares four of the seven authority files with the
+// hashes of the bytes the foundation check read, so a change between the two
+// reads is refused. loadAuthority checks pyproject.toml against the hash in the
+// bound image contract. upstream.json and contract.json have no recorded hash:
+// their parsers refuse a changed value, not a changed byte.
+func checkAuthorityBinding(bodies map[string][]byte, foundation clrsfixture.GeneratorImageFoundation) error {
+	for _, bound := range []struct{ name, sha256 string }{
+		{"image-contract.json", foundation.ImageContractSHA256},
+		{"lock-input.json", foundation.LockInputSHA256},
+		{"uv.lock", foundation.DependencyLockSHA256},
+		{"wheelhouse.json", foundation.WheelhouseSHA256},
+	} {
+		if hashBytes(bodies[bound.name]) != bound.sha256 {
+			return fmt.Errorf("CLRS context %s differs from the checked foundation", bound.name)
+		}
+	}
+	return nil
+}
+
+func loadAuthority(ctx context.Context, root string, foundation clrsfixture.GeneratorImageFoundation) (clrsfixture.SourceRecord, clrsfixture.GeneratorLockInput, clrsfixture.GeneratorImageContract, []member, error) {
 	var source clrsfixture.SourceRecord
 	var input clrsfixture.GeneratorLockInput
 	var image clrsfixture.GeneratorImageContract
@@ -212,6 +231,9 @@ func loadAuthority(ctx context.Context, root string) (clrsfixture.SourceRecord, 
 		}
 		bodies[name] = body
 		members = append(members, dataMember("evidence/authority/"+name, body, 0o644))
+	}
+	if err := checkAuthorityBinding(bodies, foundation); err != nil {
+		return source, input, image, nil, err
 	}
 	source, err := clrsfixture.ParseSourceRecord(bodies["upstream.json"])
 	if err != nil {
@@ -226,7 +248,13 @@ func loadAuthority(ctx context.Context, root string) (clrsfixture.SourceRecord, 
 		return source, input, image, nil, err
 	}
 	image, err = clrsfixture.ParseGeneratorImageContract(bodies["image-contract.json"], bodies["lock-input.json"], source, generation)
-	return source, input, image, members, err
+	if err != nil {
+		return source, input, image, nil, err
+	}
+	if hashBytes(bodies["pyproject.toml"]) != image.DependencyLock.ProjectSHA256 {
+		return source, input, image, nil, errors.New("CLRS context pyproject.toml differs from the checked foundation")
+	}
+	return source, input, image, members, nil
 }
 
 func promiseMembers(ctx context.Context, o Options) ([]member, error) {

@@ -4,6 +4,8 @@
 
 import { isDeepStrictEqual } from "node:util";
 
+import { parseDocument } from "yaml";
+
 import { ACTION_PINS_PATH } from "./pin-authority.mjs";
 
 const actionPinsPattern = `/^${ACTION_PINS_PATH.replaceAll(".", "\\.")}$/`;
@@ -74,8 +76,9 @@ function ownBranchFindings(rules, relativePath) {
 // A disabled update would leave its pins behind without a pull request. Only
 // package rules and an ignoreDeps list that spell a name out are found. A
 // pattern, a rule by manager or file, an ignored path and a version limit are not.
-function disabledFindings(config, rules, relativePath) {
+function disabledFindings(config, rules, { actionNames, relativePath }) {
   const names = new Set([
+    ...actionNames,
     buildxManager.depNameTemplate,
     buildxManager.packageNameTemplate,
     trivyManager.depNameTemplate,
@@ -98,10 +101,10 @@ function disabledFindings(config, rules, relativePath) {
  *
  * @param {object} config - Parsed renovate.json.
  * @param {object[]} rules - Its package rules.
- * @param {string} relativePath - Path named in the findings.
+ * @param {{actionNames: Iterable<string>, relativePath: string}} context - Approved actions as renovate.json would name them, and the path named in the findings.
  * @returns {string[]} One finding per missing or weakened entry.
  */
-export function renovateLockstepFindings(config, rules, relativePath) {
+export function renovateLockstepFindings(config, rules, { actionNames, relativePath }) {
   const findings = [];
   const managers = Array.isArray(config?.customManagers) ? config.customManagers : [];
   const actionsManager = { managerFilePatterns: [actionPinsPattern] };
@@ -117,8 +120,31 @@ export function renovateLockstepFindings(config, rules, relativePath) {
   if (!managers.some((manager) => sameEntry(manager, buildxManager))) {
     findings.push(`${relativePath}: customManagers must move the Buildx client of the PDF renderer lock`);
   }
-  findings.push(...ownBranchFindings(rules, relativePath), ...disabledFindings(config, rules, relativePath));
+  findings.push(...ownBranchFindings(rules, relativePath), ...disabledFindings(config, rules, { actionNames, relativePath }));
   return findings;
+}
+
+/**
+ * Names the approved actions as the bot does: by repository, without the folder
+ * of an action inside it.
+ *
+ * @param {Map<string, string>} actionPins - Approved commit by action.
+ * @returns {Set<string>} Every action name and every repository name.
+ */
+export function renovateActionNames(actionPins) {
+  return new Set([...actionPins.keys()].flatMap((action) => [action, action.split("/", 2).join("/")]));
+}
+
+// The text match alone would accept a comment or a longer variable name, so some
+// step must also receive the same two values in its environment.
+function stepReceives(text, { currentValue, currentDigest }) {
+  const document = parseDocument(text, { strict: true, uniqueKeys: true });
+  if (document.errors.length > 0) {
+    return false;
+  }
+  return Object.values(document.toJS()?.jobs ?? {})
+    .flatMap((job) => (Array.isArray(job?.steps) ? job.steps : []))
+    .some((step) => step?.env?.TRIVY_VERSION === currentValue && step.env.TRIVY_SHA256 === currentDigest);
 }
 
 /**
@@ -130,9 +156,9 @@ export function renovateLockstepFindings(config, rules, relativePath) {
 export function trivyPinFindings(workflows) {
   return Object.entries(workflows).flatMap(([file, text]) => {
     const wantedPairs = file === trivyWorkflow ? 1 : 0;
-    const pairs = [...text.matchAll(new RegExp(`${trivyMatch}$`, "gmu"))].length;
+    const pairs = [...text.matchAll(new RegExp(`${trivyMatch}$`, "gmu"))];
     const lines = [...text.matchAll(/TRIVY_(?:VERSION|SHA256)["']?\s*[:=]/gu)].length;
-    return pairs === wantedPairs && lines === 2 * wantedPairs
+    return pairs.length === wantedPairs && lines === 2 * wantedPairs && pairs.every((pair) => stepReceives(text, pair.groups))
       ? []
       : [`${file}: Trivy must be pinned once, in ${trivyWorkflow}, as a TRIVY_VERSION line with the release tag followed by its TRIVY_SHA256 line, the shape renovate.json moves`];
   });

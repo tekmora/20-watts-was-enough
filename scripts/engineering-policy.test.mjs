@@ -94,7 +94,7 @@ import {
   validateReleaseBuilderWorkflowObject,
   validateReleaseCallerWorkflowObject,
   validateReleaseWorkflowObject,
-  validateRenovateConfigObject,
+  validateRenovateConfigObject as validateRenovateConfigWithActions,
   validateRetiredHostingPaths,
   validateResearchLanePythonWorkflowObject,
   validateRepositoryPolicy,
@@ -4793,6 +4793,9 @@ test("release pins the SBOM generator for every published container", () => {
     );
   }
 });
+
+// pin-lockstep.test.mjs plants the cases that need the approved actions.
+const validateRenovateConfigObject = (config) => validateRenovateConfigWithActions(config, { actionNames: [] });
 
 test("the update bot leaves the CLRS generator folder alone and keeps the preset ignore list", () => {
   const config = JSON.parse(readFileSync(new URL("../renovate.json", import.meta.url), "utf8"));
