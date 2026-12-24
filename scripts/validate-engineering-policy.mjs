@@ -2492,7 +2492,7 @@ function pullRequestGoSetupIsExact(setup) {
     && setup?.if === "github.event.pull_request.head.repo.full_name == github.repository"
     && propertiesMatch(setup?.with, {
       "go-version-file": "tooling/go.mod",
-      "cache-dependency-path": "tooling/go.sum",
+      cache: false,
     })
     && Object.keys(setup?.with ?? {}).length === 2
   );
@@ -2593,7 +2593,7 @@ export function validatePullRequestMetadataWorkflowObject(
     findings.push(`${relativePath}: pull-request metadata must keep its bounded hosted runner and maximum per-pull-request pending queue`);
   }
   if (!pullRequestMetadataStepsAreExact(job?.steps)) {
-    findings.push(`${relativePath}: pull-request metadata must skip path labeling on close, check out only trusted main, and run the exact bounded Go projection and lifecycle cleanup`);
+    findings.push(`${relativePath}: pull-request metadata must skip path labeling on close, check out only trusted main, build without a cache, and run the exact bounded Go projection and lifecycle cleanup`);
   }
   return findings;
 }

@@ -3413,7 +3413,7 @@ test("pull-request metadata uses only trusted main and explicit bounded authorit
   const valid = workflow("labeler");
   const triggerFinding = `${relativePath}: pull_request types for metadata must be opened, edited, synchronize, reopened, closed, and ready_for_review`;
   const permissionFinding = `${relativePath}: pull-request metadata needs only contents:read, issues:write, and pull-requests:write at job scope`;
-  const stepsFinding = `${relativePath}: pull-request metadata must skip path labeling on close, check out only trusted main, and run the exact bounded Go projection and lifecycle cleanup`;
+  const stepsFinding = `${relativePath}: pull-request metadata must skip path labeling on close, check out only trusted main, build without a cache, and run the exact bounded Go projection and lifecycle cleanup`;
   const boundaryFinding = `${relativePath}: pull-request metadata must keep its bounded hosted runner and maximum per-pull-request pending queue`;
   assert.deepEqual(validatePullRequestMetadataWorkflowObject(valid), []);
 
@@ -3452,6 +3452,15 @@ test("pull-request metadata uses only trusted main and explicit bounded authorit
     (step) => step.uses?.startsWith("actions/checkout@"),
   ).with.ref = "${{ github.event.pull_request.head.sha }}";
   assert.ok(validatePullRequestMetadataWorkflowObject(untrustedCheckout).includes(stepsFinding));
+
+  // setup-go restores a cache by default, and other jobs of the pull request can write that cache.
+  for (const cacheInputs of [{}, { cache: true }, { "cache-dependency-path": "tooling/go.sum" }]) {
+    const sharedCache = structuredClone(valid);
+    sharedCache.jobs.label.steps.find(
+      (step) => step.uses?.startsWith("actions/setup-go@"),
+    ).with = { "go-version-file": "tooling/go.mod", ...cacheInputs };
+    assert.ok(validatePullRequestMetadataWorkflowObject(sharedCache).includes(stepsFinding));
+  }
 
   const stalePathLabels = structuredClone(valid);
   stalePathLabels.jobs.label.steps.find(

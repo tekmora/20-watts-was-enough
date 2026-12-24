@@ -57,7 +57,9 @@ left others behind:
   reviewed it. The checksum shows which archive ran, not that it is safe. The
   job runs on a hosted runner. Its token can only read repository contents, the
   checkout keeps no credential and no repository secret reaches the job. The job
-  also writes the build cache of the pull request. A changed scanner could still
+  also writes the build cache of the pull request. The labeler, whose token can
+  write to issues and pull requests, therefore builds without a cache. A changed
+  scanner could still
   report its own scan as clean, so a reviewer of such a pull request must not
   take the green scan as evidence for the scanner.
 - A Buildx release still needs hand work: the contract values and digests
