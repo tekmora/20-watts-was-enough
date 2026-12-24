@@ -44,7 +44,8 @@ left others behind:
    digests stay in the image batch.
 4. `npm run validate:policy` refuses a `renovate.json` without exactly these
    managers and rules, and a Trivy pin outside the shape the manager reads. Only
-   the install step may name the pin, and its script must match a fixed text. It
+   the install step may name the pin, its script must match a fixed text, and its
+   job may set no option that could skip the script or ignore its failure. It
    also refuses `enabledManagers`, and a disabled package rule or an
    `ignoreDeps` entry that names one of these updates or an approved action.
 5. The job that runs Trivy writes no shared Go cache, and the policy check keeps

@@ -147,6 +147,14 @@ tar --extract --gzip --file "$archive" --directory "$RUNNER_TEMP/trivy-bin" triv
 printf '%s\\n' "$RUNNER_TEMP/trivy-bin" >> "$GITHUB_PATH"
 `;
 
+// Any other key on the job, such as "defaults" or "continue-on-error", could keep
+// the comparison from running or from stopping the job.
+const trivyJobKeys = new Set(["name", "needs", "if", "runs-on", "timeout-minutes", "permissions", "steps"]);
+
+function stepsOf(job) {
+  return Array.isArray(job?.steps) ? job.steps : [];
+}
+
 // The text match alone would accept a comment, a longer variable name or a pin on
 // an unrelated step. One step may name the values: the installer, which compares
 // the archive with the checksum before it unpacks it.
@@ -155,14 +163,16 @@ function installerReceives(text, { currentValue, currentDigest }) {
   if (document.errors.length > 0) {
     return false;
   }
-  const users = Object.values(document.toJS()?.jobs ?? {})
-    .flatMap((job) => (Array.isArray(job?.steps) ? job.steps : []))
-    .filter((step) => typeof step?.run === "string" && /TRIVY_(?:VERSION|SHA256)/u.test(step.run));
-  return isDeepStrictEqual(users, [{
+  const users = Object.values(document.toJS()?.jobs ?? {}).flatMap((job) => stepsOf(job)
+    .filter((step) => typeof step?.run === "string" && /TRIVY_(?:VERSION|SHA256)/u.test(step.run))
+    .map((step) => ({ job, step })));
+  return users.length === 1
+    && Object.keys(users[0].job).every((key) => trivyJobKeys.has(key))
+    && isDeepStrictEqual(users[0].step, {
     name: "Install the pinned Trivy scanner",
     env: { TRIVY_VERSION: currentValue, TRIVY_SHA256: currentDigest },
     run: trivyInstallScript,
-  }]);
+  });
 }
 
 /**

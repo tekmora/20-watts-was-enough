@@ -223,6 +223,8 @@ test("Trivy stays in the shape that moves its version and checksum together", ()
       `          cat <<'NOTE'\n          printf '%s  %s\\n' "$TRIVY_SHA256" "$archive" | sha256sum --check --strict\n          NOTE\n`),
     "a comparison whose failure is ignored": replaceOnce(text, "sha256sum --check --strict", "sha256sum --check --strict || true"),
     "a step that may fail": replaceOnce(text, "      - name: Install the pinned Trivy scanner\n", "      - name: Install the pinned Trivy scanner\n        continue-on-error: true\n"),
+    "a job whose shell runs no script": replaceOnce(text, "\n  container-smoke:\n", "\n  container-smoke:\n    defaults: { run: { shell: \"true {0}\" } }\n"),
+    "a job that may fail": replaceOnce(text, "\n  container-smoke:\n", "\n  container-smoke:\n    continue-on-error: true\n"),
     "a second installer": replaceOnce(text, otherStep, `      - name: Install again\n${pin}        run: echo "$TRIVY_VERSION $TRIVY_SHA256"\n${otherStep}`),
     "a download in a comment": replaceOnce(text, `"https://github.com/aquasecurity/trivy/`, `# "https://github.com/aquasecurity/trivy/`),
     "another step that uses the version alone": replaceOnce(text, otherStep, `      - name: Print the version\n        run: echo "$TRIVY_VERSION"\n${otherStep}`),
@@ -252,6 +254,18 @@ test("the policy check reads the Trivy lines of the workflows it validates", (t)
   validateRenovate(root, elsewhere);
   assert.equal(elsewhere.length, 1, elsewhere.join("\n"));
   assert.ok(elsewhere[0].startsWith(".github/workflows/other.yaml: Trivy must be pinned once"), elsewhere[0]);
+});
+
+test("the policy check refuses a shared Go cache in the Trivy job", (t) => {
+  const setup = "- name: Use Go 1.27 for closed image contexts";
+  const shareCache = (text) => {
+    const start = text.indexOf(setup);
+    assert.ok(start > 0, "the Trivy job sets up Go");
+    return text.slice(0, start) + replaceOnce(text.slice(start), "cache: false", "cache-dependency-path: tooling/go.sum");
+  };
+  assert.deepEqual(findingsAfter(t, { [ciPath]: shareCache }), [
+    `${ciPath}: job container-smoke must use Go from tooling/go.mod without a shared cache`,
+  ]);
 });
 
 test("a directory named like a workflow gives a finding and stops no check", (t) => {
