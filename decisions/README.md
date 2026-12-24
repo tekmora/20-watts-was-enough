@@ -95,7 +95,7 @@ than silently changing its outcome.
 | [0088](0088-impact-scope-ci-and-local-validation.md) | Impact-scope CI and local validation | accepted |
 | [0089](0089-publish-a-derived-mechanism-index.md) | Publish a derived mechanism index | accepted |
 | [0090](0090-re-record-book-provenance-for-dependency-records.md) | Re-record book provenance for dependency records without a render | accepted |
-| [0091](0091-derive-plain-version-copies-and-keep-reviewed-literals.md) | Derive plain version copies and keep reviewed literals | accepted |
+| [0091](0091-derive-plain-version-copies-and-keep-reviewed-literals.md) | Derive plain version copies and keep reviewed literals | accepted; item 1 superseded in part by [0139](0139-read-approved-action-buildx-and-buildkit-pins-from-one-file.md) |
 | [0092](0092-exclude-the-clrs-generator-folder-from-update-proposals.md) | Exclude the CLRS generator folder from update proposals | accepted |
 | [0093](0093-refuse-tool-attribution-in-commit-messages.md) | Refuse tool attribution in commit messages | accepted |
 | [0094](0094-name-the-hosted-runner-image-by-version.md) | Name the hosted runner image by version | accepted |
@@ -140,3 +140,4 @@ than silently changing its outcome.
 | [0136](0136-keep-exception-end-days-where-the-deadline-scan-reads-them.md) | Keep exception end days where the deadline scan reads them | accepted; the item 5 end day superseded by [0137](0137-renew-the-declared-verify-skip-to-2026-12-12.md); its declared-verify entry dropped by [0138](0138-drop-the-declared-verify-skip.md) |
 | [0137](0137-renew-the-declared-verify-skip-to-2026-12-12.md) | Renew the declared-verify skip to 2026-12-12 | accepted; item 2 superseded by [0138](0138-drop-the-declared-verify-skip.md) |
 | [0138](0138-drop-the-declared-verify-skip.md) | Drop the declared-verify skip | accepted |
+| [0139](0139-read-approved-action-buildx-and-buildkit-pins-from-one-file.md) | Read approved action, Buildx and BuildKit pins from one file | accepted |
