@@ -3837,14 +3837,25 @@ test("release policy binds native binaries and ingests them after the PDF render
     ".github/workflows/release-build.yml: the release plan redirect must stay inside the repository release-input directory",
   ));
 
-  const uncheckedImageOwner = structuredClone(valid);
-  const planStep = uncheckedImageOwner.jobs.release.steps.find((step) => (
-    typeof step.run === "string" && step.run.includes("experiment release-plan")
-  ));
-  planStep.run = planStep.run.replace(' --image-repository "ghcr.io/${GITHUB_REPOSITORY,,}"', "");
-  assert.ok(validateReleaseWorkflowObject(uncheckedImageOwner).includes(
-    ".github/workflows/release-build.yml: the release plan must be compared with the image repository the workflow publishes to",
-  ));
+  const ownerArgument = ' --image-repository "ghcr.io/${GITHUB_REPOSITORY,,}"';
+  const planOutput = " > build/release-inputs/experiment-release-plan.json";
+  for (const [reason, from, to] of [
+    ["argument removed", ownerArgument, ""],
+    ["argument in a comment", `${ownerArgument}${planOutput}`, `${planOutput} #${ownerArgument}`],
+    ["second argument wins", ownerArgument, `${ownerArgument} --image-repository "ghcr.io/owner/project"`],
+    ["failure ignored", planOutput, `${planOutput} || true`],
+    ["repository replaced", "set -euo pipefail", "set -euo pipefail\nGITHUB_REPOSITORY=owner/project"],
+  ]) {
+    const uncheckedImageOwner = structuredClone(valid);
+    const planStep = uncheckedImageOwner.jobs.release.steps.find((step) => (
+      typeof step.run === "string" && step.run.includes("experiment release-plan")
+    ));
+    assert.ok(planStep.run.includes(from), reason);
+    planStep.run = planStep.run.replace(from, () => to);
+    assert.ok(validateReleaseWorkflowObject(uncheckedImageOwner).includes(
+      ".github/workflows/release-build.yml: the release plan must be compared with the image repository the workflow publishes to",
+    ), reason);
+  }
 
   const ambientPDFBuilder = structuredClone(valid);
   ambientPDFBuilder.jobs.release.steps.find(
@@ -4324,6 +4335,22 @@ test("CI and release image policy preserve separate tooling and experiment ident
   const ciWorkflow = workflow("ci");
   const releaseWorkflow = workflow("release-build");
   assert.deepEqual(validateCiExperimentImageWorkflowObject(ciWorkflow), []);
+
+  const comparison = "Compare the manifest image names with this repository";
+  for (const [reason, change] of [
+    ["step removed", (steps, index) => steps.splice(index, 1)],
+    ["failure ignored", (steps, index) => { steps[index].run += " || true"; }],
+    ["failure allowed", (steps, index) => { steps[index]["continue-on-error"] = true; }],
+    ["step skipped", (steps, index) => { steps[index].if = "false"; }],
+    ["before the repository is known", (steps, index) => steps.unshift(...steps.splice(index, 1))],
+  ]) {
+    const uncheckedNames = structuredClone(ciWorkflow);
+    const steps = uncheckedNames.jobs["container-smoke"].steps;
+    change(steps, steps.findIndex(({ name }) => name === comparison));
+    assert.ok(validateCiExperimentImageWorkflowObject(uncheckedNames).includes(
+      ".github/workflows/ci.yml: container-smoke must compare the manifest image names with the repository it runs in",
+    ), reason);
+  }
   assert.deepEqual(validateReleaseExperimentImageWorkflowObject(releaseWorkflow), []);
 
   const sharedCiImage = structuredClone(ciWorkflow);

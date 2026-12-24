@@ -99,7 +99,7 @@ go -C tooling run ./cmd/20w experiment validate --root ..
 
 Containers are the public execution default. Release automation now admits one
 image per released experiment instead of one image containing unrelated
-harnesses. Releases from v0.3.0 whose source contains and passes the release
+harnesses. Releases from v0.5.0 whose source contains and passes the release
 workflow publish the two Linux `amd64` images below. The runtime column names
 the runtime of this source revision; an earlier release binds the runtime in
 its own `python-environment.lock.json` and `oci-images.json`:
@@ -109,8 +109,8 @@ its own `python-environment.lock.json` and `oci-images.json`:
 | Fixture 007 | `ghcr.io/tekmora/20-watts-was-enough-fixture-007` | Node.js 26.15.0 and the closed Fixture 007 runtime files |
 | Fixture 019 | `ghcr.io/tekmora/20-watts-was-enough-fixture-019` | Node.js 26.15.0, CPython 3.15.2, NumPy 2.5.4 and the closed Fixture 019 runtime files |
 
-Releases up to v0.4.1 were published under the project's former organisation.
-Their images stay at `ghcr.io/cordanallm/20-watts-was-enough-…`, and the
+Releases v0.3.0 to v0.4.1 were published under the project's former
+organisation. Their images stay at `ghcr.io/cordanallm/20-watts-was-enough-…`, and the
 `oci-images.json` of each release names the exact address.
 
 For an admitted release, download its checksum-bound and attested

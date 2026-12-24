@@ -20,6 +20,7 @@ import {
   extractChangelogSection,
   parseReleaseArguments,
   parseReleaseTag,
+  extractReleaseStatus,
   prepareReleaseAssets,
   unwrapMarkdownProse,
   validateVersionAgreement,
@@ -672,6 +673,13 @@ test("release preparation refuses notes that do not separate evidence, plan and 
     ["### Missing\n\n- No result.\n\n", "", /must hold ### Evidence, ### Plan, ### Missing in that order/u],
     ["- No result.\n", "", /### Missing must contain content/u],
     ["### Plan", "### Evidence", /in that order/u],
+    [
+      "## Contributors and responsibility",
+      "## What this release shows\n\n## Contributors and responsibility",
+      /exactly one ## What this release shows/u,
+    ],
+    ["](../../research/claims.md)", "](../claims.md)", /may link only to https/u],
+    ["](../../research/claims.md)", "](#plan)", /may link only to https/u],
   ]) {
     await writeFile(disclosurePath, complete.replace(from, to));
     await assert.rejects(prepareReleaseAssets({
@@ -680,6 +688,14 @@ test("release preparation refuses notes that do not separate evidence, plan and 
       tag,
     }), message);
   }
+});
+
+test("release status reads a disclosure with Windows line ends", () => {
+  const disclosure = fixtureDisclosure();
+  assert.equal(
+    extractReleaseStatus(disclosure.replaceAll("\n", "\r\n"), tag, disclosureRelativePath),
+    extractReleaseStatus(disclosure, tag, disclosureRelativePath),
+  );
 });
 
 test("rc version agreement requires the base manifests and dated changelog", async (t) => {

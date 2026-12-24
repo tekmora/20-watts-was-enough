@@ -270,8 +270,13 @@ export function extractReleaseStatus(disclosure, tag, relativePath) {
       `${relativePath} ${heading} must contain content`,
     );
   }
-  return section.join("\n").trimEnd()
+  const status = section.join("\n").trimEnd()
     .replaceAll("](../../", `](https://github.com/cordanaLLM/20-watts-was-enough/blob/${tag}/`);
+  invariant(
+    !/\]\((?!https:\/\/)/u.test(status),
+    `${relativePath} ${releaseStatusHeading} may link only to https:// or ../../ targets`,
+  );
+  return status;
 }
 
 export function extractChangelogSection(changelog, version) {

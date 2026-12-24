@@ -31,9 +31,10 @@ analytical consequences of the smoke configuration, not measured performance.
 
 ## Run the released image
 
-A v0.3.0 or later release whose source contains and passes the release workflow
+A v0.5.0 or later release whose source contains and passes the release workflow
 publishes the scoped Linux `amd64` image at
-`ghcr.io/tekmora/20-watts-was-enough-fixture-007`. It contains Node.js 26.15.0
+`ghcr.io/tekmora/20-watts-was-enough-fixture-007`. Images of v0.3.0 to v0.4.1
+stay at `ghcr.io/cordanallm/20-watts-was-enough-fixture-007`. The image contains Node.js 26.15.0
 and only the closed runtime files needed by this fixture. Follow the
 [digest-first container instructions](../README.md#fixture-007-optical-null-space-diagnostic)
 to retain the smoke output, run analysis and validation, and report the exact

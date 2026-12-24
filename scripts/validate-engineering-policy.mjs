@@ -78,7 +78,18 @@ const fixture019ImagePolicy = Object.freeze({
   packageCommand: "go -C tooling run ./cmd/20w experiment package-node-image --root .. --artifact fixture-019 --output ../build/container-contexts/fixture-019",
 });
 
-const releaseImageRepositoryArgument = '--image-repository "ghcr.io/${GITHUB_REPOSITORY,,}"';
+// Compared whole: a comment, a second flag, `|| true` or a new assignment of
+// GITHUB_REPOSITORY would each keep the text and lose the comparison.
+const releasePlanScript = [
+  "set -euo pipefail",
+  "./build/release-inputs/20w-linux-amd64 version --json",
+  "./build/release-inputs/20w-linux-amd64 validate docs --root .",
+  'go -C tooling run ./cmd/20w experiment release-plan --root .. --json --image-repository "ghcr.io/${GITHUB_REPOSITORY,,}" > build/release-inputs/experiment-release-plan.json',
+].join("\n");
+const ciImageNameStep = Object.freeze({
+  name: "Compare the manifest image names with this repository",
+  run: 'go -C tooling run ./cmd/20w experiment release-plan --root .. --image-repository "ghcr.io/${IMAGE_REPOSITORY}"',
+});
 
 const canonicalRepositoryUrl = "https://github.com/cordanaLLM/20-watts-was-enough";
 
@@ -2751,7 +2762,7 @@ function validateReleasePreparation(steps, indices, relativePath) {
   )) {
     findings.push(`${relativePath}: the release plan redirect must stay inside the repository release-input directory`);
   }
-  if (indices.execute >= 0 && !steps[indices.execute].run.includes(releaseImageRepositoryArgument)) {
+  if (indices.execute >= 0 && steps[indices.execute].run.trim() !== releasePlanScript) {
     findings.push(`${relativePath}: the release plan must be compared with the image repository the workflow publishes to`);
   }
   return findings;
@@ -3565,6 +3576,18 @@ function validateCiImageRuntimeSteps(steps, relativePath, findings) {
   validateHardenedDockerRuns(smokeSource, 3, relativePath, "Fixture 019", findings);
 }
 
+function validateCiImageNameStep(steps, relativePath, findings) {
+  const step = findStepByName(steps, ciImageNameStep.name);
+  recordExpectation(
+    findings,
+    step?.run?.trim() === ciImageNameStep.run
+      && step.if === undefined
+      && step["continue-on-error"] === undefined
+      && stepPosition(steps, ciImageNameStep.name) > stepPosition(steps, registryRepositoryDerivation.name),
+    `${relativePath}: container-smoke must compare the manifest image names with the repository it runs in`,
+  );
+}
+
 export function validateCiExperimentImageWorkflowObject(
   workflow,
   relativePath = ".github/workflows/ci.yml",
@@ -3578,6 +3601,7 @@ export function validateCiExperimentImageWorkflowObject(
   }
   validateBuildxSetup(steps, relativePath, authority, findings);
   validateRegistryRepositoryDerivation(steps, relativePath, findings, "Build the CLRS shakedown specialist image");
+  validateCiImageNameStep(steps, relativePath, findings);
   validateCiManifestReleaseImageParity(root, workflow, relativePath, findings);
   validateCiFixture007Image(steps, relativePath, findings);
   validateCiFixture019Context(steps, relativePath, findings);

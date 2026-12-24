@@ -189,6 +189,7 @@ func TestCheckImageRepositoryRefusesAnotherOwner(t *testing.T) {
 	}{
 		{"matching owner", "ghcr.io/owner/project", "", plan[:1]},
 		{"one image under a former owner", "ghcr.io/owner/project", `fixture-019 names image "ghcr.io/former/project-fixture-019"`, plan},
+		{"longer repository name", "ghcr.io/owner/pro", `fixture-007 names image "ghcr.io/owner/project-fixture-007"`, plan[:1]},
 		{"empty repository", "", "published image repository is empty", plan[:1]},
 		{"empty plan", "ghcr.io/owner/project", "no release images are declared", nil},
 	} {
