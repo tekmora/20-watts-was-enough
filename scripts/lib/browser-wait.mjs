@@ -21,6 +21,7 @@ function waitFailure(label, chargedMs, wallMs, snapshot, cause) {
 
 // The real-clock watchdog also bounds a probe that never returns. Injected
 // clocks advance in probe/sleep, allowing deterministic deadline tests.
+// Test: "a real probe that never settles is bounded by the watchdog"
 async function boundedProbe(probe, remainingMs, clock, expired) {
   if (clock !== systemClock) return probe();
   let timer;
@@ -59,7 +60,7 @@ export async function waitForCondition({
     try {
       snapshot = await boundedProbe(probe, Math.max(1, remainingMs), clock, expired);
     } catch (cause) {
-      // A page/transport error is still a failure; starvation is never a pass.
+      // A page/transport error is still a failure; starvation does not count as a pass.
       throw expired(cause);
     }
     const now = clock.now();

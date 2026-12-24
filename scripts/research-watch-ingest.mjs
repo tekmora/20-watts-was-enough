@@ -91,6 +91,8 @@ function normalizedUrl(raw) {
 /**
  * True when a value holds a backtick or ends in its encoded form `%60`, the shape of the 2026-11-10 delimiter leak;
  * the extractor drops such values and `catalogLinkFindings` refuses them, so the two cannot disagree.
+ * Test: "link extraction drops malformed candidates instead of aborting"
+ * Test: "committed catalog keeps only extractor-clean URLs and keys; planted leaks are named"
  *
  * @param {string} value
  * @returns {boolean}
@@ -153,11 +155,13 @@ function matchesUrlGrammar(value) {
 }
 
 /**
- * Trim, parse and normalise a URL candidate until it is stable, at most 8 rounds, so every stored URL re-extracts to
- * itself. A candidate the URL parser rejects, or one that does not settle, is dropped rather than thrown. A URL ending
+ * Trim, parse and normalise a URL candidate until it is stable, so every stored URL re-extracts to
+ * itself. A candidate the URL parser rejects is dropped rather than thrown. A URL ending
  * in an encoded backtick (`%60`) is also dropped because it cannot be told apart from the 2026-11-10 delimiter leak. A
  * normalised URL that leaves the candidate grammar (IDNA maps some host characters to `"`, `{`, `}`) is dropped, so
  * every kept URL re-extracts to itself.
+ * Test: "link extraction is a fixed point"
+ * Test: "link extraction drops malformed candidates instead of aborting"
  *
  * @param {string} candidate
  * @returns {string | undefined}
@@ -234,10 +238,12 @@ export function extractLinks(body) {
 }
 
 /**
- * Barrier for the 2026-11-10 delimiter leak: a catalog may hold only URLs the current extractor produces, and each
- * canonical key must derive from its origins. Retained records are copied without re-extraction, so runCli refuses
+ * Barrier for the 2026-11-10 delimiter leak: a catalog may hold only URLs the current extractor
+ * produces. Retained records are copied without re-extraction, so runCli refuses
  * to write either catalog with findings, and the committed catalog is tested too. The extractor drops URLs ending in
  * `%60`; this barrier uses the extractor's predicate so keys derived from stored links cannot accept a leaked key.
+ * Test: "committed catalog keeps only extractor-clean URLs and keys; planted leaks are named"
+ * Test: "CLI refuses to republish a retained record that fails the link rules"
  *
  * @param {{entries: object[]}} catalog public or private catalog; both have the same shape
  * @returns {string[]} one line per finding; empty when the catalog is clean
@@ -262,8 +268,10 @@ export function catalogLinkFindings(catalog) {
 }
 
 /**
- * Refuse findings in either catalog before any output is written. Public findings are safe to print after the
- * private-leak barrier; private findings name private repositories and links, so print only their count.
+ * Refuse findings in either catalog before any output is written. Public findings are safe to print;
+ * private findings name private repositories and links, so print only their count.
+ * Test: "CLI refuses to republish a retained record that fails the link rules"
+ * Test: "CLI refuses a retained private record that fails the link rules without printing it"
  *
  * @param {object} publicCatalog catalog intended for `leads.json`
  * @param {object} privateCatalog catalog intended for the local private file
@@ -545,7 +553,7 @@ function checkPrivateOrigins(publicCatalog, privateCatalog, previous, { records,
   const copies = previous.filter(endsPrivate).concat(records.filter(endsPrivate));
   for (const issue of rawIssues) {
     const name = issueRepository(issue);
-    // A fresh listing establishes visibility even when the old name was never loaded.
+    // A fresh listing establishes visibility even when the old name was not loaded.
     const source = freshById.get(issue.node_id) ?? metadata.get(name);
     if (!endsPrivate(issue) && source?.visibility === "public") continue;
     copies.push({ stable_key: `${name}#${issue.number}`, node_id: issue.node_id, title: issue.title, url: issue.html_url });
@@ -1006,6 +1014,10 @@ function cliEnvironment({ args = process.argv.slice(2), env = process.env, root 
  * Run one ingestion: fetch issues updated since the watermark, merge them with retained records, refuse private leaks
  * and links that break the extractor rules, then write both catalogs, the watermark and run telemetry (or only compare
  * with `--check`). It prints up to 20 refused links before refusing; a refusing check throws before anything is written.
+ * Test: "CLI prints public refused links and only a count of private ones"
+ * Test: "CLI rejects private path escapes, symlinks, malformed records and leaks without replacing files"
+ * Test: "CLI drops refused URLs from fetched issues and names only 20 retained findings"
+ * Test: "CLI refuses a retained private record that fails the link rules without printing it"
  *
  * @param {object} [input] cliEnvironment overrides and optional lower privateOriginLimit and responseValueLimit for fixtures
  * @returns {Promise<{exitCode: number, message: string}>} exit code 2 without a token, 1 for a stale `--check`

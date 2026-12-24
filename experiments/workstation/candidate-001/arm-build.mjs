@@ -69,7 +69,10 @@ export async function buildArms({ out, writeConfig = false }, dependencies = {})
   return record;
 }
 
-// verifyArmBinaries refuses absent, oversized or changed binaries before any VM operation.
+// verifyArmBinaries refuses changed binaries.
+// Test: "R38 binary preflight: missing and mismatched binary refused"
+// Test: experiments/workstation/candidate-001/vm-run.test.mjs
+// "R38 binary mismatch: every cell not_run and no VM call"
 export async function verifyArmBinaries(config, directory = ARM_BUILD_DIRECTORY, dependencies = {}) {
   const read = dependencies.read ?? readBounded;
   try {

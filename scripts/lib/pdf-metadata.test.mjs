@@ -273,12 +273,12 @@ else process.stdout.write("Dashboard anchor default tail\\nEquation anchor defau
 }
 
 // Windows cannot execute the shebang script above: spawnSync reports ENOENT for
-// it, and Node refuses .cmd and .bat files without a shell, which the audited
-// code deliberately never uses. The same fake is therefore compiled into a real
-// executable with the C# compiler that ships in the .NET Framework directory of
-// every Windows installation. It mirrors the script's arguments, exit codes,
-// output bytes, and JSONL log line for line; POSIX mode bits have no Windows
-// representation and are logged as null.
+// it, and Node does not start .cmd and .bat files without a shell, which the
+// audited code deliberately avoids. The same fake is therefore compiled into a
+// real executable with the C# compiler that ships in the .NET Framework
+// directory of every Windows installation. It mirrors the script's arguments,
+// exit codes, output bytes, and JSONL log line for line; POSIX mode bits have no
+// Windows representation and are logged as null.
 const WINDOWS_FAKE_POPPLER_SOURCE = String.raw`using System;
 using System.IO;
 using System.Security.Cryptography;

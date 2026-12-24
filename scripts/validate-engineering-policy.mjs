@@ -2058,6 +2058,10 @@ function validateCiImpactSuccessNeedsAndEnvironment(success, successStep, relati
 
 // Exact occurrence counts: full and impact cases each name these lines a
 // fixed number of times, so a dropped or duplicated case is refused.
+// Test: scripts/engineering-policy.test.mjs
+// "CI success pins visual needs, result and exactly one check per mode"
+// Test: scripts/engineering-policy.test.mjs
+// "CI selected-lane aggregation and artifact dispatch fail closed"
 const ciImpactSuccessLineCounts = Object.freeze([
   ['require_state visual-baselines "$RESULT_VISUAL" success', 1],
   ['require_selection visual-baselines "$RESULT_VISUAL" "$visual_selected"', 1],
@@ -4902,6 +4906,8 @@ function reachedTestCommands(scripts, catalogue, relativePath) {
 /**
  * Collect only node test-runner operands from reached commands and reject bare
  * default discovery; both passes are bounded by scripts and command lengths.
+ * Test: scripts/engineering-policy.test.mjs
+ * "test file reachability rejects unnamed npm runs and default discovery"
  */
 function reachedTestArguments(commands, findings, relativePath) {
   const arguments_ = [];
@@ -5089,6 +5095,8 @@ const renovatePresetIgnorePaths = Object.freeze([
 ]);
 // The CLRS generator lock is resolved once against a fixed cutoff; it changes
 // only as a reviewed re-resolution, never as an update proposal.
+// Test: scripts/engineering-policy.test.mjs
+// "the update bot leaves the CLRS generator folder alone and keeps the preset ignore list"
 const renovateExcludedFolders = Object.freeze(["tooling/clrs-generator/**"]);
 // A tool version passed as a workflow input (the bot's dependency type
 // `uses-with`) is bound to a lock outside the workflow: Python to the
@@ -5129,6 +5137,8 @@ function renovateGroupFindings(config, rules, relativePath) {
 // The hosted bot updates lock files with tools it installs itself. Without an
 // explicit constraint it ran a newer Node than the pinned one, and the strict
 // engine check refused every lock update; the constraints name the pins.
+// Test: scripts/engineering-policy.test.mjs
+// "the update bot updates lock files with the pinned Node and npm"
 function renovateToolConstraintFindings(config, relativePath) {
   const expected = { node: runtimePolicy.nodeVersion, npm: runtimePolicy.npmVersion };
   const constraints = config?.constraints;
@@ -5607,8 +5617,9 @@ export function validateEngineManagedWorkflowObject(workflow, relativePath) {
 
 // A superseded pull-request run cancels so it stops holding jobs under the
 // organisation's job cap; a main run keys its group on the commit and always
-// finishes, because the main rollup needs every commit's result. Paths are
-// matched exactly; engine-managed workflows keep their carve-out.
+// finishes, because the main rollup needs every commit's result.
+// Test: scripts/engineering-policy.test.mjs
+// "superseded pull-request runs cancel on branches while main runs never cancel"
 export const supersededRunConcurrencyGroup =
   "${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}";
 
@@ -5943,9 +5954,15 @@ export function validateCurrentResearchDisclosure(root = defaultRoot) {
 // lefthook.yml is the engine's rendering; lefthook-local.yml holds this
 // repository's own jobs and is merged over it. The local file may touch a
 // generated job only through an exception declared in
-// scripts/dated-exceptions.json: one hook, one job, `skip: true` and an end
+// scripts/dated-exceptions.json: one job, `skip: true` and an end
 // day, `expires` (decisions 0095 and 0136). After that day the skip is refused
 // like an undeclared one.
+// Test: scripts/engineering-policy.test.mjs
+// "a local hook file may skip a generated job only by a dated exception"
+// Test: scripts/engineering-policy.test.mjs
+// "the local hook file cannot change generated jobs or hook settings"
+// Test: scripts/engineering-policy.test.mjs
+// "a synthetic pre-commit exception permits only a used, unexpired skip"
 const generatedHookFile = "lefthook.yml";
 const localHookFile = "lefthook-local.yml";
 export const generatedHookJobSkips = GENERATED_HOOK_JOB_SKIPS;
@@ -6023,7 +6040,9 @@ function validateUnusedHookJobSkips(local, skips, relativePath) {
   for (const exception of skips) {
     const commands = local[exception.hook]?.commands ?? {};
     if (Object.hasOwn(commands, exception.job)) continue;
-    // The double-run diagnostic already refuses this missing gate skip.
+    // The double-run diagnostic already reports this missing gate skip.
+    // Test: scripts/engineering-policy.test.mjs
+    // "the pinned-node gate replays the generated gate line"
     if (exception.hook === pinnedNodeGate.hook && exception.job === pinnedNodeGate.generatedJob
       && Object.hasOwn(commands, pinnedNodeGate.job)) continue;
     findings.push(
@@ -6073,6 +6092,10 @@ function validateLocalHooks(root, today, findings) {
 // last day (decision 0095, point 10). After that day the exclude is refused
 // like an undeclared one. The include globs are pinned as well, because a
 // narrower glob would remove a file without naming it.
+// Test: scripts/engineering-policy.test.mjs
+// "the type check leaves out a file only by a dated exception"
+// Test: scripts/engineering-policy.test.mjs
+// "the type-check configuration cannot drop a file by another route"
 const typeCheckConfigFile = "tsconfig.json";
 const typeCheckInclude = Object.freeze(["**/*.ts", "**/*.tsx", "**/*.mts"]);
 const typeCheckBaseExcludes = Object.freeze(["node_modules"]);

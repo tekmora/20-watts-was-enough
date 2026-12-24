@@ -212,7 +212,7 @@ async function atomicCreateJson(filePath, document) {
   } catch (error) {
     failure = error;
   } finally {
-    // An exclusive open that failed never gave us ownership of this name.
+    // If the exclusive open failed, this name is not ours to remove.
     if (handle) {
       if (!closed) {
         try {

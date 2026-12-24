@@ -102,6 +102,7 @@ async function drainBufferedReload(server, origin) {
 // createViteServer sets NODE_ENV to "development" when it is unset and never
 // restores it; a later in-process Vite build would then bundle development
 // modules, so NODE_ENV is restored together with the overrides.
+// Test: "starting the server leaves NODE_ENV as the caller had it"
 function applyEnvironment(overrides) {
   const keys = new Set([...Object.keys(overrides), "NODE_ENV"]);
   const previous = Object.fromEntries([...keys].map((key) => [key, process.env[key]]));
@@ -115,7 +116,7 @@ function applyEnvironment(overrides) {
 }
 
 // A rejection after the deadline settles reaches Promise.race, which already
-// subscribed, so a late failure is never unhandled.
+// subscribed, so a late failure has a handler.
 async function initServer(createServer, cacheDir, entries, state) {
   let created;
   try {
@@ -130,7 +131,8 @@ async function initServer(createServer, cacheDir, entries, state) {
     state.restoreEnvironment();
   }
   if (state.timedOut) {
-    // The caller already received the deadline error and never saw this server.
+    // The caller already received the deadline error and holds no server to close.
+    // Test: "a server whose creation outlasts the readiness budget rejects promptly and closes once resolved"
     await created.close();
     return;
   }

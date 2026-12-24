@@ -103,7 +103,7 @@ function commandFor(opportunity, observedVersion) {
 /**
  * Execute an actuator-shaped trial entirely inside a versioned local-state
  * simulator. It deliberately has no transport or device interface: "commit"
- * means publishing one immutable state/journal bundle, never moving hardware.
+ * means publishing one immutable state/journal bundle, not moving hardware.
  */
 export async function executeActuatorCommandTrial({
   root,
@@ -202,7 +202,8 @@ export async function executeActuatorCommandTrial({
       committedPath = path.join(generations, generationName(nextVersion));
       try {
         // An exclusive hard-link publication is a single-filesystem atomic
-        // commit. A racing generation wins; this trial then refuses stale state.
+        // commit. If another generation was linked first, link fails with EEXIST
+        // and this trial records a stale version.
         await link(preparedPath, committedPath);
       } catch (error) {
         if (error.code !== "EEXIST") throw error;

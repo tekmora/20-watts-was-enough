@@ -191,7 +191,11 @@ async function attemptBlock(block, context, operations) {
   return { ready, reason: null };
 }
 
-// Admitted blocks always attempt teardown; refusal never touches a VM.
+// runBlock tears an admitted block down after its cells. A refused block start
+// launches and deletes no VM.
+// Test: "VM block: fake success and teardown; no incus executed"
+// Test: "VM teardown refuses wrong identity and reports deletion failure"
+// Test: "VM block-start refusal: every planned cell saved with context, no launch or deletion"
 export async function runBlock(block, context, operations = {}) {
   validatePlanUnits(block, context.config);
   const started = { now: context.clock.now(), unix: Date.parse(context.clock.wall()) };

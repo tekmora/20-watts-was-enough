@@ -43,6 +43,8 @@ function pushContainer(stack, value, depth, label) {
  * with `${label} canonicalization rejects ...` errors. strict: false keeps the
  * JSON.stringify fallback of the loose copies, including their text for
  * undefined leaves ("" in arrays, "undefined" in objects).
+ * Test: "canonicalJson strict mode refuses non-JSON values with the caller label"
+ * Test: "canonicalJson loose mode keeps the JSON.stringify text for undefined leaves"
  */
 export function canonicalJson(root, { strict = true, label = "JSON" } = {}) {
   const chunks = [];

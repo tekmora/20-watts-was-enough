@@ -75,7 +75,7 @@
     {
       "role": "checkpoint-ledger-library",
       "path": "../lib/checkpoint-ledger.mjs",
-      "sha256_exact_bytes": "cc3153302c10bef5eaf688cb2f9248524e04a60b7b31732a44107957b9f90dbe"
+      "sha256_exact_bytes": "aa4ed84374b80dad3a5ba4151d44675901a1b3869a4d742b16c8e037a4b7c2b7"
     },
     {
       "role": "node-runtime-policy",

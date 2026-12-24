@@ -58,6 +58,8 @@ const baseRuntimeExpression = "import json, platform; print(json.dumps({'python_
 
 // assertFixture019Runtime refuses a worker environment record that does not match the lock,
 // naming the interpreter, what it reported and what the lock pins.
+// Test: experiments/workstation/fixture-019/python-runtime.test.mjs
+// "a runtime matching the lock passes and every mismatched field is refused"
 export function assertFixture019Runtime(actual, lock, command) {
   if (
     actual?.python_implementation === lock.python_implementation
@@ -159,9 +161,11 @@ function versionedPythonName(version) {
 // choice cannot depend on the working directory); (2) a valid user-owned cached venv at
 // <XDG_CACHE_HOME or ~/.cache>/fixture-019-python/venv-<version>/bin/python accepted by the
 // worker runtime probe; (3) python{major}.{minor} on environment.PATH when accepted by the
-// worker runtime probe; or (4) bare `python` as last resort. Never provisions a venv; call
-// provisionFixture019Python for that. Callers still check the runtime against
+// worker runtime probe; or (4) bare `python` as last resort. To provision
+// a venv, call provisionFixture019Python. Callers still check the runtime against
 // python-environment.lock.json.
+// Test: experiments/workstation/fixture-019/python-runtime.test.mjs
+// "a relative interpreter path is refused with the variable name"
 export function fixture019PythonCommand(environment = process.env) {
   const configured = configuredFixture019Python(environment);
   if (configured !== null) return configured;
@@ -261,8 +265,9 @@ function publishStagedVenv(staging, venvDir) {
   if (movedExisting) rmSync(oldDir, { recursive: true, force: true });
 }
 
-// assertProvisionTimeout rejects non-integer or non-positive millisecond bounds before any
-// provisioning probe or child process starts.
+// assertProvisionTimeout rejects non-integer or non-positive millisecond bounds.
+// Test: experiments/workstation/fixture-019/python-runtime.test.mjs
+// "provisionFixture019Python rejects non-positive or non-integer timeout bounds before any subprocess"
 function assertProvisionTimeout(name, value) {
   if (!Number.isSafeInteger(value) || value <= 0) {
     throw new Error(`${name} must be a positive integer, got ${String(value)}.`);
@@ -276,7 +281,7 @@ function isKillablePid(pid) {
 // killProvisionProcessGroup sends SIGKILL to a POSIX child's process group,
 // ignoring ESRCH when the group already exited.
 function killProvisionProcessGroup(pid) {
-  // POSIX kill(-1) signals every user process; a spawned child pid is always above 1.
+  // POSIX kill(-1) signals every user process; a spawned child's pid is above 1.
   if (process.platform === "win32" || !isKillablePid(pid)) return;
   try {
     process.kill(-pid, "SIGKILL");
@@ -1534,9 +1539,10 @@ async function isNonemptyRawWithoutCheckpoint(rawPath, checkpointPath) {
   }
 }
 
-// openRunLedger opens the checkpoint ledger bound to the supplied run identity and Fixture
-// 019 record contract, refuses adopting a nonempty ledger without checkpoint.json, and
+// openRunLedger opens the checkpoint ledger bound to the supplied run identity,
+// refuses adopting a nonempty ledger without checkpoint.json, and
 // writes an initial 0-record identity-bound checkpoint before the first append.
+// Test: "fresh run writes initial checkpoint before first append and resume refuses missing or mismatched stale checkpoint"
 async function openRunLedger(rawPath, checkpointPath, identity, track) {
   let ledger;
   try {
@@ -1569,8 +1575,8 @@ async function openRunLedger(rawPath, checkpointPath, identity, track) {
   return ledger;
 }
 
-// prepareRunDirectory requires the output's existence to match the resume request and
-// rejects unsafe paths or non-regular run files before execution can write evidence.
+// prepareRunDirectory rejects an output redirected outside the repository.
+// Test: "output creation refuses a repository junction redirected outside the repository"
 async function prepareRunDirectory(directory, resume) {
   await assertSafeOutputPath(directory);
   await mkdir(path.dirname(directory), { recursive: true });
@@ -1591,8 +1597,9 @@ async function prepareRunDirectory(directory, resume) {
   ].map((name) => assertRegularOutputFile(path.join(directory, name), { allowMissing: true })));
 }
 
-// simulateRemainingUnits runs only unfinished work, refuses responses for another unit, and
-// refreshes a stale checkpoint even when no units remain.
+// simulateRemainingUnits runs only unfinished
+// work and refreshes a stale checkpoint even when no units remain.
+// Test: "resume refreshes stale checkpoint when no units remain, refuses missing checkpoint, and leaves current checkpoint untouched"
 async function simulateRemainingUnits(worker, ledger, units, track) {
   const remaining = remainingWorkUnits(units, ledger.completedWorkKeys(), track.unitWorkKey);
   for (const unit of remaining) {

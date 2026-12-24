@@ -8,12 +8,13 @@ import { fileURLToPath } from "node:url";
 
 // Runs after `npm run build`: the validator accepts a copy of the built Pages
 // artifact and refuses the same copy once a defect is planted in it.
+// Test: "Pages build validator accepts the built artifact and refuses planted defects"
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const validatorName = "validate-github-pages-build.mjs";
 const outputName = "dist-github-pages";
 const validatorTimeoutMs = 300_000;
-// Evidence readers refuse paths that resolve outside the repository root, so
+// Evidence readers fail on paths that resolve outside the repository root, so
 // the repository is copied; only dependencies and local-only state are linked.
 const linkedEntries = new Set([
   ".cache", ".claude", ".standards", ".vite", ".workingdir", ".workingdir2",

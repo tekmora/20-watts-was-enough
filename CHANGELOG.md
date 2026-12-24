@@ -776,6 +776,13 @@ the exact diff; this file records why the project changed.
 
 ### Fixed
 
+- Correct code comments that promised more than a test shows. Each
+  promise in the changed comments was checked by breaking the behaviour
+  and running the test the comment names. Comments whose test stayed
+  green now name the test that fails, or no longer make the promise.
+  The Fixture 026 digests move because they cover the comments of the
+  checkpoint library. No code behaviour changes.
+
 - The research-watch publisher names the GitHub step that failed and an
   allow-listed cause code, such as an HTTP status or a GraphQL error type.
   Before this change every failure printed one fixed sentence, so a failing

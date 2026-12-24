@@ -26,7 +26,10 @@ export function gitEnvironment(root) {
   return env;
 }
 
-/** Reject excess NUL-delimited entries before allocating an inventory. */
+/**
+ * Reject more than maxEntries NUL-delimited entries.
+ * Test: "repository inventory accepts the entry limit and rejects one entry over it"
+ */
 function assertEntryLimit(output, maxEntries) {
   let offset = 0;
   for (let count = 0; count <= maxEntries; count += 1) {
