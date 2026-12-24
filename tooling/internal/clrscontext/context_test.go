@@ -326,6 +326,7 @@ func TestLoadAuthorityRejectsFilesChangedAfterTheFoundationCheck(t *testing.T) {
 		{"other Buildx version", "image-contract.json", otherVersion},
 		{"image contract", "image-contract.json", newline},
 		{"lock input", "lock-input.json", newline},
+		{"dependency project", "pyproject.toml", newline},
 		{"dependency lock", "uv.lock", newline},
 		{"wheelhouse", "wheelhouse.json", newline},
 	} {

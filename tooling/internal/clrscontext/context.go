@@ -199,9 +199,11 @@ func preparePlan(ctx context.Context, o Options) (plan, error) {
 	return p, nil
 }
 
-// checkAuthorityBinding compares the bytes that go into the context with the
-// hashes of the bytes the foundation check read, so a file that changed between
-// the two reads is refused.
+// checkAuthorityBinding compares four of the seven authority files with the
+// hashes of the bytes the foundation check read, so a change between the two
+// reads is refused. loadAuthority checks pyproject.toml against the hash in the
+// bound image contract. upstream.json and contract.json have no recorded hash:
+// their parsers refuse a changed value, not a changed byte.
 func checkAuthorityBinding(bodies map[string][]byte, foundation clrsfixture.GeneratorImageFoundation) error {
 	for _, bound := range []struct{ name, sha256 string }{
 		{"image-contract.json", foundation.ImageContractSHA256},
@@ -246,7 +248,13 @@ func loadAuthority(ctx context.Context, root string, foundation clrsfixture.Gene
 		return source, input, image, nil, err
 	}
 	image, err = clrsfixture.ParseGeneratorImageContract(bodies["image-contract.json"], bodies["lock-input.json"], source, generation)
-	return source, input, image, members, err
+	if err != nil {
+		return source, input, image, nil, err
+	}
+	if hashBytes(bodies["pyproject.toml"]) != image.DependencyLock.ProjectSHA256 {
+		return source, input, image, nil, errors.New("CLRS context pyproject.toml differs from the checked foundation")
+	}
+	return source, input, image, members, nil
 }
 
 func promiseMembers(ctx context.Context, o Options) ([]member, error) {
