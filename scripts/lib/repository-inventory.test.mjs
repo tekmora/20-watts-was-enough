@@ -81,9 +81,12 @@ test("repository inventory reports an unreadable tracked path", {
     writeFileSync(path.join(directory, "tracked.md"), "");
     git(root, ["add", "locked/tracked.md"]);
     chmodSync(directory, 0o000);
-    assert.throws(() => listRepositoryFiles(root), /cannot inspect repository entry/u);
+    try {
+      assert.throws(() => listRepositoryFiles(root), /cannot inspect repository entry/u);
+    } finally {
+      chmodSync(directory, 0o755);
+    }
   } finally {
-    if (existsSync(directory)) chmodSync(directory, 0o755);
     rmSync(root, { recursive: true, force: true });
   }
 });

@@ -115,7 +115,7 @@
         "buildx"
       ],
       "prBodyNotes": [
-        "This update moves the Buildx version and revision in `tooling/pdf-renderer/lock.json`. Before merge, move the authority digest in `tooling/pdf-tools/contract.json`, the Buildx values and the BuildKit authority digest in `tooling/clrs-generator/image-contract.json`, set the new hash of the second contract in `tooling/internal/clrsfixture/image_test.go`, and re-record the book with `npm run generate:book-pdf` (decisions 0115 and 0139)."
+        "This update moves the Buildx version and revision in `tooling/pdf-renderer/lock.json`. Before merge, move the authority digest in `tooling/pdf-tools/contract.json`, the Buildx values and the BuildKit authority digest in `tooling/clrs-generator/image-contract.json`, set the new hash of the second contract in `tooling/internal/clrsfixture/image_test.go`, and re-record the book with `npm run generate:book-pdf` (decisions 0115 and 0140)."
       ]
     },
     {

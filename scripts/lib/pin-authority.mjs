@@ -14,14 +14,14 @@ export const RENDERER_LOCK_PATH = "tooling/pdf-renderer/lock.json";
 
 const versionPattern = /^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/u;
 const imagePattern = /^moby\/buildkit:v(?<version>[0-9.]+)@sha256:[0-9a-f]{64}$/u;
-// A workflow field that is absent reads as undefined, so it never equals null.
-const noBuildx = Object.freeze({ version: null, buildkit: null });
+// NaN equals no workflow value, not an absent one, not null and not NaN itself.
+const noBuildx = Object.freeze({ version: Number.NaN, buildkit: Number.NaN });
 
 /**
  * Derives the Buildx inputs of a workflow from the PDF renderer lock.
  *
  * @param {string} text - Text of the renderer lock.
- * @returns {{buildx: {version: string | null, buildkit: string | null}, findings: string[]}} Expected inputs, null after a finding.
+ * @returns {{buildx: {version: string | number, buildkit: string | number}, findings: string[]}} Expected inputs, NaN after a finding.
  */
 export function lockedBuildx(text) {
   let builder;
@@ -30,7 +30,7 @@ export function lockedBuildx(text) {
   } catch (error) {
     return { buildx: noBuildx, findings: [`${RENDERER_LOCK_PATH}: invalid JSON: ${error.message}`] };
   }
-  const image = imagePattern.exec(String(builder?.buildkit_image));
+  const image = typeof builder?.buildkit_image === "string" ? imagePattern.exec(builder.buildkit_image) : null;
   const versions = [builder?.buildx_version, builder?.buildkit_version];
   if (!versions.every((version) => typeof version === "string" && versionPattern.test(version)) || image?.groups?.version !== builder.buildkit_version) {
     return {

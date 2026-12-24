@@ -5247,8 +5247,9 @@ test("the dated-exception reader rejects malformed entries and duplicate hook jo
 test("engine-file exception lists are well formed and fail closed when they are not", () => {
   assert.deepEqual(engineFileExceptionFindings(LINT_EXCEPTIONS, "rules"), []);
   assert.deepEqual(engineFileExceptionFindings(TYPE_CHECK_EXCEPTIONS, "diagnostics"), []);
-  assert.deepEqual(LINT_EXCEPTIONS, []);
-  assert.deepEqual(lintExceptionOverrides(), []);
+  assert.deepEqual(LINT_EXCEPTIONS.map(({ path: file, expires, rules }) => [file, expires, rules]), [
+    ["tools/figures/build.mjs", engineFileLastDay, ["fs-safety/check-then-use"]],
+  ]);
   const base = lintFixture;
   const label = "engine-file exception 0";
   for (const [name, entries, expected] of [
@@ -5323,6 +5324,22 @@ test("a dated lint exception covers only its named rules and file through its la
   ]) {
     assert.deepEqual(await lint([lintFixture], engineFileLastDay, neighbour), lintFixture.rules, neighbour);
   }
+});
+
+test("the declared lint exceptions hide exactly the rules their files trip through their last day", async () => {
+  const lint = async (options) => {
+    const eslint = new ESLint({
+      cwd: engineFileRoot,
+      overrideConfig: createEslintConfig(options),
+      overrideConfigFile: true,
+    });
+    const results = await eslint.lintFiles(LINT_EXCEPTIONS.map((entry) => entry.path));
+    return results.map((result) => [...new Set(result.messages.map((message) => message.ruleId))].sort());
+  };
+  const declared = LINT_EXCEPTIONS.map((entry) => [...entry.rules]);
+  assert.deepEqual(await lint({ today: engineFileLastDay }), LINT_EXCEPTIONS.map(() => []));
+  assert.deepEqual(await lint({ today: engineFileNextDay }), declared);
+  assert.deepEqual(await lint({ exceptions: [], today: engineFileLastDay }), declared);
 });
 
 test("ESLint ignores no whole script under tools", async () => {

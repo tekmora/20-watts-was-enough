@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { withStableOpenedFileSync } from "./opened-file.mjs";
 import { parseStrictJson } from "./strict-json.mjs";
 
+const FIGURE_BUILD_REASON = "figure build script that the Praetor engine writes and its audit locks byte for byte";
 const VENDOR_REASON = "interfig source that the Praetor engine vendors byte for byte from upstream";
 const CALENDAR_DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/u;
 const PATTERN_CHARACTERS = /[*?[\]{}()|!\\]|\/$|^\.{0,2}\//u;
@@ -121,7 +122,14 @@ export const ENGINE_FILE_LAST_DAY = DATED_EXCEPTIONS.engineFiles.expires;
 // (decisions 0095 and 0129); scripts/validate-engineering-policy.mjs reads them.
 export const GENERATED_HOOK_JOB_SKIPS = DATED_EXCEPTIONS.hookJobSkips;
 
-export const LINT_EXCEPTIONS = Object.freeze([]);
+export const LINT_EXCEPTIONS = Object.freeze([
+  Object.freeze({
+    expires: ENGINE_FILE_LAST_DAY,
+    path: "tools/figures/build.mjs",
+    reason: FIGURE_BUILD_REASON,
+    rules: Object.freeze(["fs-safety/check-then-use"]),
+  }),
+]);
 
 // svg.ts imports its siblings with a `.ts` suffix, which this repository's
 // compiler options refuse (TS5097). No checked file imports it.

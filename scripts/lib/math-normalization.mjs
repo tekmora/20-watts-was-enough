@@ -36,6 +36,7 @@ async function removeOwnedStage(stage, identity, operations) {
       || named.dev !== identity.dev || named.ino !== identity.ino) {
     throw new Error(`Math normalizer stage changed identity; retained ${stage}`);
   }
+  // eslint-disable-next-line fs-safety/check-then-use -- Only remove a stage whose directory entry still matches the inode we created.
   await operations.rm(stage);
 }
 
