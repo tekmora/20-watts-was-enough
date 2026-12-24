@@ -671,7 +671,12 @@ test("release preparation refuses notes that do not separate evidence, plan and 
   for (const [from, to, message] of [
     ["## What this release shows\n", "", /exactly one ## What this release shows/u],
     ["### Missing\n\n- No result.\n\n", "", /must hold ### Evidence, ### Plan, ### Missing in that order/u],
-    ["- No result.\n", "", /### Missing must contain content/u],
+    ["- No result.\n", "", /### Missing must contain text/u],
+    ["- No result.\n", "-\n", /### Missing must contain text/u],
+    ["- No result.\n", "<!-- none -->\n", /no HTML comment or code fence/u],
+    ["## What this release shows\n", "```\n## What this release shows\n", /no HTML comment or code fence/u],
+    ["- No result.\n", "- No <a href=\"../claims.md\">result</a>.\n", /only inline links to https/u],
+    ["- No result.\n", "- No [result][outside].\n", /only inline links to https/u],
     ["### Plan", "### Evidence", /in that order/u],
     [
       "## Contributors and responsibility",

@@ -88,7 +88,7 @@ const releasePlanScript = [
 ].join("\n");
 const ciImageNameStep = Object.freeze({
   name: "Compare the manifest image names with this repository",
-  run: 'go -C tooling run ./cmd/20w experiment release-plan --root .. --image-repository "ghcr.io/${IMAGE_REPOSITORY}"',
+  run: 'go -C tooling run ./cmd/20w experiment release-plan --root .. --image-repository "ghcr.io/${GITHUB_REPOSITORY,,}"',
 });
 
 const canonicalRepositoryUrl = "https://github.com/cordanaLLM/20-watts-was-enough";
@@ -2742,13 +2742,16 @@ function validateNativeReleaseBuild(steps, indices, relativePath) {
 }
 
 // A plain step has a name and a script and nothing else. A condition, shell,
-// environment, directory or tolerated failure can each disarm the script.
+// environment, directory or tolerated failure can each disarm the script, on
+// the step as well as on its job. What an earlier step does to the runner is not
+// checked here.
 function isPlainScriptStep(workflow, jobName, step, script) {
   return typeof step?.run === "string"
     && step.run.trim() === script
     && Object.keys(step).every((key) => key === "name" || key === "run")
     && workflow.defaults === undefined
-    && workflow.jobs[jobName].defaults === undefined;
+    && Object.keys(workflow.env ?? {}).every((key) => key === "PRAETOR_REF")
+    && ["continue-on-error", "defaults", "env"].every((key) => workflow.jobs[jobName][key] === undefined);
 }
 
 function validateReleasePreparation(workflow, steps, indices, relativePath) {
@@ -3591,8 +3594,7 @@ function validateCiImageNameStep(workflow, relativePath, findings) {
   const step = findStepByName(steps, ciImageNameStep.name);
   recordExpectation(
     findings,
-    isPlainScriptStep(workflow, "container-smoke", step, ciImageNameStep.run)
-      && stepPosition(steps, ciImageNameStep.name) > stepPosition(steps, registryRepositoryDerivation.name),
+    isPlainScriptStep(workflow, "container-smoke", step, ciImageNameStep.run),
     `${relativePath}: container-smoke must compare the manifest image names with the repository it runs in`,
   );
 }

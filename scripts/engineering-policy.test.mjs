@@ -3862,6 +3862,9 @@ test("release policy binds native binaries and ingests them after the PDF render
     ["step environment", (step) => { step.env = { BASH_ENV: "other" }; }],
     ["job shell", (step, job) => { job.defaults = { run: { shell: "true {0}" } }; }],
     ["workflow shell", (step, job, root) => { root.defaults = { run: { shell: "true {0}" } }; }],
+    ["job environment", (step, job) => { job.env = { GOFLAGS: "-exec=/bin/true" }; }],
+    ["workflow environment", (step, job, root) => { root.env = { GOFLAGS: "-exec=/bin/true" }; }],
+    ["job failure allowed", (step, job) => { job["continue-on-error"] = true; }],
   ]) {
     const disarmed = structuredClone(valid);
     const { release } = disarmed.jobs;
@@ -4357,12 +4360,16 @@ test("CI and release image policy preserve separate tooling and experiment ident
     ["failure allowed", (steps, index) => { steps[index]["continue-on-error"] = true; }],
     ["step skipped", (steps, index) => { steps[index].if = "false"; }],
     ["other shell", (steps, index) => { steps[index].shell = "true {0}"; }],
-    ["other repository", (steps, index) => { steps[index].env = { IMAGE_REPOSITORY: "owner/project" }; }],
-    ["before the repository is known", (steps, index) => steps.unshift(...steps.splice(index, 1))],
+    ["step environment", (steps, index) => { steps[index].env = { GOFLAGS: "-exec=/bin/true" }; }],
+    ["name from an earlier step", (steps, index) => {
+      steps[index].run = steps[index].run.replace("GITHUB_REPOSITORY,,", "IMAGE_REPOSITORY");
+    }],
+    ["job environment", (steps, index, job) => { job.env = { GOFLAGS: "-exec=/bin/true" }; }],
+    ["job failure allowed", (steps, index, job) => { job["continue-on-error"] = true; }],
   ]) {
     const uncheckedNames = structuredClone(ciWorkflow);
-    const steps = uncheckedNames.jobs["container-smoke"].steps;
-    change(steps, steps.findIndex(({ name }) => name === comparison));
+    const job = uncheckedNames.jobs["container-smoke"];
+    change(job.steps, job.steps.findIndex(({ name }) => name === comparison), job);
     assert.ok(validateCiExperimentImageWorkflowObject(uncheckedNames).includes(
       ".github/workflows/ci.yml: container-smoke must compare the manifest image names with the repository it runs in",
     ), reason);

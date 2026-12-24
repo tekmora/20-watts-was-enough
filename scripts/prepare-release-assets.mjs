@@ -251,6 +251,10 @@ const releaseStatusParts = ["### Evidence", "### Plan", "### Missing"];
 // planned and missing before the change list. Its links are relative in the
 // repository and point at the tagged file in the notes.
 export function extractReleaseStatus(disclosure, tag, relativePath) {
+  invariant(
+    !/<!--|^\s*(?:```|~~~)/mu.test(disclosure),
+    `${relativePath} may hold no HTML comment or code fence, because either can hide the status section`,
+  );
   const lines = disclosure.replaceAll("\r\n", "\n").split("\n");
   const starts = lines.flatMap((line, index) => (line === releaseStatusHeading ? [index] : []));
   invariant(starts.length === 1, `${relativePath} must contain exactly one ${releaseStatusHeading}`);
@@ -266,14 +270,14 @@ export function extractReleaseStatus(disclosure, tag, relativePath) {
     const start = section.indexOf(heading) + 1;
     const end = section.findIndex((line, index) => index >= start && line.startsWith("### "));
     invariant(
-      section.slice(start, end === -1 ? section.length : end).some((line) => line.trim() !== ""),
-      `${relativePath} ${heading} must contain content`,
+      section.slice(start, end === -1 ? section.length : end).some((line) => /\p{L}/u.test(line)),
+      `${relativePath} ${heading} must contain text`,
     );
   }
   const status = section.join("\n").trimEnd()
     .replaceAll("](../../", `](https://github.com/cordanaLLM/20-watts-was-enough/blob/${tag}/`);
   invariant(
-    !/\]\((?!https:\/\/)|^\s*\[[^\]]+\]:/mu.test(status),
+    !/\]\((?!https:\/\/)|\]\[|^\s*\[[^\]]+\]:|<[a-z]/imu.test(status),
     `${relativePath} ${releaseStatusHeading} may hold only inline links to https:// or ../../ targets`,
   );
   return status;
