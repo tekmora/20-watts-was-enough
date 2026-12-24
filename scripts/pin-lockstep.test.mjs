@@ -217,10 +217,16 @@ test("Trivy stays in the shape that moves its version and checksum together", ()
     "a pin on the whole job": replaceOnce(withoutPin, "\n  container-smoke:\n", `\n  container-smoke:\n${pin}`),
     "a fixed version in the download": replaceOnce(text, "download/${TRIVY_VERSION}/", "download/v0.1.0/"),
     "a checksum nobody compares": replaceOnce(text, `"$TRIVY_SHA256"`, `"$(sha256sum "$archive" | cut -d' ' -f1)"`),
+    "a checksum only printed": replaceOnce(text, `"$TRIVY_SHA256" "$archive" | sha256sum --check --strict`, `"$TRIVY_SHA256" "$archive"`),
+    "a comparison in a comment": replaceOnce(text, `printf '%s  %s\\n' "$TRIVY_SHA256"`, `# printf '%s  %s\\n' "$TRIVY_SHA256"`),
+    "a download in a comment": replaceOnce(text, `"https://github.com/aquasecurity/trivy/`, `# "https://github.com/aquasecurity/trivy/`),
+    "another step that uses the version alone": replaceOnce(text, otherStep, `      - name: Print the version\n        run: echo "$TRIVY_VERSION"\n${otherStep}`),
   };
   for (const [name, planted] of Object.entries(elsewhere)) {
     assert.equal(trivyPinFindings({ [ciPath]: planted }).length, 1, name);
   }
+  const oddStep = replaceOnce(text, otherStep, `      - run: { toString: 1 }\n${otherStep}`);
+  assert.deepEqual(trivyPinFindings({ [ciPath]: oddStep }), []);
   assert.equal(trivyPinFindings({ [ciPath]: text, [releasePath]: block }).length, 1);
 });
 

@@ -135,11 +135,12 @@ export function renovateActionNames(actionPins) {
   return new Set([...actionPins.keys()].flatMap((action) => [action, action.split("/", 2).join("/")]));
 }
 
-const trivyDownload = "https://github.com/aquasecurity/trivy/releases/download/${TRIVY_VERSION}/";
+const trivyDownload = /^[^#\n]*"https:\/\/github\.com\/aquasecurity\/trivy\/releases\/download\/\$\{TRIVY_VERSION\}\//mu;
+const trivyComparison = /^[^#\n]*"\$TRIVY_SHA256"[^#\n]*\| sha256sum --check\b/mu;
 
 // The text match alone would accept a comment, a longer variable name or a pin on
 // an unrelated step. The step that downloads the archive and compares its checksum
-// must exist, and every step that uses a value must receive both.
+// must exist, and every step whose script names a value must receive both.
 function installerReceives(text, { currentValue, currentDigest }) {
   const document = parseDocument(text, { strict: true, uniqueKeys: true });
   if (document.errors.length > 0) {
@@ -147,8 +148,8 @@ function installerReceives(text, { currentValue, currentDigest }) {
   }
   const users = Object.values(document.toJS()?.jobs ?? {})
     .flatMap((job) => (Array.isArray(job?.steps) ? job.steps : []))
-    .filter((step) => /TRIVY_(?:VERSION|SHA256)/u.test(step?.run));
-  return users.some(({ run }) => run.includes(trivyDownload) && run.includes("$TRIVY_SHA256"))
+    .filter((step) => typeof step?.run === "string" && /TRIVY_(?:VERSION|SHA256)/u.test(step.run));
+  return users.some(({ run }) => trivyDownload.test(run) && trivyComparison.test(run))
     && users.every(({ env }) => env?.TRIVY_VERSION === currentValue && env.TRIVY_SHA256 === currentDigest);
 }
 
