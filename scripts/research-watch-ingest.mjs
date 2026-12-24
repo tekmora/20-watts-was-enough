@@ -155,10 +155,10 @@ function matchesUrlGrammar(value) {
 }
 
 /**
- * Trim, parse and normalise a URL candidate until it is stable, at most 8 rounds, so every stored URL
- * re-extracts to itself. A candidate the URL parser rejects is dropped rather than thrown, and one that does not
- * settle is dropped too. A URL ending in an encoded backtick (`%60`) is also dropped because it cannot be told apart
- * from the 2026-11-10 delimiter leak. A normalised URL that leaves the candidate grammar (IDNA maps some host characters to `"`, `{`, `}`) is dropped, so
+ * Trim, parse and normalise a URL candidate until it is stable, at most 8 rounds, so every stored URL re-extracts to
+ * itself. A candidate the URL parser rejects, or one that does not settle, is dropped rather than thrown. A URL ending
+ * in an encoded backtick (`%60`) is also dropped because it cannot be told apart from the 2026-11-10 delimiter leak. A
+ * normalised URL that leaves the candidate grammar (IDNA maps some host characters to `"`, `{`, `}`) is dropped, so
  * every kept URL re-extracts to itself.
  * Test: "link extraction is a fixed point"
  * Test: "link extraction drops malformed candidates instead of aborting"
@@ -238,8 +238,8 @@ export function extractLinks(body) {
 }
 
 /**
- * Barrier for the 2026-11-10 delimiter leak: a catalog may hold only URLs the current extractor
- * produces. Retained records are copied without re-extraction, so runCli refuses
+ * Barrier for the 2026-11-10 delimiter leak: a catalog may hold only URLs the current extractor produces, and each
+ * canonical key must derive from its origins. Retained records are copied without re-extraction, so runCli refuses
  * to write either catalog with findings, and the committed catalog is tested too. The extractor drops URLs ending in
  * `%60`; this barrier uses the extractor's predicate so keys derived from stored links cannot accept a leaked key.
  * Test: "committed catalog keeps only extractor-clean URLs and keys; planted leaks are named"
@@ -268,8 +268,8 @@ export function catalogLinkFindings(catalog) {
 }
 
 /**
- * Refuse findings in either catalog before any output is written. Public findings are safe to print
- * after the private-leak barrier; private findings name private repositories and links, so print only their count.
+ * Refuse findings in either catalog before any output is written. Public findings are safe to print after the
+ * private-leak barrier; private findings name private repositories and links, so print only their count.
  * Test: "CLI refuses to republish a retained record that fails the link rules"
  * Test: "CLI refuses a retained private record that fails the link rules without printing it"
  *

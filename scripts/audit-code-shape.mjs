@@ -342,7 +342,7 @@ export function compareSnapshots(
 }
 
 // The groups an unexpired exception covers. They stay out of a written
-// baseline.
+// baseline, so an exception does not turn into recorded debt.
 export function exceptedFindings(
   current,
   { exceptions = [], today = currentCalendarDate() } = {},
@@ -525,7 +525,7 @@ function parseArguments(arguments_) {
       index += 1;
     }
     else if (argument === "--base-revision") {
-      // The comparison refuses an empty value by name.
+      // An empty value is kept so that the comparison refuses it by name.
       // Test: "an empty, null or abbreviated base revision fails by name"
       baseRevision = arguments_[index + 1] ?? "";
       index += 1;

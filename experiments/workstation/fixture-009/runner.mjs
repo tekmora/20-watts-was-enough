@@ -502,7 +502,7 @@ async function writeSynced(handle, value) {
 // the bound directory. The published name is recorded in written as soon as
 // its link succeeds, so a refused step removes it even when the private name
 // cannot be removed. Returns the published inode, or null when an identical
-// file already stood there.
+// file already stood there; that file is not this step's and is not recorded.
 // Test: "a JSON write that fails leaves no temporary file, and a retry publishes"
 // Test: "a run record whose private name cannot be removed goes with its refused run"
 export async function writeJsonStable(directory, name, value, written = []) {
@@ -672,7 +672,8 @@ function frozenRunIdentity(profile, inputs) {
 // descriptor, which still reaches a directory moved out of the repository
 // during the step. A name that no longer holds the written inode is left in
 // place. written holds at most the two files one step publishes. Every entry
-// is attempted, so one failed removal does not keep the others.
+// is attempted, so one failed removal does not keep the others; the failures
+// are returned together.
 // Test: "a refused run tries to remove every file it wrote and reports each failure"
 async function removeWritten(directory, written) {
   const failures = [];
@@ -761,7 +762,8 @@ export async function executeFixture009({
 // Splits ledger bytes into lines as text.split(/\r?\n/u).filter(Boolean)
 // would, one chunk at a time: a line may span chunks, a blank line is dropped
 // without being kept, a line whose bytes pass maximumLineBytes is refused
-// before it ends, and a line beyond maximumLines is refused.
+// before it ends, and a line beyond maximumLines is refused before onLine
+// receives it.
 // A line feed byte never occurs inside a multi-byte UTF-8 sequence, so each
 // line is split from the bytes first and then decoded as strict UTF-8,
 // keeping a leading byte order mark so such a line fails to parse. The
@@ -833,7 +835,7 @@ export function fixture009LedgerLines(text) {
 // Streams the ledger: its hash and every line check run chunk by chunk, so
 // memory holds one chunk, one open line and the events kept, which the
 // splitter caps at maximumEvents. A file larger than maximumEvents lines of
-// the line bound is refused.
+// the line bound is refused before any byte is read.
 // Test: "analysis refuses a ledger padded past its run's byte bound before reading it"
 async function readValidatedEvents(directory, maximumEvents) {
   const name = "raw-events.jsonl";
@@ -1139,8 +1141,9 @@ async function publishSummary(run, summary) {
   await withBound(bindChild(run, "analysis", { create: true }), (analysis) => publishOrRemove(
     analysis,
     async (written) => {
-      // An identical summary can be accepted by another analysis of the
-      // same run, so a complete summary stays when only the private name's removal fails.
+      // The summary is recorded only once its private name is gone: an
+      // identical summary can be accepted by another analysis of the same run,
+      // so a complete summary stays when only the private name's removal fails.
       // run.json is recorded as soon as it is linked, because a fresh run
       // directory has a single writer and its ledger goes with a refused run.
       // Test: "a summary whose private name cannot be removed stays for the analyses that accepted it"

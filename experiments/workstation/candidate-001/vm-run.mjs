@@ -191,8 +191,9 @@ async function attemptBlock(block, context, operations) {
   return { ready, reason: null };
 }
 
-// runBlock tears an admitted block down after its cells. A refused block start
-// launches and deletes no VM.
+// runBlock attempts to delete the VM of an admitted block after its cells; a
+// failed deletion throws teardown_failed. A refused block start launches and
+// deletes no VM.
 // Test: "VM block: fake success and teardown; no incus executed"
 // Test: "VM teardown refuses wrong identity and reports deletion failure"
 // Test: "VM block-start refusal: every planned cell saved with context, no launch or deletion"

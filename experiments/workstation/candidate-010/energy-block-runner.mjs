@@ -1191,7 +1191,7 @@ function assertSignal(signal) {
 /**
  * Execute a persisted energy-block schedule with an injected fixture adapter.
  *
- * Records become resumable only at complete block
+ * Records are create-only and become resumable only at complete block
  * boundaries. An abort observed during a block is honored before the next
  * block, so a persisted record never represents a partial meter interval.
  * Test: "honors abort only at a completed block boundary and resumes without replay"

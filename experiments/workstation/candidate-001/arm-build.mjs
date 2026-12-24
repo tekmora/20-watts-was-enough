@@ -70,6 +70,8 @@ export async function buildArms({ out, writeConfig = false }, dependencies = {})
 }
 
 // verifyArmBinaries compares the hash of each arm binary with the configuration.
+// A missing, oversized or changed binary throws; the driver calls this before any
+// VM operation.
 export async function verifyArmBinaries(config, directory = ARM_BUILD_DIRECTORY, dependencies = {}) {
   const read = dependencies.read ?? readBounded;
   try {

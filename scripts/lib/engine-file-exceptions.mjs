@@ -23,7 +23,7 @@ const HOOK_NAME_PATTERN = /^[a-z][a-z0-9-]*$/u;
 
 export const DATED_EXCEPTIONS_PATH = "scripts/dated-exceptions.json";
 
-// The file holds a few hundred bytes; a larger one is refused.
+// The file holds a few hundred bytes; a larger one is refused before it is parsed.
 // tooling/internal/docscheck/dated_exceptions_test.go applies the same limit.
 // Test: scripts/engineering-policy.test.mjs
 // "the dated-exception reader refuses a file above its byte limit"
@@ -95,8 +95,8 @@ export function loadDatedExceptions(bytes) {
 
 // withStableOpenedFileSync checks the size once before the read. A file that grows
 // after that check, or one that reports size 0 such as a /proc file, would still be
-// read to its end by readStableOpenedFileSync, so this consumer
-// refuses a file once more than maximumBytes bytes arrive.
+// read to its end by readStableOpenedFileSync, so this consumer reads at most
+// maximumBytes + 1 bytes and refuses the file when that last byte arrives.
 // Test: scripts/engineering-policy.test.mjs
 // "the dated-exception reader bounds the read itself, not only the size check"
 function readAtMostSync(descriptor, maximumBytes) {
@@ -113,8 +113,8 @@ function readAtMostSync(descriptor, maximumBytes) {
   return buffer.subarray(0, total);
 }
 
-// Reads the dated-exception document and refuses it above maximumBytes, also
-// when its reported size is smaller.
+// Reads the dated-exception document as one stable regular file and refuses it
+// above maximumBytes, both by its size before the read and by the bytes read.
 // Test: scripts/engineering-policy.test.mjs
 // "the dated-exception reader refuses a file above its byte limit"
 // Test: scripts/engineering-policy.test.mjs
@@ -144,7 +144,7 @@ export const LINT_EXCEPTIONS = Object.freeze([
 ]);
 
 // svg.ts imports its siblings with a `.ts` suffix, which this repository's
-// compiler options refuse (TS5097).
+// compiler options refuse (TS5097). No checked file imports it.
 // Test: scripts/engineering-policy.test.mjs
 // "the type-check exception names exactly what the compiler reports for its file"
 export const TYPE_CHECK_EXCEPTIONS = Object.freeze([

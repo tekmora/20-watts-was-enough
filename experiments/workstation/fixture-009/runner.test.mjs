@@ -74,8 +74,7 @@ async function readRows(output) {
 }
 
 // Writes rows as the ledger with a fresh hash chain and points run.json at
-// its new terminal record, so the hash checks pass and only the checks under
-// test apply.
+// its new terminal record, so the hash checks pass on the changed rows.
 async function writeRechained(output, rows) {
   let previousHash = null;
   const forged = rows.map((row) => {

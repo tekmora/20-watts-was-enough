@@ -5617,7 +5617,8 @@ export function validateEngineManagedWorkflowObject(workflow, relativePath) {
 
 // A superseded pull-request run cancels so it stops holding jobs under the
 // organisation's job cap; a main run keys its group on the commit and always
-// finishes, because the main rollup needs every commit's result.
+// finishes, because the main rollup needs every commit's result. Paths are
+// matched exactly; engine-managed workflows keep their carve-out.
 // Test: scripts/engineering-policy.test.mjs
 // "superseded pull-request runs cancel on branches while main runs never cancel"
 export const supersededRunConcurrencyGroup =
@@ -5954,7 +5955,7 @@ export function validateCurrentResearchDisclosure(root = defaultRoot) {
 // lefthook.yml is the engine's rendering; lefthook-local.yml holds this
 // repository's own jobs and is merged over it. The local file may touch a
 // generated job only through an exception declared in
-// scripts/dated-exceptions.json: one job, `skip: true` and an end
+// scripts/dated-exceptions.json: one hook, one job, `skip: true` and an end
 // day, `expires` (decisions 0095 and 0136). After that day the skip is refused
 // like an undeclared one.
 // Test: scripts/engineering-policy.test.mjs
