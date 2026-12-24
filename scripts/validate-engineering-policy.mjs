@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 
 import { parseDocument } from "yaml";
 
@@ -975,6 +976,38 @@ export function validateGoRuntimeWorkflowObject(
   return findings;
 }
 
+// setup-go saves the build cache of a pull request, and its other jobs restore
+// it. Container smoke runs a scanner nobody has reviewed yet, so it saves none.
+// The planner selects the gates and Go analysis can write security events, so
+// they restore none.
+const uncachedGoJobs = Object.freeze({
+  ".github/workflows/ci.yml": ["impact-plan", "container-smoke"],
+  ".github/workflows/codeql.yml": ["analyze-go"],
+});
+
+function goJobIsUncached(job) {
+  const steps = Array.isArray(job?.steps) ? job.steps : [];
+  const setups = steps.filter((step) => String(step?.uses).toLowerCase().startsWith("actions/setup-go@"));
+  return (
+    setups.length === 1
+    && isDeepStrictEqual(setups[0].with, { "go-version-file": "tooling/go.mod", cache: false })
+    && !steps.some((step) => String(step?.uses).toLowerCase().startsWith("actions/cache"))
+  );
+}
+
+/**
+ * Checks that no shared Go cache links an unreviewed tool with a privileged job.
+ *
+ * @param {object} workflow - Parsed workflow.
+ * @param {string} relativePath - Workflow path, which selects the jobs.
+ * @returns {string[]} One finding per job that shares a cache.
+ */
+export function validateUncachedGoJobs(workflow, relativePath) {
+  return (uncachedGoJobs[relativePath] ?? [])
+    .filter((jobName) => !goJobIsUncached(workflow?.jobs?.[jobName]))
+    .map((jobName) => `${relativePath}: job ${jobName} must use Go from tooling/go.mod without a shared cache`);
+}
+
 function pagesPublicTransportJobBoundaryIsExact(job) {
   return (
     job?.needs === "deploy"
@@ -1710,7 +1743,7 @@ function impactPlanGoSetupIsExact(setup) {
   return [
     actionUses(setup, "actions/setup-go"),
     setup?.with?.["go-version-file"] === "tooling/go.mod",
-    setup?.with?.["cache-dependency-path"] === "tooling/go.sum",
+    setup?.with?.cache === false,
     setup?.if === undefined,
     setup?.shell === undefined,
     continueOnErrorIsDisabled(setup),
@@ -2279,7 +2312,7 @@ function goCodeQlJobIsExact(job) {
     })
     && codeQlStepIsExact(steps[1], "Use Go 1.27", "actions/setup-go", {
       "go-version-file": "tooling/go.mod",
-      "cache-dependency-path": "tooling/go.sum",
+      cache: false,
     })
     && codeQlStepIsExact(steps[2], "Initialize CodeQL", "github/codeql-action/init", {
       languages: "go",
@@ -2317,7 +2350,7 @@ export function validateGoCodeQlWorkflowObject(
   workflow,
   relativePath = ".github/workflows/codeql.yml",
 ) {
-  const findings = validateGoRuntimeWorkflowObject(workflow, "analyze-go", relativePath);
+  const findings = validateUncachedGoJobs(workflow, relativePath);
   const steps = workflow?.jobs?.["analyze-go"]?.steps ?? [];
   const initialize = steps.find((step) => step?.uses?.startsWith("github/codeql-action/init@"));
   const analyze = steps.find((step) => step?.uses?.startsWith("github/codeql-action/analyze@"));
@@ -5513,6 +5546,7 @@ function validateReleaseWorkflowPolicy(workflow, relativePath, authorities, find
 function validateCiWorkflowPolicy(workflow, relativePath, authorities, findings) {
   const { lock, pins } = authorities;
   findings.push(...validateCiImpactWorkflowObject(workflow, relativePath));
+  findings.push(...validateUncachedGoJobs(workflow, relativePath));
   findings.push(...validateCiExperimentImageWorkflowObject(workflow, relativePath, defaultRoot, pins));
   findings.push(...validateCiFuzzingWorkflowObject(workflow, relativePath));
   findings.push(...validateCiCodeShapeResetWorkflowObject(workflow, relativePath));

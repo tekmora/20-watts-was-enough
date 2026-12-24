@@ -6,7 +6,8 @@
   (paraphrased: repair the cause of the failing update pull requests, not each
   pull request; let the bot move every copy and the checksum together).
 - **Authority:** `renovate.json`, `scripts/lib/renovate-lockstep.mjs`,
-  `scripts/approved-action-pins.yml`, `.github/workflows/ci.yml` and
+  `scripts/approved-action-pins.yml`, `.github/workflows/ci.yml`,
+  `.github/workflows/codeql.yml`, `.github/workflows/labeler.yml` and
   `scripts/pin-lockstep.test.mjs`. No pinned version changes.
 - **Extends:** [0139](0139-read-approved-action-buildx-and-buildkit-pins-from-one-file.md),
   which gave the action, Buildx and BuildKit pins one source, and
@@ -42,9 +43,12 @@ left others behind:
    one for Buildx, one for Node and Python version updates. Runtime image
    digests stay in the image batch.
 4. `npm run validate:policy` refuses a `renovate.json` without exactly these
-   managers and rules, and a Trivy pin outside the shape the manager reads. It
+   managers and rules, and a Trivy pin outside the shape the manager reads. Only
+   the install step may name the pin, and its script must match a fixed text. It
    also refuses `enabledManagers`, and a disabled package rule or an
    `ignoreDeps` entry that names one of these updates or an approved action.
+5. The job that runs Trivy writes no shared Go cache, and the policy check keeps
+   it so. It also keeps the labeler, the planner and the Go analysis without one.
 
 ## Consequences
 
@@ -56,12 +60,16 @@ left others behind:
 - CI runs a proposed Trivy release, like a proposed action, before a person has
   reviewed it. The checksum shows which archive ran, not that it is safe. The
   job runs on a hosted runner. Its token can only read repository contents, the
-  checkout keeps no credential and no repository secret reaches the job. The job
-  also writes the build cache of the pull request. The labeler, whose token can
-  write to issues and pull requests, therefore builds without a cache. A changed
-  scanner could still
-  report its own scan as clean, so a reviewer of such a pull request must not
-  take the green scan as evidence for the scanner.
+  checkout keeps no credential and no repository secret reaches the job. The
+  job writes no Go build cache, because later jobs of the same pull request would
+  build from it. Three jobs also restore none: the labeler, which can write to
+  issues and pull requests, the Go analysis, which can write security events, and
+  the planner, which selects the gates.
+- These limits do not contain a hostile scanner. It could change files, tools and
+  images that later steps of its own job use, and through them the caches that
+  the job may still write. A changed scanner could also report its own scan as
+  clean. A reviewer of such a pull request must not take its green checks as
+  evidence for the scanner.
 - A Buildx release still needs hand work: the contract values and digests
   derived from the lock, one test hash and the recorded book. A Node or Python
   release still needs its bound copies moved. Each now waits in its own pull

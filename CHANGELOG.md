@@ -243,9 +243,9 @@ the exact diff; this file records why the project changed.
 - The CLRS context packager now refuses a `pyproject.toml` that differs from the
   hash in the image contract.
 
-- The labeler builds its program without a cache. Its token can write to issues
-  and pull requests, and other jobs of the same pull request can write the cache
-  it used to restore.
+- The labeler, the CI planner and the Go analysis build without a cache, and the
+  job that runs Trivy no longer writes the shared Go cache. That job can run a
+  scanner release that nobody has reviewed yet.
 
 - The checks now read approved action commits from
   `scripts/approved-action-pins.yml`, and the Buildx and BuildKit values

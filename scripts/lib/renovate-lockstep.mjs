@@ -135,12 +135,21 @@ export function renovateActionNames(actionPins) {
   return new Set([...actionPins.keys()].flatMap((action) => [action, action.split("/", 2).join("/")]));
 }
 
-const trivyDownload = /^[^#\n]*"https:\/\/github\.com\/aquasecurity\/trivy\/releases\/download\/\$\{TRIVY_VERSION\}\//mu;
-const trivyComparison = /^[^#\n]*"\$TRIVY_SHA256"[^#\n]*\| sha256sum --check\b/mu;
+// The whole script is fixed: a pattern would accept a comparison that never
+// runs, for example in a comment, in a heredoc or before "|| true".
+const trivyInstallScript = `set -euo pipefail
+archive="$RUNNER_TEMP/trivy.tar.gz"
+curl --fail --silent --show-error --location --max-time 120 --output "$archive" \\
+  "https://github.com/aquasecurity/trivy/releases/download/\${TRIVY_VERSION}/trivy_\${TRIVY_VERSION#v}_Linux-64bit.tar.gz"
+printf '%s  %s\\n' "$TRIVY_SHA256" "$archive" | sha256sum --check --strict
+install -d "$RUNNER_TEMP/trivy-bin"
+tar --extract --gzip --file "$archive" --directory "$RUNNER_TEMP/trivy-bin" trivy
+printf '%s\\n' "$RUNNER_TEMP/trivy-bin" >> "$GITHUB_PATH"
+`;
 
 // The text match alone would accept a comment, a longer variable name or a pin on
-// an unrelated step. The step that downloads the archive and compares its checksum
-// must exist, and every step whose script names a value must receive both.
+// an unrelated step. One step may name the values: the installer, which compares
+// the archive with the checksum before it unpacks it.
 function installerReceives(text, { currentValue, currentDigest }) {
   const document = parseDocument(text, { strict: true, uniqueKeys: true });
   if (document.errors.length > 0) {
@@ -149,8 +158,11 @@ function installerReceives(text, { currentValue, currentDigest }) {
   const users = Object.values(document.toJS()?.jobs ?? {})
     .flatMap((job) => (Array.isArray(job?.steps) ? job.steps : []))
     .filter((step) => typeof step?.run === "string" && /TRIVY_(?:VERSION|SHA256)/u.test(step.run));
-  return users.some(({ run }) => trivyDownload.test(run) && trivyComparison.test(run))
-    && users.every(({ env }) => env?.TRIVY_VERSION === currentValue && env.TRIVY_SHA256 === currentDigest);
+  return isDeepStrictEqual(users, [{
+    name: "Install the pinned Trivy scanner",
+    env: { TRIVY_VERSION: currentValue, TRIVY_SHA256: currentDigest },
+    run: trivyInstallScript,
+  }]);
 }
 
 /**

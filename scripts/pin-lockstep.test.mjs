@@ -219,6 +219,11 @@ test("Trivy stays in the shape that moves its version and checksum together", ()
     "a checksum nobody compares": replaceOnce(text, `"$TRIVY_SHA256"`, `"$(sha256sum "$archive" | cut -d' ' -f1)"`),
     "a checksum only printed": replaceOnce(text, `"$TRIVY_SHA256" "$archive" | sha256sum --check --strict`, `"$TRIVY_SHA256" "$archive"`),
     "a comparison in a comment": replaceOnce(text, `printf '%s  %s\\n' "$TRIVY_SHA256"`, `# printf '%s  %s\\n' "$TRIVY_SHA256"`),
+    "a comparison in a heredoc": replaceOnce(text, `          printf '%s  %s\\n' "$TRIVY_SHA256" "$archive" | sha256sum --check --strict\n`,
+      `          cat <<'NOTE'\n          printf '%s  %s\\n' "$TRIVY_SHA256" "$archive" | sha256sum --check --strict\n          NOTE\n`),
+    "a comparison whose failure is ignored": replaceOnce(text, "sha256sum --check --strict", "sha256sum --check --strict || true"),
+    "a step that may fail": replaceOnce(text, "      - name: Install the pinned Trivy scanner\n", "      - name: Install the pinned Trivy scanner\n        continue-on-error: true\n"),
+    "a second installer": replaceOnce(text, otherStep, `      - name: Install again\n${pin}        run: echo "$TRIVY_VERSION $TRIVY_SHA256"\n${otherStep}`),
     "a download in a comment": replaceOnce(text, `"https://github.com/aquasecurity/trivy/`, `# "https://github.com/aquasecurity/trivy/`),
     "another step that uses the version alone": replaceOnce(text, otherStep, `      - name: Print the version\n        run: echo "$TRIVY_VERSION"\n${otherStep}`),
   };

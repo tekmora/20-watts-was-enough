@@ -110,6 +110,7 @@ import {
   validateUnpinnedImageSourceLabels,
   validateWorkstationShardScriptsObject,
   validateWorkflowObject,
+  validateUncachedGoJobs,
   validateWorkflowTree,
 } from "./validate-engineering-policy.mjs";
 
@@ -1777,18 +1778,17 @@ test("the npm runtime lock binds the exact reviewed registry archive", () => {
 
 test("Go workflows use tooling/go.mod and the Go CodeQL lane", () => {
   const valid = workflow("codeql");
-  assert.deepEqual(validateGoRuntimeWorkflowObject(valid, "analyze-go"), []);
   assert.deepEqual(validateGoCodeQlWorkflowObject(valid), []);
 
   const tampered = structuredClone(valid);
   delete tampered.jobs["analyze-go"].steps.find(
     (step) => step.uses?.startsWith("actions/setup-go@"),
-  ).with["cache-dependency-path"];
+  ).with.cache;
   tampered.jobs["analyze-go"].steps.find(
     (step) => step.uses?.startsWith("github/codeql-action/init@"),
   ).with.languages = "javascript-typescript";
   assert.deepEqual(validateGoCodeQlWorkflowObject(tampered), [
-    ".github/workflows/codeql.yml: job analyze-go must use Go 1.27.5 from tooling/go.mod with tooling/go.sum caching",
+    ".github/workflows/codeql.yml: job analyze-go must use Go from tooling/go.mod without a shared cache",
     ".github/workflows/codeql.yml: analyze-go must initialize CodeQL autobuild for Go",
     ".github/workflows/codeql.yml: Go CodeQL must keep its exact fail-closed initialization and analysis boundary",
   ]);
@@ -3406,6 +3406,32 @@ test("Go renderer and CI owners retain their path-derived pull-request labels", 
     "tooling/internal/clrsfixture/image.go",
     "tooling/cmd/20w/main.go",
   ]) assert.deepEqual(labelsFor(file), [], file);
+});
+
+test("the Trivy job writes no Go cache and the planner and Go analysis restore none", () => {
+  for (const [name, jobName] of [["ci", "impact-plan"], ["ci", "container-smoke"], ["codeql", "analyze-go"]]) {
+    const relativePath = `.github/workflows/${name}.yml`;
+    const valid = workflow(name);
+    assert.deepEqual(validateUncachedGoJobs(valid, relativePath), []);
+    const setupIn = (planted) => planted.jobs[jobName].steps.find((step) => step.uses?.startsWith("actions/setup-go@"));
+    const shared = {
+      "the default cache": (planted) => { delete setupIn(planted).with.cache; },
+      "a cache switched on": (planted) => { setupIn(planted).with.cache = true; },
+      "a cache key beside the switch": (planted) => { setupIn(planted).with["cache-dependency-path"] = "tooling/go.sum"; },
+      "a second setup": (planted) => { planted.jobs[jobName].steps.push({ uses: "Actions/Setup-Go@v7" }); },
+      "a cache action": (planted) => { planted.jobs[jobName].steps.push({ uses: "actions/cache/save@v6" }); },
+      "no setup": (planted) => { planted.jobs[jobName].steps = []; },
+      "no job": (planted) => { delete planted.jobs[jobName]; },
+    };
+    for (const [change, plant] of Object.entries(shared)) {
+      const planted = structuredClone(valid);
+      plant(planted);
+      assert.deepEqual(validateUncachedGoJobs(planted, relativePath), [
+        `${relativePath}: job ${jobName} must use Go from tooling/go.mod without a shared cache`,
+      ], change);
+    }
+  }
+  assert.deepEqual(validateUncachedGoJobs({}, ".github/workflows/soak.yml"), []);
 });
 
 test("the pull-request labeler builds without a cache", () => {
