@@ -30,7 +30,7 @@ function plantedRoot(t, changes) {
   const root = mkdtempSync(path.join(tmpdir(), "20w-pin-lockstep-"));
   t.after(() => rmSync(root, { force: true, recursive: true }));
   cpSync(path.join(repositoryRoot, ".github/workflows"), path.join(root, ".github/workflows"), { recursive: true });
-  for (const relativePath of [ACTION_PINS_PATH, RENDERER_LOCK_PATH]) {
+  for (const relativePath of [ACTION_PINS_PATH, RENDERER_LOCK_PATH, ".github/rulesets/main.json"]) {
     mkdirSync(path.dirname(path.join(root, relativePath)), { recursive: true });
     writeFileSync(path.join(root, relativePath), source(relativePath));
   }

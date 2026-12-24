@@ -141,3 +141,4 @@ than silently changing its outcome.
 | [0137](0137-renew-the-declared-verify-skip-to-2026-12-12.md) | Renew the declared-verify skip to 2026-12-12 | accepted; item 2 superseded by [0138](0138-drop-the-declared-verify-skip.md) |
 | [0138](0138-drop-the-declared-verify-skip.md) | Drop the declared-verify skip | accepted |
 | [0139](0139-read-approved-action-buildx-and-buildkit-pins-from-one-file.md) | Read approved action, Buildx and BuildKit pins from one file | accepted |
+| [0141](0141-run-required-checks-on-merge-groups.md) | Run every required check on merge groups | accepted |

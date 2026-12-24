@@ -7,6 +7,14 @@ the exact diff; this file records why the project changed.
 
 ### Added
 
+- Run every required check on merge groups, so `main` can use a merge queue.
+  `ci.yml` and `codeql.yml` check the merge-group commit; `pr-title.yml` and
+  `labeler.yml` report that the pull request decided their check.
+  `npm run validate:policy` refuses a required check whose workflow lacks the
+  trigger, or whose job a condition or a needed job can skip. The
+  queue itself is not switched on by this change
+  ([decision 0141](decisions/0141-run-required-checks-on-merge-groups.md)).
+
 - Lint file handling with two local ESLint rules in
   `scripts/eslint-rules/fs-safety.mjs`. `fs-safety/check-then-use`
   refuses a check of a path followed by a read, write, open, rename or

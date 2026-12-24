@@ -375,6 +375,84 @@ function pullRequestTypes(workflow) {
   return Array.isArray(types) ? types : [];
 }
 
+/**
+ * @param {unknown} trigger The `merge_group` value of a workflow.
+ * @returns {boolean} True when the workflow runs on every merge group of main.
+ */
+function mergeGroupTriggerIsExact(trigger) {
+  return JSON.stringify(trigger?.branches) === '["main"]'
+    && JSON.stringify(trigger?.types) === '["checks_requested"]'
+    && Object.keys(trigger).length === 2;
+}
+
+/**
+ * A second job with the same name would report "skipped" on the pull request,
+ * which GitHub accepts as a passed required check. The notice is a step of the
+ * one job for that reason.
+ */
+function mergeGroupNoticeStepIsExact(step, message) {
+  return step?.name === "Report that the pull request decided this check"
+    && step?.if === "github.event_name == 'merge_group'"
+    && step?.run === `echo "::notice::${message}"`
+    && Object.keys(step).length === 3;
+}
+
+/**
+ * @param {string} root Repository root.
+ * @param {string[]} findings Receives a finding when the ruleset names no check.
+ * @returns {string[]} Check names the rendered main ruleset requires.
+ */
+function requiredCheckNames(root, findings) {
+  const relativePath = ".github/rulesets/main.json";
+  let ruleset;
+  try {
+    ruleset = JSON.parse(readText(root, relativePath));
+  } catch (error) {
+    findings.push(`${relativePath}: cannot read the required checks: ${error.message}`);
+    return [];
+  }
+  const names = (Array.isArray(ruleset?.rules) ? ruleset.rules : [])
+    .filter((rule) => rule?.type === "required_status_checks")
+    .flatMap((rule) => rule.parameters?.required_status_checks ?? [])
+    .map((check) => check?.context);
+  if (names.length === 0) findings.push(`${relativePath}: the ruleset requires no check`);
+  return names;
+}
+
+/**
+ * The merge queue waits for every required check on its own run, so a workflow
+ * without the trigger blocks every merge.
+ * @param {Map<string, object>} workflows Parsed workflows by path.
+ * @param {string[]} requiredChecks Required check names.
+ * @returns {string[]} Findings.
+ */
+export function validateRequiredCheckMergeGroups(workflows, requiredChecks) {
+  const findings = [];
+  for (const check of requiredChecks) {
+    const carriers = [...workflows].flatMap(([relativePath, workflow]) => (
+      Object.values(workflow?.jobs ?? {})
+        .filter((job) => job?.name === check)
+        .map((job) => ({ relativePath, workflow, job }))
+    ));
+    if (carriers.length !== 1) {
+      findings.push(`.github/workflows: required check ${check} needs exactly one job with that name, found ${carriers.length}`);
+      continue;
+    }
+    const [{ relativePath, workflow, job }] = carriers;
+    const trigger = workflow.on?.merge_group;
+    // A bare `merge_group:` parses to null and covers every merge group.
+    if (!Object.hasOwn(workflow.on ?? {}, "merge_group") || (trigger !== null && !mergeGroupTriggerIsExact(trigger))) {
+      findings.push(`${relativePath}: required check ${check} needs a merge_group trigger, bare or with branches [main] and types [checks_requested]`);
+    }
+    // GitHub reports a skipped job as successful. A job is skipped by its own
+    // condition, or when a job it needs is skipped.
+    if (job.if !== "always()" && (job.if !== undefined || job.needs !== undefined)) {
+      findings.push(`${relativePath}: required check ${check} must not be skippable by a job condition or a needed job`);
+    }
+  }
+  return findings;
+}
+
 function validatePullRequestTrigger(workflow, relativePath) {
   const types = pullRequestTypes(workflow);
   if (types === null || types.includes("ready_for_review")) return [];
@@ -1194,13 +1272,14 @@ export function validateCiCodeShapeResetWorkflowObject(
   const step = Array.isArray(steps)
     ? steps.find((candidate) => candidate?.name === "Reject a code-shape baseline reset")
     : undefined;
-  // Every event compares against a base: pull requests and pushes name one,
+  // Every event compares against a base: pull requests, merge groups and pushes name one,
   // and a dispatched run compares against its merge base with the default branch.
   const run = typeof step?.run === "string" ? step.run : "";
   if (
     step === undefined
     || step.if !== undefined
     || !continueOnErrorIsDisabled(step)
+    || step.env?.BASE_SHA !== "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}"
     || !run.includes('git merge-base "origin/$DEFAULT_BRANCH" HEAD')
     || !run.includes('node scripts/audit-code-shape.mjs --base-revision "$BASE_SHA"')
   ) {
@@ -1596,7 +1675,7 @@ export function validatePDFRendererReproducibilityWorkflowObject(
 const ciImpactPlanEnvironment = Object.freeze({
   ...privateGoCommandEnvironment,
   BASE_SHA: "${{ github.event.pull_request.base.sha }}",
-  BEFORE_SHA: "${{ github.event.before }}",
+  BEFORE_SHA: "${{ github.event.merge_group.base_sha || github.event.before }}",
   CURRENT_SHA: "${{ github.sha }}",
   EVENT_NAME: "${{ github.event_name }}",
   HEAD_SHA: "${{ github.event.pull_request.head.sha }}",
@@ -1609,7 +1688,7 @@ const ciImpactPlanSource = [
   "  go -C tooling run ./cmd/ci-plan plan --root .. \\",
   '    --base "$BASE_SHA" --head "$HEAD_SHA" --json \\',
   "    > build/ci-impact-plan.json",
-  'elif [[ "$EVENT_NAME" == "push" ]]; then',
+  'elif [[ "$EVENT_NAME" == "push" || "$EVENT_NAME" == "merge_group" ]]; then',
   "  zero_sha=0000000000000000000000000000000000000000",
   "  valid_commit() {",
   '    local sha="$1"',
@@ -1623,7 +1702,7 @@ const ciImpactPlanSource = [
   '      --base "$BEFORE_SHA" --head "$CURRENT_SHA" --json \\',
   "      > build/ci-impact-plan.json",
   "  else",
-  '    echo "::notice::Main-push comparison is unavailable; running the fail-closed full plan."',
+  '    echo "::notice::Comparison with the previous commit is unavailable; running the fail-closed full plan."',
   "    go -C tooling run ./cmd/ci-plan plan --root .. --full --json \\",
   "      > build/ci-impact-plan.json",
   "  fi",
@@ -1638,7 +1717,7 @@ const ciImpactPlanSource = [
 
 const ciCommitMessageEnvironment = Object.freeze({
   ...privateGoCommandEnvironment,
-  BEFORE_SHA: "${{ github.event.before }}",
+  BEFORE_SHA: "${{ github.event.merge_group.base_sha || github.event.before }}",
   CURRENT_SHA: "${{ github.sha }}",
   EVENT_NAME: "${{ github.event_name }}",
   HEAD_SHA: "${{ github.event.pull_request.head.sha }}",
@@ -1657,7 +1736,7 @@ const ciCommitMessageSource = [
   "  fi",
   "  go -C tooling run ./cmd/ci-plan messages --root .. \\",
   '    --base "$base_tip" --head "$HEAD_SHA"',
-  'elif [[ "$EVENT_NAME" == "push" && "$BEFORE_SHA" != "$zero_sha" ]] \\',
+  'elif [[ ( "$EVENT_NAME" == "push" || "$EVENT_NAME" == "merge_group" ) && "$BEFORE_SHA" != "$zero_sha" ]] \\',
   '  && git merge-base --is-ancestor "$BEFORE_SHA" "$CURRENT_SHA"; then',
   "  go -C tooling run ./cmd/ci-plan messages --root .. \\",
   '    --base "$BEFORE_SHA" --head "$CURRENT_SHA"',
@@ -2097,7 +2176,7 @@ function validateCiImpactSuccessScript(successSource, relativePath, findings) {
       'require_selection workstation-artifacts "$RESULT_WORKSTATION_ARTIFACTS" "$SELECT_WORKSTATION"',
       'require_selection container-smoke "$RESULT_CONTAINER" "$SELECT_CONTAINER"',
       'require_selection dependency-review "$RESULT_DEPENDENCY_REVIEW" "$SELECT_DEPENDENCY"',
-      'if [[ "$EVENT_NAME" != "pull_request" && "$EVENT_NAME" != "push" ]]; then\n      echo "::error::impact mode is allowed only for pull requests and pushes"\n      exit 1\n    fi',
+      'if [[ "$EVENT_NAME" != "pull_request" && "$EVENT_NAME" != "push" && "$EVENT_NAME" != "merge_group" ]]; then\n      echo "::error::impact mode is allowed only for pull requests, pushes, and merge groups"\n      exit 1\n    fi',
       'if [[ "$EVENT_NAME" == "pull_request" ]]; then\n      require_selection dependency-review "$RESULT_DEPENDENCY_REVIEW" "$SELECT_DEPENDENCY"\n    else\n      require_state dependency-review "$RESULT_DEPENDENCY_REVIEW" skipped\n    fi',
       '"$SELECT_CONTAINER" "$SELECT_DEPENDENCY" "$SELECT_GO"',
       'full plan exposed a non-false semantic selector: $selector',
@@ -2169,7 +2248,8 @@ export function validateCiImpactWorkflowObject(
   const expectedTypes = ["opened", "synchronize", "reopened", "ready_for_review"];
   recordExpectation(
     findings,
-    Object.keys(trigger ?? {}).length === 3
+    Object.keys(trigger ?? {}).length === 4
+      && mergeGroupTriggerIsExact(trigger?.merge_group)
       && Array.isArray(trigger?.push?.branches)
       && trigger.push.branches.length === 1
       && trigger.push.branches[0] === "main"
@@ -2182,7 +2262,7 @@ export function validateCiImpactWorkflowObject(
       && expectedTypes.every((type) => pullRequest.types.includes(type))
       && Object.keys(pullRequest ?? {}).length === 2
       && Object.prototype.hasOwnProperty.call(trigger ?? {}, "workflow_dispatch"),
-    `${relativePath}: CI must run on main pushes, manual dispatches, pull-request code updates, and ready_for_review`,
+    `${relativePath}: CI must run on main pushes, merge groups, manual dispatches, pull-request code updates, and ready_for_review`,
   );
   const jobs = workflow?.jobs ?? {};
   recordExpectation(
@@ -2455,7 +2535,8 @@ function pullRequestMetadataTriggerIsExact(trigger) {
   const pullRequest = trigger?.pull_request;
   const expectedTypes = ["opened", "edited", "synchronize", "reopened", "closed", "ready_for_review"];
   return (
-    Object.keys(trigger ?? {}).length === 1
+    Object.keys(trigger ?? {}).length === 2
+    && mergeGroupTriggerIsExact(trigger?.merge_group)
     && Object.keys(pullRequest ?? {}).length === 1
     && Array.isArray(pullRequest?.types)
     && pullRequest.types.length === expectedTypes.length
@@ -2514,7 +2595,7 @@ function pullRequestSynchronizationIsExact(synchronization, expectedCommand) {
 function pullRequestForkNoticeStepIsExact(notice, expectedNoticeCommand) {
   return (
     notice?.name === "Report metadata to set by hand"
-    && notice?.if === "github.event.pull_request.head.repo.full_name != github.repository"
+    && notice?.if === "github.event_name != 'merge_group' && github.event.pull_request.head.repo.full_name != github.repository"
     && notice?.run === expectedNoticeCommand
     && propertiesMatch(notice?.env, {
       PULL_REQUEST: "${{ github.event.pull_request.number }}",
@@ -2524,8 +2605,8 @@ function pullRequestForkNoticeStepIsExact(notice, expectedNoticeCommand) {
 }
 
 function pullRequestMetadataStepsAreExact(steps) {
-  if (!Array.isArray(steps) || steps.length !== 5) return false;
-  const [labeler, checkout, setup, synchronization, notice] = steps;
+  if (!Array.isArray(steps) || steps.length !== 6) return false;
+  const [decided, labeler, checkout, setup, synchronization, notice] = steps;
   const expectedCommand = [
     "go -C tooling run ./cmd/20w github sync-pr-metadata",
     '--root .. --repository "$GITHUB_REPOSITORY"',
@@ -2536,7 +2617,11 @@ function pullRequestMetadataStepsAreExact(steps) {
   const expectedNoticeCommand =
     'echo "::notice::Fork pull request #${PULL_REQUEST} cannot receive automatic metadata writes; set path labels per .github/labeler.yml and milestone per .github/issue-milestones.json by hand."';
   return (
-    pullRequestLabelerStepIsExact(labeler)
+    mergeGroupNoticeStepIsExact(
+      decided,
+      "The pull-request metadata was applied on the pull request; a merge group has no labels or milestone to write.",
+    )
+    && pullRequestLabelerStepIsExact(labeler)
     && pullRequestTrustedCheckoutIsExact(checkout)
     && pullRequestGoSetupIsExact(setup)
     && pullRequestSynchronizationIsExact(synchronization, expectedCommand)
@@ -2569,7 +2654,7 @@ function pullRequestMetadataBoundaryIsExact(workflow, job) {
     && job?.["timeout-minutes"] === 5
     && job?.if === undefined
     && continueOnErrorIsDisabled(job)
-    && workflow?.concurrency?.group === "${{ github.workflow }}-${{ github.event.pull_request.number }}"
+    && workflow?.concurrency?.group === "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
     && workflow?.concurrency?.["cancel-in-progress"] === false
     && workflow?.concurrency?.queue === "max"
     && Object.keys(workflow?.concurrency ?? {}).length === 3
@@ -2582,7 +2667,7 @@ export function validatePullRequestMetadataWorkflowObject(
 ) {
   const findings = [];
   if (!pullRequestMetadataTriggerIsExact(workflow?.on)) {
-    findings.push(`${relativePath}: pull_request types for metadata must be opened, edited, synchronize, reopened, closed, and ready_for_review`);
+    findings.push(`${relativePath}: pull_request types for metadata must be opened, edited, synchronize, reopened, closed, and ready_for_review, beside the main merge_group trigger`);
   }
   const job = workflow?.jobs?.label;
   if (!pullRequestMetadataPermissionsAreExact(workflow, job)) {
@@ -5178,7 +5263,8 @@ function pullRequestTitleWorkflowIsExact(workflow) {
     && Object.keys(workflow ?? {}).every((key) => [
       "name", "on", "permissions", "concurrency", "jobs",
     ].includes(key))
-    && Object.keys(workflow?.on ?? {}).length === 1
+    && Object.keys(workflow?.on ?? {}).length === 2
+    && mergeGroupTriggerIsExact(workflow?.on?.merge_group)
     && pullRequestTitleTriggerIsExact(workflow?.on?.pull_request)
     && Object.keys(workflow?.permissions ?? {}).length === 0
     && workflow?.concurrency?.group === supersededRunConcurrencyGroup
@@ -5200,7 +5286,11 @@ function pullRequestTitleJobIsExact(titleJob, expectedName = "PR title", expecte
     && titleJob?.container === undefined
     && titleJob?.services === undefined
     && Array.isArray(titleJob?.steps)
-    && titleJob.steps.length === 1
+    && titleJob.steps.length === 2
+    && mergeGroupNoticeStepIsExact(
+      titleJob.steps[0],
+      "The PR title check was decided on the pull request; a merge group has no title to check.",
+    )
     && Object.keys(titleJob ?? {}).every((key) => (
       ["name", "runs-on", "timeout-minutes", "steps"].includes(key)
       || (key === "if" && expectedIf !== undefined)
@@ -5224,10 +5314,10 @@ function pullRequestTitleStepIsExact(titleStep, expectedRun) {
     && titleStep?.run === expectedRun
     && titleStep?.env?.PR_TITLE === "${{ github.event.pull_request.title }}"
     && Object.keys(titleStep?.env ?? {}).length === 1
-    && titleStep?.if === undefined
+    && titleStep?.if === "github.event_name != 'merge_group'"
     && continueOnErrorIsDisabled(titleStep)
     && titleStep?.shell === undefined
-    && Object.keys(titleStep ?? {}).every((key) => ["name", "env", "run"].includes(key))
+    && Object.keys(titleStep ?? {}).every((key) => ["name", "if", "env", "run"].includes(key))
   );
 }
 
@@ -5250,7 +5340,7 @@ export function validatePullRequestTitleTypeAuthority(
     || managedTypes.some((type) => !/^[a-z][a-z0-9-]{0,31}$/u.test(type))
     || !pullRequestTitleWorkflowIsExact(workflow)
     || !pullRequestTitleJobIsExact(workflow?.jobs?.["pr-title"])
-    || !pullRequestTitleStepIsExact(workflow?.jobs?.["pr-title"]?.steps?.[0], expectedRun)
+    || !pullRequestTitleStepIsExact(workflow?.jobs?.["pr-title"]?.steps?.[1], expectedRun)
   ) {
     return [finding];
   }
@@ -5712,6 +5802,7 @@ export function validateWorkflowTree(root, scientificRuntimeLock) {
   } catch (error) {
     return [".github/workflows: cannot enumerate workflow policy surface: " + error.message];
   }
+  const workflows = new Map();
   for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
     if (!/\.ya?ml$/u.test(entry.name)) continue;
     const relativePath = path.posix.join(".github/workflows", entry.name);
@@ -5721,9 +5812,11 @@ export function validateWorkflowTree(root, scientificRuntimeLock) {
     }
     const workflow = parseYaml(root, relativePath, findings);
     if (workflow) {
+      workflows.set(relativePath, workflow);
       validateWorkflowPolicy(workflow, relativePath, authorities, findings);
     }
   }
+  findings.push(...validateRequiredCheckMergeGroups(workflows, requiredCheckNames(root, findings)));
   return findings;
 }
 
