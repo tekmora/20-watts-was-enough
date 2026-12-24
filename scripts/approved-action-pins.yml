@@ -1,6 +1,7 @@
-# The reviewed commit of every external action. `npm run validate:policy`
+# The reviewed commit of each external action. `npm run validate:policy`
 # refuses a workflow that uses another action or another commit, and any line
-# here that is not in this shape.
+# here that is not in this shape. The two workflows that the Praetor engine
+# writes (praetor-api.yml, praetor-docs.yml) only need a full commit SHA.
 approved_actions:
   - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
   - uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0

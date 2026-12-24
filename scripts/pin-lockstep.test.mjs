@@ -2,7 +2,7 @@
 // copy behind and expects the policy check to name it.
 
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -71,9 +71,11 @@ test("a pins file that moved without one workflow names that workflow", (t) => {
 
 test("an action moved in the pins file and in every workflow passes, the exact step checks included", (t) => {
   const { authority } = loadPinAuthority(repositoryRoot);
+  // The two workflows that the Praetor engine writes stay behind: the list does not cover them.
+  const workflows = readdirSync(path.join(repositoryRoot, ".github/workflows")).filter((name) => !name.startsWith("praetor-"));
   const everywhere = Object.fromEntries([
-    ACTION_PINS_PATH, ciPath, releasePath,
-  ].map((relativePath) => [relativePath, (text) => ["actions/cache/restore", "actions/cache/save", "docker/setup-buildx-action"]
+    ACTION_PINS_PATH, ...workflows.map((name) => `.github/workflows/${name}`),
+  ].map((relativePath) => [relativePath, (text) => [...authority.actionPins.keys()]
     .reduce((current, identity) => current.replaceAll(pinnedAction(authority, identity), `${identity}@${otherCommit}`), text)]));
   assert.deepEqual(findingsAfter(t, everywhere), []);
 });
@@ -129,7 +131,8 @@ test("a missing or malformed pin source approves nothing", (t) => {
   assert.deepEqual(lock(valid), { buildx: { version: "v0.1.2", buildkit: `image=${image}` }, findings: [] });
   for (const change of [
     { buildx_version: "v0.1.2" }, { buildx_version: "0.1" }, { buildx_version: undefined },
-    { buildkit_version: "1.2.4" }, { buildkit_image: "moby/buildkit:v1.2.3" }, { buildkit_image: undefined },
+    { buildkit_version: "1.2.4" }, { buildkit_version: "..", buildkit_image: image.replace("1.2.3", "..") },
+    { buildkit_version: 1.2, buildkit_image: image.replace("1.2.3", "1.2") }, { buildkit_image: "moby/buildkit:v1.2.3" }, { buildkit_image: undefined },
     { buildkit_version: undefined, buildkit_image: undefined },
   ]) {
     const refused = lock({ ...valid, ...change });

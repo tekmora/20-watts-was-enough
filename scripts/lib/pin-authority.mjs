@@ -1,6 +1,7 @@
 // The two sources a workflow pin is checked against. Each value has one home,
 // so a proposed update moves that home and the workflows, and a copy that lags
-// fails the policy check instead of a literal in the validator.
+// fails the policy check instead of a literal in the validator. The workflows
+// that the Praetor engine writes are not compared with the action list.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -30,7 +31,8 @@ export function lockedBuildx(text) {
     return { buildx: noBuildx, findings: [`${RENDERER_LOCK_PATH}: invalid JSON: ${error.message}`] };
   }
   const image = imagePattern.exec(String(builder?.buildkit_image));
-  if (!versionPattern.test(String(builder?.buildx_version)) || image?.groups?.version !== String(builder?.buildkit_version)) {
+  const versions = [builder?.buildx_version, builder?.buildkit_version];
+  if (!versions.every((version) => typeof version === "string" && versionPattern.test(version)) || image?.groups?.version !== builder.buildkit_version) {
     return {
       buildx: noBuildx,
       findings: [`${RENDERER_LOCK_PATH}: builder must name a Buildx version and a BuildKit image whose tag matches its version`],
