@@ -235,8 +235,8 @@ the exact diff; this file records why the project changed.
 
 ### Changed
 
-- The update bot now moves every copy of a pin in one pull request: approved
-  action commits with the workflows, and the Trivy version with its checksum.
+- The update bot now moves approved action commits with the workflows, and the
+  Trivy version with its checksum, in one pull request each.
   Buildx, Node and Python releases get update pull requests of their own
   ([Decision 0140](decisions/0140-let-the-update-bot-move-every-copy-of-a-pin.md)).
 

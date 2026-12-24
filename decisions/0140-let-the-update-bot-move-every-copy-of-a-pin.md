@@ -59,7 +59,8 @@ left others behind:
   request.
 - The check does not model every option of the bot. It does not find a disabled
   rule that covers one of these updates through a pattern, a manager or a file
-  name, an ignored path, or a version limit.
+  name, an ignored path, a version limit in another rule, a top-level
+  `enabled: false`, or a second manager for the same pin.
 - A new grouping rule must stand before the two `null` rules, even when it
   cannot match their updates.
 

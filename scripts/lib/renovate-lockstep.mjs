@@ -1,6 +1,6 @@
-// What renovate.json must keep so that every copy of a pin moves in one pull
-// request. Without these entries the bot opens a pull request that moves some
-// copies, and the policy check refuses it until a person moves the rest.
+// What renovate.json must keep so that action commits move with the approved
+// list and Trivy moves with its checksum, in one pull request each. Buildx, Node
+// and Python get pull requests of their own: a person moves their derived copies.
 
 import { isDeepStrictEqual } from "node:util";
 
@@ -50,29 +50,19 @@ const ownBranchRules = Object.freeze([
   }),
 ]);
 
-function carries(entry, expected) {
-  return Object.entries(expected).every(([key, value]) => isDeepStrictEqual(entry?.[key], value));
-}
-
-// A further template or switch would change what the manager proposes.
-function sameManager(manager, expected) {
-  return isDeepStrictEqual({ ...manager, description: undefined }, { ...expected, description: undefined });
-}
-
-// Every matcher of a rule narrows it, so the matchers must be exactly these.
-function rulesOwnBranch(rule, match) {
-  const matchers = Object.keys(rule ?? {}).filter((key) => key.startsWith("match"));
-  return rule?.groupName === null
-    && matchers.length === Object.keys(match).length
-    && carries(rule, match);
+// A further matcher, template or switch would change what the bot proposes, so
+// only the texts for people may differ.
+function sameEntry(entry, expected) {
+  const texts = { description: undefined, prBodyNotes: undefined };
+  return isDeepStrictEqual({ ...entry, ...texts }, { ...expected, ...texts });
 }
 
 function ownBranchFindings(rules, relativePath) {
   const lastGroup = rules.findLastIndex((rule) => typeof rule?.groupName === "string");
   return ownBranchRules.flatMap(({ label, match }) => {
-    const index = rules.findLastIndex((rule) => rulesOwnBranch(rule, match));
+    const index = rules.findLastIndex((rule) => sameEntry(rule, { ...match, groupName: null }));
     if (index < 0) {
-      return [`${relativePath}: packageRules must give ${label} a branch of its own: ${JSON.stringify(match)} with groupName null`];
+      return [`${relativePath}: packageRules must give ${label} a branch of its own: ${JSON.stringify(match)} with groupName null and no other setting`];
     }
     if (index < lastGroup) {
       return [`${relativePath}: packageRules[${lastGroup}] groups updates after the rule that gives ${label} a branch of its own`];
@@ -121,10 +111,10 @@ export function renovateLockstepFindings(config, rules, relativePath) {
   if (config?.enabledManagers !== undefined) {
     findings.push(`${relativePath}: enabledManagers would turn off managers that move pins together`);
   }
-  if (!managers.some((manager) => sameManager(manager, trivyManager))) {
+  if (!managers.some((manager) => sameEntry(manager, trivyManager))) {
     findings.push(`${relativePath}: customManagers must move the Trivy version and its archive checksum together`);
   }
-  if (!managers.some((manager) => sameManager(manager, buildxManager))) {
+  if (!managers.some((manager) => sameEntry(manager, buildxManager))) {
     findings.push(`${relativePath}: customManagers must move the Buildx client of the PDF renderer lock`);
   }
   findings.push(...ownBranchFindings(rules, relativePath), ...disabledFindings(config, rules, relativePath));

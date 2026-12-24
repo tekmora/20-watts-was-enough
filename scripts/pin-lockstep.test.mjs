@@ -256,6 +256,7 @@ test("renovate.json keeps every manager and rule that moves copies together", ()
       [{ ...config, packageRules: config.packageRules.filter((candidate) => candidate !== rule) }, /a branch of its own/u],
       [changeRule(rule, { groupName: "tools" }), /a branch of its own/u],
       [changeRule(rule, { matchManagers: ["npm"] }), /a branch of its own/u],
+      [changeRule(rule, { allowedVersions: "<0.1" }), /a branch of its own/u],
     ]),
     [changeRule(ownBranch[1], { matchUpdateTypes: ["major", "minor"] }), /Node and Python runtimes/u],
   ];
