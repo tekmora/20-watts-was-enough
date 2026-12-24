@@ -2751,7 +2751,7 @@ function isPlainScriptStep(workflow, jobName, step, script) {
     && Object.keys(step).every((key) => key === "name" || key === "run")
     && workflow.defaults === undefined
     && Object.keys(workflow.env ?? {}).every((key) => key === "PRAETOR_REF")
-    && ["continue-on-error", "defaults", "env"].every((key) => workflow.jobs[jobName][key] === undefined);
+    && ["container", "continue-on-error", "defaults", "env"].every((key) => workflow.jobs[jobName][key] === undefined);
 }
 
 function validateReleasePreparation(workflow, steps, indices, relativePath) {

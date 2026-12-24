@@ -22,10 +22,10 @@ const (
 	maxManifestFiles = 128
 	maxLockfiles     = 16
 
-	// imageRepository is the registry path the release workflow publishes to:
+	// ImageRepository is the registry path the release workflow publishes to:
 	// ghcr.io and the lowercase repository name. CheckImageRepository compares
 	// it with the repository the workflow runs in.
-	imageRepository = "ghcr.io/tekmora/20-watts-was-enough"
+	ImageRepository = "ghcr.io/tekmora/20-watts-was-enough"
 )
 
 var (
@@ -294,7 +294,7 @@ func hasImageFields(distribution Distribution) bool {
 }
 
 func validateReleaseImage(root, artifact string, distribution Distribution) error {
-	if !artifactPattern.MatchString(artifact) || distribution.Image != imageRepository+"-"+artifact {
+	if !artifactPattern.MatchString(artifact) || distribution.Image != ImageRepository+"-"+artifact {
 		return errors.New("release image name does not match its artifact")
 	}
 	if distribution.RuntimeClass != "transitional-node" && distribution.RuntimeClass != "node-python" {

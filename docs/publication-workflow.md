@@ -307,7 +307,7 @@ Images of v0.4.0 and v0.4.1 stay under `ghcr.io/cordanallm/`, those of v0.3.0
 under `ghcr.io/lusoris/`.
 
 A fork publishes under its own name, so its CI stops until these places name the
-fork: `imageRepository` in `tooling/internal/experiment/catalog.go`, the `image`
+fork: `ImageRepository` in `tooling/internal/experiment/catalog.go`, the `image`
 pattern in the [manifest schema](../experiments/workstation/manifest.schema.json),
 and the `image` field of each manifest in `experiments/workstation/manifests/`
 that declares a release image.

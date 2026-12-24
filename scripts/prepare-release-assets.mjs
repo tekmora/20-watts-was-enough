@@ -252,8 +252,8 @@ const releaseStatusParts = ["### Evidence", "### Plan", "### Missing"];
 // repository and point at the tagged file in the notes.
 export function extractReleaseStatus(disclosure, tag, relativePath) {
   invariant(
-    !/<!--|^\s*(?:```|~~~)/mu.test(disclosure),
-    `${relativePath} may hold no HTML comment or code fence, because either can hide the status section`,
+    !/<[!?]|^\s*(?:```|~~~|<(?!https:\/\/))/mu.test(disclosure),
+    `${relativePath} may hold no HTML block or code fence, because either can hide the status section`,
   );
   const lines = disclosure.replaceAll("\r\n", "\n").split("\n");
   const starts = lines.flatMap((line, index) => (line === releaseStatusHeading ? [index] : []));
@@ -277,7 +277,7 @@ export function extractReleaseStatus(disclosure, tag, relativePath) {
   const status = section.join("\n").trimEnd()
     .replaceAll("](../../", `](https://github.com/cordanaLLM/20-watts-was-enough/blob/${tag}/`);
   invariant(
-    !/\]\((?!https:\/\/)|\]\[|^\s*\[[^\]]+\]:|<[a-z]/imu.test(status),
+    !/\]\((?!https:\/\/)|\]\[|\]:|\.\.\/|[<&]/u.test(status),
     `${relativePath} ${releaseStatusHeading} may hold only inline links to https:// or ../../ targets`,
   );
   return status;

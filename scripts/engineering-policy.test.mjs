@@ -3863,6 +3863,7 @@ test("release policy binds native binaries and ingests them after the PDF render
     ["job shell", (step, job) => { job.defaults = { run: { shell: "true {0}" } }; }],
     ["workflow shell", (step, job, root) => { root.defaults = { run: { shell: "true {0}" } }; }],
     ["job environment", (step, job) => { job.env = { GOFLAGS: "-exec=/bin/true" }; }],
+    ["job container", (step, job) => { job.container = { env: { GOFLAGS: "-exec=/bin/true" } }; }],
     ["workflow environment", (step, job, root) => { root.env = { GOFLAGS: "-exec=/bin/true" }; }],
     ["job failure allowed", (step, job) => { job["continue-on-error"] = true; }],
   ]) {
@@ -4365,6 +4366,7 @@ test("CI and release image policy preserve separate tooling and experiment ident
       steps[index].run = steps[index].run.replace("GITHUB_REPOSITORY,,", "IMAGE_REPOSITORY");
     }],
     ["job environment", (steps, index, job) => { job.env = { GOFLAGS: "-exec=/bin/true" }; }],
+    ["job container", (steps, index, job) => { job.container = { env: { GOFLAGS: "-exec=/bin/true" } }; }],
     ["job failure allowed", (steps, index, job) => { job["continue-on-error"] = true; }],
   ]) {
     const uncheckedNames = structuredClone(ciWorkflow);

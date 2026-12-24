@@ -5,6 +5,8 @@ import (
 	"io"
 	"strings"
 	"testing"
+
+	"github.com/cordanaLLM/20-watts-was-enough/tooling/internal/experiment"
 )
 
 const expectedExperimentUsage = "  20w experiment list [--root <repository>] [--json]\n  20w experiment validate [--root <repository>]\n  20w experiment release-plan [--root <repository>] [--image-repository <registry path>] [--json]\n  20w experiment package-node-image --artifact <id> --output <directory> [--root <repository>]\n  20w experiment render-clrs-wheelhouse-manifest --wheelhouse <directory> --output <new.json> [--root <repository>]\n  20w experiment verify-clrs-wheelhouse --wheelhouse <directory> [--root <repository>]\n  20w experiment check-clrs-sbom-bundle --bundle <directory> --image-manifest <sha256:digest> --image-config <sha256:digest> [--root <repository>] [--json]\n  20w experiment reproduce-clrs-promise-wheel --output <directory> (--inputs <directory> | --check) [--root <repository>]\n  20w experiment fetch-clrs-retained-inputs --output <new-directory> [--root <repository>]\n  20w experiment materialize-clrs-context --wheelhouse <directory> --source-archive <tar.gz> --promise-source-root <frozen-repository> --promise-evidence <directory> --output <context.tar> [--root <repository>] [--check]\n  20w experiment compare-clrs-fixtures --first <dataset-root> --second <dataset-root> [--root <repository>] [--json]\n  20w experiment render-clrs-generation-program [--root <repository>] [--json]\n  20w experiment generate-clrs-fixtures --output <directory> --image-id <sha256:id> --image-manifest <sha256:digest> --image-config <sha256:digest> --manifest-file <json> --config-file <json> (--execute | --check) [--root <repository>] [--json]\n"
@@ -54,7 +56,7 @@ func TestReleasePlanRefusesAnotherImageRepository(t *testing.T) {
 		name, repository, stderr string
 		code                     int
 	}{
-		{"published repository", "ghcr.io/tekmora/20-watts-was-enough", "", 0},
+		{"published repository", experiment.ImageRepository, "", 0},
 		{"former organisation", "ghcr.io/cordanallm/20-watts-was-enough", "fixture-007 names image", 1},
 		{"empty value", "", "published image repository is empty", 1},
 	} {

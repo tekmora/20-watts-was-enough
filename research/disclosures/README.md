@@ -10,7 +10,8 @@ From `v0.5.0` on, a release record opens with the section
 `## What this release shows` and its parts `### Evidence`, `### Plan` and
 `### Missing`, in that order. The release notes start with this section, and the
 release build stops without it. Links in it are inline and point to `https://`
-or start with `../../`. The record holds no HTML comment and no code fence.
+or start with `../../`; the section holds no `<` and no `&`. The record holds no
+HTML block and no code fence.
 
 Each record states:
 
