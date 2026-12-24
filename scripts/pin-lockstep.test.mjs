@@ -104,12 +104,13 @@ test("a workflow Buildx version or BuildKit image that lags the renderer lock is
   }
 });
 
-test("a renderer lock that moved without the workflows names both workflows", (t) => {
-  const findings = findingsAfter(t, {
-    [RENDERER_LOCK_PATH]: (text) => text.replace(/"buildx_version": "[^"]+"/u, '"buildx_version": "99.0.0"'),
-  });
-  for (const relativePath of [ciPath, releasePath]) {
-    assert.ok(findings.some((finding) => finding.startsWith(`${relativePath}: `)), relativePath);
+test("a renderer lock that moved, or broke while the workflows hold null, names both workflows", (t) => {
+  const { buildx } = loadPinAuthority(repositoryRoot).authority;
+  const unset = (text) => text.replaceAll(buildx.version, "null").replaceAll(buildx.buildkit, "null");
+  const moved = { [RENDERER_LOCK_PATH]: (text) => text.replace(/"buildx_version": "[^"]+"/u, '"buildx_version": "99.0.0"') };
+  const broken = { [RENDERER_LOCK_PATH]: () => "{}", [ciPath]: unset, [releasePath]: unset };
+  for (const findings of [findingsAfter(t, moved), findingsAfter(t, broken)]) {
+    assert.ok([ciPath, releasePath].every((name) => findings.some((finding) => finding.startsWith(`${name}: `))), findings.join("\n"));
   }
 });
 
@@ -123,7 +124,7 @@ test("a missing or malformed pin source approves nothing", (t) => {
   ]);
   assert.equal(authority.actionPins.size, 0);
   assert.equal(pinnedAction(authority, "actions/checkout"), "actions/checkout@unapproved");
-  assert.deepEqual(authority.buildx, { version: null, buildkit: null });
+  assert.deepEqual(authority.buildx, { version: Number.NaN, buildkit: Number.NaN });
 
   const image = `moby/buildkit:v1.2.3@sha256:${otherImage}`;
   const lock = (builder) => lockedBuildx(JSON.stringify({ builder }));
@@ -133,11 +134,11 @@ test("a missing or malformed pin source approves nothing", (t) => {
     { buildx_version: "v0.1.2" }, { buildx_version: "0.1" }, { buildx_version: undefined },
     { buildkit_version: "1.2.4" }, { buildkit_version: "..", buildkit_image: image.replace("1.2.3", "..") },
     { buildkit_version: 1.2, buildkit_image: image.replace("1.2.3", "1.2") }, { buildkit_image: "moby/buildkit:v1.2.3" }, { buildkit_image: undefined },
-    { buildkit_version: undefined, buildkit_image: undefined },
+    { buildkit_version: undefined, buildkit_image: undefined }, { buildkit_image: {} }, { buildkit_image: [image] },
   ]) {
     const refused = lock({ ...valid, ...change });
     assert.equal(refused.findings.length, 1, JSON.stringify(change));
-    assert.deepEqual(refused.buildx, { version: null, buildkit: null });
+    assert.deepEqual(refused.buildx, { version: Number.NaN, buildkit: Number.NaN });
   }
   assert.equal(lockedBuildx("null").findings.length, 1);
   assert.match(lockedBuildx("{").findings[0], /invalid JSON/u);
