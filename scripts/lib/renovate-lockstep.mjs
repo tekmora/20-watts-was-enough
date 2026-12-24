@@ -135,16 +135,21 @@ export function renovateActionNames(actionPins) {
   return new Set([...actionPins.keys()].flatMap((action) => [action, action.split("/", 2).join("/")]));
 }
 
-// The text match alone would accept a comment or a longer variable name, so some
-// step must also receive the same two values in its environment.
-function stepReceives(text, { currentValue, currentDigest }) {
+const trivyDownload = "https://github.com/aquasecurity/trivy/releases/download/${TRIVY_VERSION}/";
+
+// The text match alone would accept a comment, a longer variable name or a pin on
+// an unrelated step. The step that downloads the archive and compares its checksum
+// must exist, and every step that uses a value must receive both.
+function installerReceives(text, { currentValue, currentDigest }) {
   const document = parseDocument(text, { strict: true, uniqueKeys: true });
   if (document.errors.length > 0) {
     return false;
   }
-  return Object.values(document.toJS()?.jobs ?? {})
+  const users = Object.values(document.toJS()?.jobs ?? {})
     .flatMap((job) => (Array.isArray(job?.steps) ? job.steps : []))
-    .some((step) => step?.env?.TRIVY_VERSION === currentValue && step.env.TRIVY_SHA256 === currentDigest);
+    .filter((step) => /TRIVY_(?:VERSION|SHA256)/u.test(step?.run));
+  return users.some(({ run }) => run.includes(trivyDownload) && run.includes("$TRIVY_SHA256"))
+    && users.every(({ env }) => env?.TRIVY_VERSION === currentValue && env.TRIVY_SHA256 === currentDigest);
 }
 
 /**
@@ -158,8 +163,8 @@ export function trivyPinFindings(workflows) {
     const wantedPairs = file === trivyWorkflow ? 1 : 0;
     const pairs = [...text.matchAll(new RegExp(`${trivyMatch}$`, "gmu"))];
     const lines = [...text.matchAll(/TRIVY_(?:VERSION|SHA256)["']?\s*[:=]/gu)].length;
-    return pairs.length === wantedPairs && lines === 2 * wantedPairs && pairs.every((pair) => stepReceives(text, pair.groups))
+    return pairs.length === wantedPairs && lines === 2 * wantedPairs && pairs.every((pair) => installerReceives(text, pair.groups))
       ? []
-      : [`${file}: Trivy must be pinned once, in ${trivyWorkflow}, as a TRIVY_VERSION line with the release tag followed by its TRIVY_SHA256 line, the shape renovate.json moves`];
+      : [`${file}: Trivy must be pinned once, in ${trivyWorkflow}, as a TRIVY_VERSION line with the release tag followed by its TRIVY_SHA256 line, the shape renovate.json moves, on the step that downloads and checks the archive`];
   });
 }

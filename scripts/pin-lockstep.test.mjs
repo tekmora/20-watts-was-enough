@@ -206,6 +206,21 @@ test("Trivy stays in the shape that moves its version and checksum together", ()
   }
   const inScript = replaceOnce(text, `env:\n          ${block}\n        run: |`, `run: |\n          ${block}`);
   assert.equal(trivyPinFindings({ [ciPath]: inScript }).length, 1);
+  const pin = `        env:\n          ${block}\n`;
+  const withoutPin = replaceOnce(text, pin, "");
+  const otherStep = "      - name: Scan the built images with Trivy\n";
+  const elsewhere = {
+    "a pin on another step": replaceOnce(withoutPin, otherStep, `${otherStep}${pin}`),
+    "a pin on another step that prints it": replaceOnce(
+      withoutPin, otherStep, `      - name: Print the pin\n${pin}        run: echo "$TRIVY_VERSION $TRIVY_SHA256"\n${otherStep}`,
+    ),
+    "a pin on the whole job": replaceOnce(withoutPin, "\n  container-smoke:\n", `\n  container-smoke:\n${pin}`),
+    "a fixed version in the download": replaceOnce(text, "download/${TRIVY_VERSION}/", "download/v0.1.0/"),
+    "a checksum nobody compares": replaceOnce(text, `"$TRIVY_SHA256"`, `"$(sha256sum "$archive" | cut -d' ' -f1)"`),
+  };
+  for (const [name, planted] of Object.entries(elsewhere)) {
+    assert.equal(trivyPinFindings({ [ciPath]: planted }).length, 1, name);
+  }
   assert.equal(trivyPinFindings({ [ciPath]: text, [releasePath]: block }).length, 1);
 });
 
