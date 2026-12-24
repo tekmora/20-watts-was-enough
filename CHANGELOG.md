@@ -7,6 +7,24 @@ the exact diff; this file records why the project changed.
 
 ### Added
 
+- Lint file handling with two local ESLint rules in
+  `scripts/eslint-rules/fs-safety.mjs`. `fs-safety/check-then-use`
+  refuses a check of a path followed by a read, write, open, rename or
+  removal call from the rule's list with the same first argument, the
+  shape behind the file-race alerts on four reviewed pull requests.
+  It follows plain variables along the control flow of one function and
+  allows a forced `rm` after a check. A path that gets a value after its
+  declaration is reported too: scope analysis finds the write, and the
+  rule asks for a `const` per path. A loop that uses the path above its
+  check is not reported.
+  `fs-safety/temporary-cleanup` covers `open` and `openSync` with a
+  literal exclusive flag such as `wx` on a plain variable named like a
+  temporary file. It refuses the call without a `finally` block that
+  names the same path; it does not prove the removal. `writeFile` with
+  a `wx` flag is not covered. The existing hits are fixed, or carry a line-level
+  reason where the check is the purpose. The engine-written
+  `tools/figures/build.mjs` has a dated exception.
+
 - Add the Fixture F-019 FM-T01 public-development smoke track (C-1480).
   `runner.mjs --protocol fm-t01` generates the development tail-loss
   world, scores the seven deployable arms and the oracle ceiling on

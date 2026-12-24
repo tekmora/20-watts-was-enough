@@ -5,6 +5,7 @@ import react from "eslint-plugin-react";
 import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
 import tseslint from "typescript-eslint";
+import fsSafety from "./scripts/eslint-rules/fs-safety.mjs";
 import {
   currentCalendarDay,
   LINT_EXCEPTIONS,
@@ -27,6 +28,14 @@ const baseConfig = [
   react.configs.flat["jsx-runtime"],
   reactHooks.configs.flat["recommended-latest"],
   jsxA11y.flatConfigs.recommended,
+  {
+    files: ["**/*.mjs"],
+    plugins: { "fs-safety": fsSafety },
+    rules: {
+      "fs-safety/temporary-cleanup": "error",
+      "fs-safety/check-then-use": "error",
+    },
+  },
   // ESLint 10 adds these three to its recommended set. Enabling them on 9
   // keeps the code clean for that upgrade (Renovate holds eslint below 10).
   {
