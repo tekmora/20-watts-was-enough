@@ -290,8 +290,8 @@ npm run generate:book-pdf
 npm run validate:book-pdf
 ```
 
-The render needs Docker with Buildx. Its container may use 6 GiB of memory and no
-swap; measured renders used up to 5.3 GiB on a machine with 12 GiB.
+The render needs Docker with Buildx. Its container may use 8 GiB of memory and no
+swap. Measured renders peaked at up to 5.3 GiB with 4 CPUs and 6.2 GiB with 32.
 
 A change confined to the dependency records in
 [`scripts/book-render-free-sources.json`](scripts/book-render-free-sources.json)

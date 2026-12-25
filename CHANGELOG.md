@@ -239,10 +239,11 @@ the exact diff; this file records why the project changed.
 
 ### Changed
 
-- Give the book renderer 6 GiB of memory and no swap. The 4 GiB limit held only
+- Give the book renderer 8 GiB of memory and no swap. The 4 GiB limit held only
   on a host with swap: Docker allows as much swap again when no swap limit is
   set. On a clean machine without swap the browser was killed during printing.
-  Four measured renders used 4.8 to 5.3 GiB.
+  The need varies between runs: six renders on a host with 32 CPUs peaked at
+  4.8 to 6.2 GiB, page cache included.
 
 - Name the experiment images under `ghcr.io/tekmora`, where the release
   workflow publishes them. Images of v0.4.0 and v0.4.1 stay
