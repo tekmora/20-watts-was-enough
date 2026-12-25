@@ -206,6 +206,34 @@ test("Trivy stays in the shape that moves its version and checksum together", ()
   }
   const inScript = replaceOnce(text, `env:\n          ${block}\n        run: |`, `run: |\n          ${block}`);
   assert.equal(trivyPinFindings({ [ciPath]: inScript }).length, 1);
+  const pin = `        env:\n          ${block}\n`;
+  const withoutPin = replaceOnce(text, pin, "");
+  const otherStep = "      - name: Scan the built images with Trivy\n";
+  const elsewhere = {
+    "a pin on another step": replaceOnce(withoutPin, otherStep, `${otherStep}${pin}`),
+    "a pin on another step that prints it": replaceOnce(
+      withoutPin, otherStep, `      - name: Print the pin\n${pin}        run: echo "$TRIVY_VERSION $TRIVY_SHA256"\n${otherStep}`,
+    ),
+    "a pin on the whole job": replaceOnce(withoutPin, "\n  container-smoke:\n", `\n  container-smoke:\n${pin}`),
+    "a fixed version in the download": replaceOnce(text, "download/${TRIVY_VERSION}/", "download/v0.1.0/"),
+    "a checksum nobody compares": replaceOnce(text, `"$TRIVY_SHA256"`, `"$(sha256sum "$archive" | cut -d' ' -f1)"`),
+    "a checksum only printed": replaceOnce(text, `"$TRIVY_SHA256" "$archive" | sha256sum --check --strict`, `"$TRIVY_SHA256" "$archive"`),
+    "a comparison in a comment": replaceOnce(text, `printf '%s  %s\\n' "$TRIVY_SHA256"`, `# printf '%s  %s\\n' "$TRIVY_SHA256"`),
+    "a comparison in a heredoc": replaceOnce(text, `          printf '%s  %s\\n' "$TRIVY_SHA256" "$archive" | sha256sum --check --strict\n`,
+      `          cat <<'NOTE'\n          printf '%s  %s\\n' "$TRIVY_SHA256" "$archive" | sha256sum --check --strict\n          NOTE\n`),
+    "a comparison whose failure is ignored": replaceOnce(text, "sha256sum --check --strict", "sha256sum --check --strict || true"),
+    "a step that may fail": replaceOnce(text, "      - name: Install the pinned Trivy scanner\n", "      - name: Install the pinned Trivy scanner\n        continue-on-error: true\n"),
+    "a job whose shell runs no script": replaceOnce(text, "\n  container-smoke:\n", "\n  container-smoke:\n    defaults: { run: { shell: \"true {0}\" } }\n"),
+    "a job that may fail": replaceOnce(text, "\n  container-smoke:\n", "\n  container-smoke:\n    continue-on-error: true\n"),
+    "a second installer": replaceOnce(text, otherStep, `      - name: Install again\n${pin}        run: echo "$TRIVY_VERSION $TRIVY_SHA256"\n${otherStep}`),
+    "a download in a comment": replaceOnce(text, `"https://github.com/aquasecurity/trivy/`, `# "https://github.com/aquasecurity/trivy/`),
+    "another step that uses the version alone": replaceOnce(text, otherStep, `      - name: Print the version\n        run: echo "$TRIVY_VERSION"\n${otherStep}`),
+  };
+  for (const [name, planted] of Object.entries(elsewhere)) {
+    assert.equal(trivyPinFindings({ [ciPath]: planted }).length, 1, name);
+  }
+  const oddStep = replaceOnce(text, otherStep, `      - run: { toString: 1 }\n${otherStep}`);
+  assert.deepEqual(trivyPinFindings({ [ciPath]: oddStep }), []);
   assert.equal(trivyPinFindings({ [ciPath]: text, [releasePath]: block }).length, 1);
 });
 
@@ -226,6 +254,18 @@ test("the policy check reads the Trivy lines of the workflows it validates", (t)
   validateRenovate(root, elsewhere);
   assert.equal(elsewhere.length, 1, elsewhere.join("\n"));
   assert.ok(elsewhere[0].startsWith(".github/workflows/other.yaml: Trivy must be pinned once"), elsewhere[0]);
+});
+
+test("the policy check refuses a shared Go cache in the Trivy job", (t) => {
+  const setup = "- name: Use Go 1.27 for closed image contexts";
+  const shareCache = (text) => {
+    const start = text.indexOf(setup);
+    assert.ok(start > 0, "the Trivy job sets up Go");
+    return text.slice(0, start) + replaceOnce(text.slice(start), "cache: false", "cache-dependency-path: tooling/go.sum");
+  };
+  assert.deepEqual(findingsAfter(t, { [ciPath]: shareCache }), [
+    `${ciPath}: job container-smoke must use Go from tooling/go.mod without a shared cache`,
+  ]);
 });
 
 test("a directory named like a workflow gives a finding and stops no check", (t) => {

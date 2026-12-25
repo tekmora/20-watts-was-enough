@@ -49,7 +49,7 @@ jobs:
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: tooling/go.mod
-          cache-dependency-path: tooling/go.sum
+          cache: false
       - name: Validate and project the bounded CI plan
         id: plan
         env:
@@ -682,7 +682,7 @@ jobs:
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: tooling/go.mod
-          cache-dependency-path: tooling/go.sum
+          cache: false
       - name: Compare the manifest image names with this repository
         run: go -C tooling run ./cmd/20w experiment release-plan --root .. --image-repository "ghcr.io/${GITHUB_REPOSITORY,,}"
       - name: Set up Docker Buildx

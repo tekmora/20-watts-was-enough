@@ -135,16 +135,44 @@ export function renovateActionNames(actionPins) {
   return new Set([...actionPins.keys()].flatMap((action) => [action, action.split("/", 2).join("/")]));
 }
 
-// The text match alone would accept a comment or a longer variable name, so some
-// step must also receive the same two values in its environment.
-function stepReceives(text, { currentValue, currentDigest }) {
+// The whole script is fixed: a pattern would accept a comparison that never
+// runs, for example in a comment, in a heredoc or before "|| true".
+const trivyInstallScript = `set -euo pipefail
+archive="$RUNNER_TEMP/trivy.tar.gz"
+curl --fail --silent --show-error --location --max-time 120 --output "$archive" \\
+  "https://github.com/aquasecurity/trivy/releases/download/\${TRIVY_VERSION}/trivy_\${TRIVY_VERSION#v}_Linux-64bit.tar.gz"
+printf '%s  %s\\n' "$TRIVY_SHA256" "$archive" | sha256sum --check --strict
+install -d "$RUNNER_TEMP/trivy-bin"
+tar --extract --gzip --file "$archive" --directory "$RUNNER_TEMP/trivy-bin" trivy
+printf '%s\\n' "$RUNNER_TEMP/trivy-bin" >> "$GITHUB_PATH"
+`;
+
+// Any other key on the job, such as "defaults" or "continue-on-error", could keep
+// the comparison from running or from stopping the job.
+const trivyJobKeys = new Set(["name", "needs", "if", "runs-on", "timeout-minutes", "permissions", "steps"]);
+
+function stepsOf(job) {
+  return Array.isArray(job?.steps) ? job.steps : [];
+}
+
+// The text match alone would accept a comment, a longer variable name or a pin on
+// an unrelated step. One step may name the values: the installer, which compares
+// the archive with the checksum before it unpacks it.
+function installerReceives(text, { currentValue, currentDigest }) {
   const document = parseDocument(text, { strict: true, uniqueKeys: true });
   if (document.errors.length > 0) {
     return false;
   }
-  return Object.values(document.toJS()?.jobs ?? {})
-    .flatMap((job) => (Array.isArray(job?.steps) ? job.steps : []))
-    .some((step) => step?.env?.TRIVY_VERSION === currentValue && step.env.TRIVY_SHA256 === currentDigest);
+  const users = Object.values(document.toJS()?.jobs ?? {}).flatMap((job) => stepsOf(job)
+    .filter((step) => typeof step?.run === "string" && /TRIVY_(?:VERSION|SHA256)/u.test(step.run))
+    .map((step) => ({ job, step })));
+  return users.length === 1
+    && Object.keys(users[0].job).every((key) => trivyJobKeys.has(key))
+    && isDeepStrictEqual(users[0].step, {
+    name: "Install the pinned Trivy scanner",
+    env: { TRIVY_VERSION: currentValue, TRIVY_SHA256: currentDigest },
+    run: trivyInstallScript,
+  });
 }
 
 /**
@@ -158,8 +186,8 @@ export function trivyPinFindings(workflows) {
     const wantedPairs = file === trivyWorkflow ? 1 : 0;
     const pairs = [...text.matchAll(new RegExp(`${trivyMatch}$`, "gmu"))];
     const lines = [...text.matchAll(/TRIVY_(?:VERSION|SHA256)["']?\s*[:=]/gu)].length;
-    return pairs.length === wantedPairs && lines === 2 * wantedPairs && pairs.every((pair) => stepReceives(text, pair.groups))
+    return pairs.length === wantedPairs && lines === 2 * wantedPairs && pairs.every((pair) => installerReceives(text, pair.groups))
       ? []
-      : [`${file}: Trivy must be pinned once, in ${trivyWorkflow}, as a TRIVY_VERSION line with the release tag followed by its TRIVY_SHA256 line, the shape renovate.json moves`];
+      : [`${file}: Trivy must be pinned once, in ${trivyWorkflow}, as a TRIVY_VERSION line with the release tag followed by its TRIVY_SHA256 line, the shape renovate.json moves, on the step that downloads and checks the archive`];
   });
 }
