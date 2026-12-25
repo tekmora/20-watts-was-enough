@@ -456,6 +456,9 @@ export function validateRequiredCheckMergeGroups(workflows, requiredChecks) {
       continue;
     }
     const [{ relativePath, workflow, job }] = carriers;
+    if (job.name !== check) {
+      findings.push(`${relativePath}: required check ${check} needs a literal job name, not a computed one`);
+    }
     const trigger = workflow.on?.merge_group;
     // A bare `merge_group:` parses to null and covers every merge group.
     if (!Object.hasOwn(workflow.on ?? {}, "merge_group") || (trigger !== null && !mergeGroupTriggerIsExact(trigger))) {
@@ -465,6 +468,9 @@ export function validateRequiredCheckMergeGroups(workflows, requiredChecks) {
     // condition, or when a job it needs is skipped.
     if (job.if !== "always()" && (job.if !== undefined || job.needs !== undefined)) {
       findings.push(`${relativePath}: required check ${check} must not be skippable by a job condition or a needed job`);
+    }
+    if (![job, ...(job.steps ?? [])].every(continueOnErrorIsDisabled)) {
+      findings.push(`${relativePath}: required check ${check} must not continue on error`);
     }
     if (workflow.defaults !== undefined || !jobKeepsHostedShell(job)) {
       findings.push(`${relativePath}: required check ${check} must not replace the shell or run in a container`);
@@ -5747,6 +5753,15 @@ function permissionsGrantWrite(permissions) {
     && Object.values(permissions).includes("write");
 }
 
+// The engine's gates fail on a draft and otherwise run every step, so no other
+// step condition can leave the required check green without its gate.
+function engineManagedStepsAlwaysRun(job) {
+  const [stop, ...rest] = job.steps ?? [];
+  return stop?.if === "github.event.pull_request.draft == true"
+    && String(stop.run).trimEnd().endsWith("\nexit 1")
+    && rest.every((step) => [undefined, "github.event.pull_request.draft != true"].includes(step?.if));
+}
+
 function validateEngineManagedWorkflowJob(job, jobName, relativePath) {
   if (!job || typeof job !== "object" || Array.isArray(job)) {
     return [`${relativePath}: job ${jobName} must be a mapping`];
@@ -5762,6 +5777,9 @@ function validateEngineManagedWorkflowJob(job, jobName, relativePath) {
   }
   if (job.permissions !== undefined && permissionsGrantWrite(job.permissions)) {
     findings.push(`${relativePath}: engine-managed job ${jobName} must not grant write access`);
+  }
+  if (!engineManagedStepsAlwaysRun(job)) {
+    findings.push(`${relativePath}: job ${jobName} must fail on a draft in its first step and run every other step otherwise`);
   }
   return findings;
 }

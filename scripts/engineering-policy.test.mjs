@@ -3671,6 +3671,14 @@ test("a required check cannot be filtered or skipped on merge groups", () => {
   assert.deepEqual(findingsAfter((candidate) => {
     Object.assign(candidate.jobs["analyze-go"], { needs: ["analyze"], if: "always()" });
   }), []);
+  for (const suppress of [
+    (candidate) => { candidate.jobs["analyze-go"]["continue-on-error"] = true; },
+    (candidate) => { candidate.jobs["analyze-go"].steps.at(-1)["continue-on-error"] = true; },
+  ]) {
+    assert.deepEqual(findingsAfter(suppress), [
+      `codeql.yml: required check ${check} must not continue on error`,
+    ]);
+  }
   const shell = "bash -c true {0}";
   for (const mutate of [
     (candidate) => { candidate.defaults = { run: { shell } }; },
@@ -3707,6 +3715,12 @@ test("a required check needs exactly one job with its name", () => {
   );
   twin.jobs["pr-title-merge-group"].name = "${{ format('PR {0}', 'title') }}";
   assert.deepEqual(validateRequiredCheckMergeGroups(new Map([["pr-title.yml", twin]]), ["PR title"]), finding(2));
+
+  const computed = structuredClone(source);
+  computed.jobs["pr-title"].name = "PR ti${{ 'tle-disabled' }}";
+  assert.deepEqual(validateRequiredCheckMergeGroups(new Map([["pr-title.yml", computed]]), ["PR title"]), [
+    "pr-title.yml: required check PR title needs a literal job name, not a computed one",
+  ]);
 });
 
 test("merge groups cannot skip the title check on a pull request", () => {
@@ -5124,6 +5138,20 @@ test("engine-managed workflows keep pins, read-only permissions, runner and time
       assert.deepEqual(mutated((_, job) => { job["runs-on"] = runner; }), [
         `${relativePath}: public-repository job ${jobName} must run on GitHub-hosted ubuntu-26.04`,
       ], String(runner));
+    }
+    const running = "github.event.pull_request.draft != true";
+    assert.deepEqual(mutated((_, job) => { delete job.steps.at(-1).if; }), []);
+    for (const mutate of [
+      (_, job) => { job.steps.at(-1).if = "github.event_name != 'merge_group'"; },
+      (_, job) => { job.steps.at(-1).if = "github.event.pull_request.draft == true"; },
+      (_, job) => { job.steps[checkout].if = `${running} && github.event_name == 'push'`; },
+      (_, job) => { job.steps.shift(); },
+      (_, job) => { job.steps[0].if = running; },
+      (_, job) => { job.steps[0].run = "true"; },
+    ]) {
+      assert.deepEqual(mutated(mutate), [
+        `${relativePath}: job ${jobName} must fail on a draft in its first step and run every other step otherwise`,
+      ], mutate.toString());
     }
     for (const timeout of [undefined, 0, -5, "10"]) {
       assert.deepEqual(mutated((_, job) => { job["timeout-minutes"] = timeout; }), [
