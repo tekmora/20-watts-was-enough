@@ -5766,11 +5766,11 @@ const engineManagedDraftStop = Object.freeze({
 
 function engineManagedStepsAlwaysRun(job) {
   if (!Array.isArray(job.steps)) return false;
-  const [{ name: _name, env, ...stop } = {}, ...rest] = job.steps;
-  return isDeepStrictEqual(stop, { ...engineManagedDraftStop })
-    && Object.keys(env ?? {}).join() === "TITLE,MESSAGE"
-    && rest.every((step) => step?.["continue-on-error"] === undefined
-      && [undefined, "github.event.pull_request.draft != true"].includes(step?.if));
+  const [stop, ...rest] = job.steps;
+  return isDeepStrictEqual({ if: stop?.if, shell: stop?.shell, run: stop?.run }, { ...engineManagedDraftStop })
+    && Object.keys(stop.env ?? {}).join() === "TITLE,MESSAGE"
+    && job.steps.every((step) => step?.["continue-on-error"] === undefined)
+    && rest.every((step) => [undefined, "github.event.pull_request.draft != true"].includes(step?.if));
 }
 
 function validateEngineManagedWorkflowJob(job, jobName, relativePath) {
