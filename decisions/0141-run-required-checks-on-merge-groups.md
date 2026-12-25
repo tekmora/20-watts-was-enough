@@ -48,10 +48,10 @@ engine-written workflows already had the trigger. `ci.yml`, `codeql.yml`,
    engine workflow reads the merge-group base itself.
    The engine check stays required, so its comparison with the release tag can
    still refuse a group that breaks the API since that tag: before v1, when no
-   commit since the tag has a breaking marker with a `Migration:` footer; from
-   v1 on, always. The comparison took 42 to 43 seconds in four runs with empty
-   caches on four processors, and the engine job that runs it took 27 to 81
-   seconds in twelve hosted runs, so the job keeps the 5-minute floor of
+   commit since the tag has a breaking marker with a non-empty `Migration:`
+   footer; from v1 on, always. The comparison took 42 to 43 seconds in four runs
+   with empty caches on four processors, and the engine job that runs it took 27
+   to 81 seconds in twelve hosted runs, so the job keeps the 5-minute floor of
    [decision 0125](0125-bound-ci-jobs-by-measured-time.md).
 6. The queue must use the setting
    [Only merge non-failing pull requests](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue#managing-a-merge-queue)

@@ -5222,6 +5222,20 @@ test("no other workflow file can claim the engine-managed carve-out", (t) => {
   const tagged = about(validateWorkflowTree(root), "praetor-api.yml");
   assert.equal(tagged.length, 1, tagged.join(" | "));
   assert.match(tagged[0], /must pin an external action to a full commit SHA; got actions\/checkout@v7$/u);
+
+  // The required-check rules read the same jobs once a ruleset names them.
+  for (const name of claimants) rmSync(path.join(workflowDirectory, name));
+  const ruleset = ".github/rulesets/main.json";
+  mkdirSync(path.dirname(path.join(root, ruleset)));
+  writeFileSync(path.join(root, ruleset), source(ruleset));
+  for (const relativePath of engineManagedWorkflowPaths) {
+    for (const steps of [{}, 1, null]) {
+      const planted = parse(source(relativePath));
+      Object.values(planted.jobs)[0].steps = steps;
+      writeFileSync(path.join(root, relativePath), JSON.stringify(planted));
+      assert.ok(validateWorkflowTree(root).includes(`${relativePath}: the steps of a job must be a list`));
+    }
+  }
 });
 
 function hookFiles() {

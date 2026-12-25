@@ -377,21 +377,14 @@ function pullRequestTypes(workflow) {
   return Array.isArray(types) ? types : [];
 }
 
-/**
- * @param {unknown} trigger The `merge_group` value of a workflow.
- * @returns {boolean} True when the workflow runs on every merge group of main.
- */
 function mergeGroupTriggerIsExact(trigger) {
   return JSON.stringify(trigger?.branches) === '["main"]'
     && JSON.stringify(trigger?.types) === '["checks_requested"]'
     && Object.keys(trigger).length === 2;
 }
 
-/**
- * A second job with the same name would report "skipped" on the pull request,
- * which GitHub accepts as a passed required check. The notice is a step of the
- * one job for that reason.
- */
+// A second job with the same name would report "skipped" on the pull request,
+// which GitHub accepts as a passed required check. So the notice is a step.
 function mergeGroupNoticeStepIsExact(step, message) {
   return step?.name === "Report that the pull request decided this check"
     && step?.if === "github.event_name == 'merge_group'"
@@ -399,11 +392,6 @@ function mergeGroupNoticeStepIsExact(step, message) {
     && Object.keys(step).length === 3;
 }
 
-/**
- * @param {string} root Repository root.
- * @param {string[]} findings Receives a finding when the ruleset names no check.
- * @returns {string[]} Check names the rendered main ruleset requires.
- */
 function requiredCheckNames(root, findings) {
   const relativePath = ".github/rulesets/main.json";
   let ruleset;
@@ -438,13 +426,8 @@ function jobKeepsHostedShell(workflow, job) {
     && (job?.steps ?? []).every((step) => [undefined, "bash"].includes(step?.shell));
 }
 
-/**
- * The merge queue waits for every required check on its own run, so a workflow
- * without the trigger blocks every merge.
- * @param {Map<string, object>} workflows Parsed workflows by path.
- * @param {string[]} requiredChecks Required check names.
- * @returns {string[]} Findings.
- */
+// The merge queue waits for every required check on its own run, so a workflow
+// without the trigger blocks every merge.
 export function validateRequiredCheckMergeGroups(workflows, requiredChecks) {
   const findings = [];
   for (const check of requiredChecks) {
@@ -5950,7 +5933,10 @@ export function validateWorkflowTree(root, scientificRuntimeLock) {
       continue;
     }
     const workflow = parseYaml(root, relativePath, findings);
-    if (workflow) {
+    // Every later rule iterates the steps, so a malformed value stops here.
+    if (Object.values(workflow?.jobs ?? {}).some((job) => job?.steps !== undefined && !Array.isArray(job.steps))) {
+      findings.push(`${relativePath}: the steps of a job must be a list`);
+    } else if (workflow) {
       workflows.set(relativePath, workflow);
       validateWorkflowPolicy(workflow, relativePath, authorities, findings);
     }
