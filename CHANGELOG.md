@@ -244,6 +244,11 @@ the exact diff; this file records why the project changed.
 
 ### Changed
 
+- Start the Fixture 019 workstation job second instead of twelfth. Its rank
+  dated from a 37-second run
+  ([decision 0066](decisions/0066-create-longer-workstation-matrix-jobs-first.md));
+  hosted CI now takes about 375 seconds for it, so the local suite waited for
+  this one job at the end.
 - The update bot now moves approved action commits with the workflows, and the
   Trivy version with its checksum, in one pull request each.
   Buildx, Node and Python releases get update pull requests of their own

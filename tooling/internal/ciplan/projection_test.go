@@ -31,6 +31,10 @@ func TestProjectEmitsClosedFullSemanticsAndEveryWorkstationJob(t *testing.T) {
 	}
 	wantJobs := []workstationMatrixEntry{
 		{Artifact: "fixture-026-shard-6", Scripts: "test:workstation:fixture-026:shard-6"},
+		{
+			Artifact: "short-fixtures",
+			Scripts:  "test:workstation:fixture-019 test:workstation:fixture-024 test:workstation:fixture-012 test:workstation:fixture-022 test:workstation:fixture-027 test:workstation:fixture-023 test:workstation:fixture-007 test:workstation:fixture-025 test:workstation:fixture-020 test:workstation:fixture-009",
+		},
 		{Artifact: "fixture-026-shard-2", Scripts: "test:workstation:fixture-026:shard-2"},
 		{Artifact: "fixture-026-shard-4", Scripts: "test:workstation:fixture-026:shard-4"},
 		{Artifact: "fixture-026-shard-1", Scripts: "test:workstation:fixture-026:shard-1"},
@@ -41,10 +45,6 @@ func TestProjectEmitsClosedFullSemanticsAndEveryWorkstationJob(t *testing.T) {
 		{Artifact: "fixture-026-shard-8", Scripts: "test:workstation:fixture-026:shard-8"},
 		{Artifact: "candidate-010", Scripts: "test:workstation:candidate-010"},
 		{Artifact: "fixture-026-shard-7", Scripts: "test:workstation:fixture-026:shard-7"},
-		{
-			Artifact: "short-fixtures",
-			Scripts:  "test:workstation:fixture-019 test:workstation:fixture-024 test:workstation:fixture-012 test:workstation:fixture-022 test:workstation:fixture-027 test:workstation:fixture-023 test:workstation:fixture-007 test:workstation:fixture-025 test:workstation:fixture-020 test:workstation:fixture-009",
-		},
 		{Artifact: "candidate-001", Scripts: "test:workstation:candidate-001"},
 	}
 	if !reflect.DeepEqual(jobs, wantJobs) {
@@ -158,8 +158,8 @@ func TestProjectDerivesOnlyFixedAllowlistedOutputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(artifacts, []workstationMatrixEntry{
-		{Artifact: "candidate-010", Scripts: "test:workstation:candidate-010"},
 		{Artifact: "fixture-019", Scripts: "test:workstation:fixture-019"},
+		{Artifact: "candidate-010", Scripts: "test:workstation:candidate-010"},
 	}) {
 		t.Fatalf("matrix = %v, want allowlisted artifacts", artifacts)
 	}
@@ -170,7 +170,7 @@ func TestProjectDerivesOnlyFixedAllowlistedOutputs(t *testing.T) {
 	}
 	want := "mode=impact\nreason=mapped-change-set\ncontainer=true\ndependency=true\ngo=false\n" +
 		"release=false\nrenderer=true\nrenderer_proof=image-build\nresearch=true\nsite=true\nworkstation_any=true\n" +
-		"workstation_matrix=[{\"artifact\":\"candidate-010\",\"scripts\":\"test:workstation:candidate-010\"},{\"artifact\":\"fixture-019\",\"scripts\":\"test:workstation:fixture-019\"}]\n"
+		"workstation_matrix=[{\"artifact\":\"fixture-019\",\"scripts\":\"test:workstation:fixture-019\"},{\"artifact\":\"candidate-010\",\"scripts\":\"test:workstation:candidate-010\"}]\n"
 	if output.String() != want {
 		t.Fatalf("GitHub outputs = %q, want %q", output.String(), want)
 	}
