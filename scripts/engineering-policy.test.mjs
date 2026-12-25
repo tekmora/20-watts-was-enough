@@ -5157,6 +5157,12 @@ test("engine-managed workflows keep pins, read-only permissions, runner and time
       (_, job) => { job.steps.shift(); },
       (_, job) => { job.steps[0].if = running; },
       (_, job) => { job.steps[0].run = "true"; },
+      (_, job) => { job.steps[0].run = `exit 0\n${job.steps[0].run}`; },
+      (_, job) => { job.steps[0].shell = "bash -c true {0}"; },
+      (_, job) => { job.steps[0].env.BASH_ENV = "skip.sh"; },
+      (_, job) => { job.steps.at(-1)["continue-on-error"] = true; },
+      (_, job) => { job.steps = {}; },
+      (_, job) => { job.steps = 1; },
     ]) {
       assert.deepEqual(mutated(mutate), [
         `${relativePath}: job ${jobName} must fail on a draft in its first step and run every other step otherwise`,

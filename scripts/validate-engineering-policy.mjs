@@ -5758,11 +5758,19 @@ function permissionsGrantWrite(permissions) {
 
 // The engine's gates fail on a draft and otherwise run every step, so no other
 // step condition can leave the required check green without its gate.
+const engineManagedDraftStop = Object.freeze({
+  if: "github.event.pull_request.draft == true",
+  shell: "bash",
+  run: 'echo "::error title=$TITLE::$MESSAGE"\necho "$MESSAGE" >> "$GITHUB_STEP_SUMMARY"\nexit 1\n',
+});
+
 function engineManagedStepsAlwaysRun(job) {
-  const [stop, ...rest] = job.steps ?? [];
-  return stop?.if === "github.event.pull_request.draft == true"
-    && String(stop.run).trimEnd().endsWith("\nexit 1")
-    && rest.every((step) => [undefined, "github.event.pull_request.draft != true"].includes(step?.if));
+  if (!Array.isArray(job.steps)) return false;
+  const [{ name: _name, env, ...stop } = {}, ...rest] = job.steps;
+  return isDeepStrictEqual(stop, { ...engineManagedDraftStop })
+    && Object.keys(env ?? {}).join() === "TITLE,MESSAGE"
+    && rest.every((step) => step?.["continue-on-error"] === undefined
+      && [undefined, "github.event.pull_request.draft != true"].includes(step?.if));
 }
 
 function validateEngineManagedWorkflowJob(job, jobName, relativePath) {
