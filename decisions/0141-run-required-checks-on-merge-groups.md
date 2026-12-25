@@ -36,7 +36,12 @@ engine-written workflows already had the trigger. `ci.yml`, `codeql.yml`,
    `checks_requested`. The job may have a condition or need another job only
    when it runs with `if: always()`, because either one can skip it. Step
    conditions of the two engine-written workflows are not checked.
-5. The queue must use the setting
+5. The engine-written `praetor-api.yml` reads only the pull-request base. On a
+   merge group it falls back to the newest release tag. The CI job
+   `merge-group-api` runs the same gate against `merge_group.base_sha`, and
+   `CI success` requires it on every merge group. The job goes away when the
+   engine workflow reads the merge-group base itself.
+6. The queue must use the setting
    [Only merge non-failing pull requests](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue#managing-a-merge-queue)
    (`ALLGREEN` in a ruleset). CI may run only the lanes a merge group's own
    changes select, so a passing group does not prove the group ahead of it.

@@ -921,6 +921,33 @@ jobs:
         working-directory: tooling/tools
         run: go tool gitleaks git --no-banner --redact --ignore-gitleaks-allow --timeout 300 --exit-code 1 --log-opts=HEAD ../..
 
+  # The engine-written Go API workflow reads no merge-group base and falls
+  # back to the newest release tag, so CI compares with that base here.
+  merge-group-api:
+    name: Merge-group Go API
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5 # floor 5: hosted runner setup and checkout jitter
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Use Go 1.27
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: tooling/go.mod
+          cache: false
+      - name: Compare the Go API with the merge-group base
+        env:
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          GOTOOLCHAIN: auto
+          TMPDIR: ${{ runner.temp }}
+        run: go run tools/apicompat/gate/main.go -base="${BASE_SHA:?the merge group names no base commit}"
+
   ci-success:
     name: CI success
     if: always()
@@ -942,6 +969,7 @@ jobs:
       - container-smoke
       - dependency-review
       - secret-scan
+      - merge-group-api
     runs-on: ubuntu-26.04
     timeout-minutes: 5 # floor 5: hosted runner setup and checkout jitter
     steps:
@@ -974,6 +1002,7 @@ jobs:
           RESULT_CONTAINER: ${{ needs.container-smoke.result }}
           RESULT_DEPENDENCY_REVIEW: ${{ needs.dependency-review.result }}
           RESULT_SECRET_SCAN: ${{ needs.secret-scan.result }}
+          RESULT_MERGE_GROUP_API: ${{ needs.merge-group-api.result }}
         run: |
           set -euo pipefail
 
@@ -1000,6 +1029,11 @@ jobs:
 
           require_state impact-plan "$RESULT_PLAN" success
           require_state secret-scan "$RESULT_SECRET_SCAN" success
+          if [[ "$EVENT_NAME" == "merge_group" ]]; then
+            require_state merge-group-api "$RESULT_MERGE_GROUP_API" success
+          else
+            require_state merge-group-api "$RESULT_MERGE_GROUP_API" skipped
+          fi
 
           case "$MODE" in
             full)

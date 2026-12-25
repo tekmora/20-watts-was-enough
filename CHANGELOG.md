@@ -11,7 +11,8 @@ the exact diff; this file records why the project changed.
   `ci.yml` and `codeql.yml` check the merge-group commit; `pr-title.yml` and
   `labeler.yml` report that the pull request decided their check.
   `npm run validate:policy` refuses a required check whose workflow lacks the
-  trigger, or whose job a condition or a needed job can skip. The
+  trigger, or whose job a condition or a needed job can skip. The CI job
+  `merge-group-api` compares the Go API with the merge-group base. The
   queue itself is not switched on by this change
   ([decision 0141](decisions/0141-run-required-checks-on-merge-groups.md)).
 

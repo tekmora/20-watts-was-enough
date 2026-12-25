@@ -526,6 +526,7 @@ function runCiSuccessGate(source, overrides = {}) {
     RESULT_CONTAINER: "success",
     RESULT_DEPENDENCY_REVIEW: "skipped",
     RESULT_SECRET_SCAN: "success",
+    RESULT_MERGE_GROUP_API: "skipped",
     ...overrides,
   };
   return spawnSync(BASH, ["-c", source], { encoding: "utf8", env: environment });
@@ -3704,6 +3705,49 @@ test("CI compares a merge group with its base commit", () => {
     const planted = structuredClone(valid);
     mutate(planted);
     assert.ok(validateCiImpactWorkflowObject(planted).length > 0, mutate.toString());
+  }
+});
+
+test("CI compares the Go API of a merge group with its base commit", () => {
+  const valid = workflow("ci");
+  const finding = ".github/workflows/ci.yml: merge-group-api must compare the Go API of a merge group with its base commit";
+  assert.deepEqual(validateCiImpactWorkflowObject(valid), []);
+  for (const mutate of [
+    (jobs) => { delete jobs["merge-group-api"]; },
+    (jobs) => { jobs["merge-group-api"].if = "github.event_name == 'pull_request'"; },
+    (jobs) => { jobs["merge-group-api"].needs = "impact-plan"; },
+    (jobs) => { jobs["merge-group-api"]["continue-on-error"] = true; },
+    (jobs) => { delete jobs["merge-group-api"].steps[0].with["fetch-depth"]; },
+    (jobs) => { jobs["merge-group-api"].steps[2].if = "false"; },
+    (jobs) => { jobs["merge-group-api"].steps[2].env.BASE_SHA = "${{ github.event.pull_request.base.sha }}"; },
+    (jobs) => { jobs["merge-group-api"].steps[2].run = 'go run tools/apicompat/gate/main.go -base="$BASE_SHA"'; },
+    (jobs) => { jobs["merge-group-api"].steps[2].run += " || true"; },
+  ]) {
+    const planted = structuredClone(valid);
+    mutate(planted.jobs);
+    assert.ok(validateCiImpactWorkflowObject(planted).includes(finding), mutate.toString());
+  }
+});
+
+test("CI success requires the merge-group API result on merge groups only", () => {
+  const source = workflow("ci").jobs["ci-success"].steps.find((step) => (
+    step.name === "Require every expected gate state"
+  )).run;
+  for (const [event, wanted] of [["merge_group", "success"], ["pull_request", "skipped"], ["push", "skipped"]]) {
+    const vector = {
+      ...impactStateVector(),
+      EVENT_NAME: event,
+      RESULT_DEPENDENCY_REVIEW: event === "pull_request" ? "success" : "skipped",
+    };
+    for (const state of ["success", "skipped", "failure", "cancelled", ""]) {
+      const result = runCiSuccessGate(source, { ...vector, RESULT_MERGE_GROUP_API: state });
+      if (state === wanted) {
+        assert.equal(result.status, 0, `${event} ${state}: ${result.stdout}`);
+      } else {
+        assert.notEqual(result.status, 0, `${event} ${state} must fail`);
+        assert.match(result.stdout, /::error::merge-group-api state/);
+      }
+    }
   }
 });
 

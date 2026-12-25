@@ -2065,6 +2065,7 @@ const ciImpactSuccessExpectedNeeds = [
   "container-smoke",
   "dependency-review",
   "secret-scan",
+  "merge-group-api",
 ];
 
 const ciImpactSuccessExpectedEnvironment = {
@@ -2095,6 +2096,7 @@ const ciImpactSuccessExpectedEnvironment = {
   RESULT_CONTAINER: "${{ needs.container-smoke.result }}",
   RESULT_DEPENDENCY_REVIEW: "${{ needs.dependency-review.result }}",
   RESULT_SECRET_SCAN: "${{ needs.secret-scan.result }}",
+  RESULT_MERGE_GROUP_API: "${{ needs.merge-group-api.result }}",
 };
 
 function validateCiImpactSuccessNeedsAndEnvironment(success, successStep, relativePath, findings) {
@@ -2150,6 +2152,14 @@ const ciImpactVisualSelectionSource = [
   '    require_selection visual-baselines "$RESULT_VISUAL" "$visual_selected"',
 ].join("\n");
 
+const ciMergeGroupApiSelectionSource = [
+  'if [[ "$EVENT_NAME" == "merge_group" ]]; then',
+  '  require_state merge-group-api "$RESULT_MERGE_GROUP_API" success',
+  "else",
+  '  require_state merge-group-api "$RESULT_MERGE_GROUP_API" skipped',
+  "fi\n",
+].join("\n");
+
 function validateCiImpactSuccessScript(successSource, relativePath, findings) {
   recordExpectation(
     findings,
@@ -2188,7 +2198,8 @@ function validateCiImpactSuccessScript(successSource, relativePath, findings) {
         countOccurrences(successSource, line) === count
       ))
       && String(successSource ?? "").includes(
-        'require_state impact-plan "$RESULT_PLAN" success\nrequire_state secret-scan "$RESULT_SECRET_SCAN" success\n',
+        'require_state impact-plan "$RESULT_PLAN" success\nrequire_state secret-scan "$RESULT_SECRET_SCAN" success\n'
+          + ciMergeGroupApiSelectionSource,
       )
       && String(successSource ?? "").includes([
         'for selector in "$SELECT_CONTAINER" "$SELECT_DEPENDENCY" "$SELECT_GO" "$SELECT_RELEASE" \\',
@@ -2226,6 +2237,35 @@ function validateCiSecretScanJob(jobs, relativePath, findings) {
       scan?.run === ciSecretScanCommand,
     ].every(Boolean),
     `${relativePath}: secret-scan must prove the pinned gitleaks on a planted secret, then scan the full history reachable from HEAD and fail closed`,
+  );
+}
+
+// The engine-written Go API workflow has no merge-group base, so this job
+// supplies it. An empty base would select the newest release tag instead.
+const ciMergeGroupApiCommand = 'go run tools/apicompat/gate/main.go -base="${BASE_SHA:?the merge group names no base commit}"';
+
+function validateCiMergeGroupApiJob(jobs, relativePath, findings) {
+  const job = jobs["merge-group-api"];
+  const steps = job?.steps ?? [];
+  const [checkout, go, gate] = steps;
+  recordExpectation(
+    findings,
+    [
+      job?.if === "github.event_name == 'merge_group'",
+      job?.needs === undefined,
+      Object.keys(job?.permissions ?? {}).length === 1 && job?.permissions?.contents === "read",
+      continueOnErrorIsDisabled(job),
+      steps.length === 3,
+      steps.every((step) => continueOnErrorIsDisabled(step) && step?.if === undefined),
+      String(checkout?.uses ?? "").startsWith("actions/checkout@"),
+      checkout?.with?.["fetch-depth"] === 0,
+      checkout?.with?.["persist-credentials"] === false,
+      String(go?.uses ?? "").startsWith("actions/setup-go@"),
+      gate?.env?.BASE_SHA === "${{ github.event.merge_group.base_sha }}",
+      gate?.["working-directory"] === undefined && gate?.shell === undefined,
+      gate?.run === ciMergeGroupApiCommand,
+    ].every(Boolean),
+    `${relativePath}: merge-group-api must compare the Go API of a merge group with its base commit`,
   );
 }
 
@@ -2274,6 +2314,7 @@ export function validateCiImpactWorkflowObject(
   validateCiImpactLaneJobs(jobs, relativePath, findings);
   validateCiImpactWorkstationJobs(jobs, relativePath, findings);
   validateCiSecretScanJob(jobs, relativePath, findings);
+  validateCiMergeGroupApiJob(jobs, relativePath, findings);
   validateCiImpactSuccessJob(jobs, relativePath, findings);
   return findings;
 }

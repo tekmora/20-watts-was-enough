@@ -175,3 +175,12 @@ test("the pins file accepts only one line shape", () => {
     assert.equal(pins.size, 0, name);
   }
 });
+
+test("the workflow tree is checked for required checks that merge groups cannot run", (t) => {
+  const findings = findingsAfter(t, {
+    ".github/workflows/praetor-api.yml": (text) => replaceOnce(text, "  merge_group:\n", ""),
+  });
+  assert.deepEqual(findings, [
+    ".github/workflows/praetor-api.yml: required check Go API Compatibility needs a merge_group trigger, bare or with branches [main] and types [checks_requested]",
+  ]);
+});
