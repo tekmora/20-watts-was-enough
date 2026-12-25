@@ -5117,7 +5117,7 @@ test("engine-managed workflows keep pins, read-only permissions, runner and time
     const checkout = valid.jobs[jobName].steps.findIndex((step) => step.uses?.startsWith("actions/checkout@"));
     assert.ok(checkout >= 0, relativePath);
     for (const reference of ["actions/checkout@v7", "actions/checkout@main", "actions/checkout@3d3c42e5aac5", "docker://alpine:3"]) {
-      assert.deepEqual(mutated((_, job) => { job.steps[checkout].uses = reference; }), [
+      assert.deepEqual(mutated((_, job) => { job.steps[checkout].uses = reference; }).slice(-1), [
         `${relativePath}: root.jobs.${jobName}.steps[${checkout}].uses must pin an external action to a full commit SHA; got ${reference}`,
       ], reference);
     }
@@ -5148,15 +5148,15 @@ test("engine-managed workflows keep pins, read-only permissions, runner and time
         `${relativePath}: public-repository job ${jobName} must run on GitHub-hosted ubuntu-26.04`,
       ], String(runner));
     }
-    const running = "github.event.pull_request.draft != true";
-    assert.deepEqual(mutated((_, job) => { delete job.steps.at(-1).if; }), []);
+    assert.deepEqual(mutated((_, job) => { job.steps[checkout].uses = `actions/checkout@${"0".repeat(40)}`; }), []);
     for (const mutate of [
       (_, job) => { job.steps.at(-1).if = "github.event_name != 'merge_group'"; },
-      (_, job) => { job.steps.at(-1).if = "github.event.pull_request.draft == true"; },
-      (_, job) => { job.steps[checkout].if = `${running} && github.event_name == 'push'`; },
+      (_, job) => { job.steps.pop(); },
+      (_, job) => { job.steps.at(-1).run = "true"; },
+      (_, job) => { job.steps.at(-1).env = { GOFLAGS: "-overlay=x.json" }; },
+      (_, job) => { job.steps[checkout].with.ref = "main"; },
+      (_, job) => { job.steps[checkout].uses = `example/checkout@${"0".repeat(40)}`; },
       (_, job) => { job.steps.shift(); },
-      (_, job) => { job.steps[0].if = running; },
-      (_, job) => { job.steps[0].run = "true"; },
       (_, job) => { job.steps[0].run = `exit 0\n${job.steps[0].run}`; },
       (_, job) => { job.steps[0].shell = "bash -c true {0}"; },
       (_, job) => { job.steps[0].env.BASH_ENV = "skip.sh"; },
@@ -5164,9 +5164,9 @@ test("engine-managed workflows keep pins, read-only permissions, runner and time
       (_, job) => { job.steps = {}; },
       (_, job) => { job.steps = 1; },
     ]) {
-      assert.deepEqual(mutated(mutate), [
-        `${relativePath}: job ${jobName} must fail on a draft in its first step and run every other step otherwise`,
-      ], mutate.toString());
+      const findings = mutated(mutate);
+      assert.equal(findings.length, 1, mutate.toString());
+      assert.match(findings[0], /must keep its reviewed steps; their digest is now [0-9a-f]{64}$/u);
     }
     for (const timeout of [undefined, 0, -5, "10"]) {
       assert.deepEqual(mutated((_, job) => { job["timeout-minutes"] = timeout; }), [

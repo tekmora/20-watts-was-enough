@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
 import { parseDocument } from "yaml";
@@ -5739,21 +5740,17 @@ function permissionsGrantWrite(permissions) {
     && Object.values(permissions).includes("write");
 }
 
-// The engine's gates fail on a draft and otherwise run every step, so no other
-// step condition can leave the required check green without its gate.
-const engineManagedDraftStop = Object.freeze({
-  if: "github.event.pull_request.draft == true",
-  shell: "bash",
-  run: 'echo "::error title=$TITLE::$MESSAGE"\necho "$MESSAGE" >> "$GITHUB_STEP_SUMMARY"\nexit 1\n',
+// The reviewed steps of each engine-written job without the action versions, which the
+// update bot moves. After an engine update, review the new steps and set the digest that
+// the finding names.
+const engineManagedStepDigests = Object.freeze({
+  ".github/workflows/praetor-api.yml": "30e9e4dedb0efb5c381a3e785f5a68acc9cede92a002e653fb6542d3e6020e3e",
+  ".github/workflows/praetor-docs.yml": "c5adee44a5032d88b1c22e313bde4733c224299dadeb75081cd0283437fbae4a",
 });
 
-function engineManagedStepsAlwaysRun(job) {
-  if (!Array.isArray(job.steps)) return false;
-  const [stop, ...rest] = job.steps;
-  return isDeepStrictEqual({ if: stop?.if, shell: stop?.shell, run: stop?.run }, { ...engineManagedDraftStop })
-    && Object.keys(stop.env ?? {}).join() === "TITLE,MESSAGE"
-    && job.steps.every((step) => step?.["continue-on-error"] === undefined)
-    && rest.every((step) => [undefined, "github.event.pull_request.draft != true"].includes(step?.if));
+function engineManagedStepsDigest(steps) {
+  const text = String(JSON.stringify(steps)).replace(/("uses":"[^"@]+)@[^"]*"/gu, '$1"');
+  return createHash("sha256").update(text).digest("hex");
 }
 
 function validateEngineManagedWorkflowJob(job, jobName, relativePath) {
@@ -5772,8 +5769,9 @@ function validateEngineManagedWorkflowJob(job, jobName, relativePath) {
   if (job.permissions !== undefined && permissionsGrantWrite(job.permissions)) {
     findings.push(`${relativePath}: engine-managed job ${jobName} must not grant write access`);
   }
-  if (!engineManagedStepsAlwaysRun(job)) {
-    findings.push(`${relativePath}: job ${jobName} must fail on a draft in its first step and run every other step otherwise`);
+  const digest = engineManagedStepsDigest(job.steps);
+  if (digest !== engineManagedStepDigests[relativePath]) {
+    findings.push(`${relativePath}: job ${jobName} must keep its reviewed steps; their digest is now ${digest}`);
   }
   return findings;
 }

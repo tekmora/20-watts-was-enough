@@ -39,8 +39,8 @@ engine-written workflows already had the trigger. `ci.yml`, `codeql.yml`,
    error, because each can report success without a passing script. A computed
    job name counts as a second match and is refused for the only one, as are a
    matrix and a called workflow: both change the reported name. The two
-   engine-written workflows must fail on a draft in their first step and run
-   every other step.
+   engine-written workflows must keep their reviewed steps, compared by digest
+   without the action versions.
 5. The engine-written `praetor-api.yml` reads only the pull-request base. On a
    merge group it falls back to the newest release tag. The CI job
    `merge-group-api` runs the same gate against `merge_group.base_sha`, and
