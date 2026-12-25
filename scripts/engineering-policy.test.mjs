@@ -3671,6 +3671,17 @@ test("a required check cannot be filtered or skipped on merge groups", () => {
   assert.deepEqual(findingsAfter((candidate) => {
     Object.assign(candidate.jobs["analyze-go"], { needs: ["analyze"], if: "always()" });
   }), []);
+  const shell = "bash -c true {0}";
+  for (const mutate of [
+    (candidate) => { candidate.defaults = { run: { shell } }; },
+    (candidate) => { candidate.jobs["analyze-go"].defaults = { run: { shell } }; },
+    (candidate) => { candidate.jobs["analyze-go"].container = "example"; },
+    (candidate) => { candidate.jobs["analyze-go"].steps.at(-1).shell = shell; },
+  ]) {
+    assert.deepEqual(findingsAfter(mutate), [
+      `codeql.yml: required check ${check} must not replace the shell or run in a container`,
+    ]);
+  }
 });
 
 test("the code-shape reset check names a base on merge groups", () => {
@@ -3694,6 +3705,8 @@ test("a required check needs exactly one job with its name", () => {
     validateRequiredCheckMergeGroups(new Map([["pr-title.yml", twin]]), ["PR title"]),
     finding(2),
   );
+  twin.jobs["pr-title-merge-group"].name = "${{ format('PR {0}', 'title') }}";
+  assert.deepEqual(validateRequiredCheckMergeGroups(new Map([["pr-title.yml", twin]]), ["PR title"]), finding(2));
 });
 
 test("merge groups cannot skip the title check on a pull request", () => {
@@ -3754,6 +3767,9 @@ test("CI compares the Go API of a merge group with its base commit", () => {
     (jobs) => { delete jobs["merge-group-api"]; },
     (jobs) => { jobs["merge-group-api"].if = "github.event_name == 'pull_request'"; },
     (jobs) => { jobs["merge-group-api"].needs = "impact-plan"; },
+    (jobs) => { jobs["merge-group-api"].defaults = { run: { shell: "bash -c true {0}" } }; },
+    (jobs) => { jobs["merge-group-api"].name = "Go API"; },
+    (jobs) => { jobs["merge-group-api"].steps[2].env.GOFLAGS = "-overlay=x.json"; },
     (jobs) => { jobs["merge-group-api"]["continue-on-error"] = true; },
     (jobs) => { delete jobs["merge-group-api"].steps[0].with["fetch-depth"]; },
     (jobs) => { jobs["merge-group-api"].steps[0].with.ref = "main"; },

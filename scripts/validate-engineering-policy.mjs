@@ -421,6 +421,21 @@ function requiredCheckNames(root, findings) {
   return names;
 }
 
+// GitHub fills in an expression later, so a computed name counts for every
+// check that its literal start and end allow.
+function jobNameCanBe(name, check) {
+  const text = String(name);
+  if (!text.includes("${{")) return text === check;
+  return check.startsWith(text.slice(0, text.indexOf("${{")))
+    && check.endsWith(text.slice(text.lastIndexOf("}}") + 2));
+}
+
+// A replaced shell or container can report success without running the script.
+function jobKeepsHostedShell(job) {
+  return job?.defaults === undefined && job?.container === undefined
+    && (job?.steps ?? []).every((step) => [undefined, "bash"].includes(step?.shell));
+}
+
 /**
  * The merge queue waits for every required check on its own run, so a workflow
  * without the trigger blocks every merge.
@@ -433,7 +448,7 @@ export function validateRequiredCheckMergeGroups(workflows, requiredChecks) {
   for (const check of requiredChecks) {
     const carriers = [...workflows].flatMap(([relativePath, workflow]) => (
       Object.values(workflow?.jobs ?? {})
-        .filter((job) => job?.name === check)
+        .filter((job) => jobNameCanBe(job?.name, check))
         .map((job) => ({ relativePath, workflow, job }))
     ));
     if (carriers.length !== 1) {
@@ -450,6 +465,9 @@ export function validateRequiredCheckMergeGroups(workflows, requiredChecks) {
     // condition, or when a job it needs is skipped.
     if (job.if !== "always()" && (job.if !== undefined || job.needs !== undefined)) {
       findings.push(`${relativePath}: required check ${check} must not be skippable by a job condition or a needed job`);
+    }
+    if (workflow.defaults !== undefined || !jobKeepsHostedShell(job)) {
+      findings.push(`${relativePath}: required check ${check} must not replace the shell or run in a container`);
     }
   }
   return findings;
@@ -2285,6 +2303,8 @@ function validateCiMergeGroupApiJob(jobs, relativePath, findings) {
   recordExpectation(
     findings,
     [
+      Object.keys(job ?? {}).sort().join() === "if,name,permissions,runs-on,steps,timeout-minutes",
+      job?.name === "Merge-group Go API",
       job?.if === "github.event_name == 'merge_group'",
       job?.needs === undefined,
       Object.keys(job?.permissions ?? {}).length === 1 && job?.permissions?.contents === "read",
@@ -2296,6 +2316,7 @@ function validateCiMergeGroupApiJob(jobs, relativePath, findings) {
       checkout?.with?.["persist-credentials"] === false,
       Object.keys(checkout?.with ?? {}).length === 2,
       String(go?.uses ?? "").startsWith("actions/setup-go@"),
+      Object.keys(gate?.env ?? {}).sort().join() === "BASE_SHA,GOTOOLCHAIN,TMPDIR",
       gate?.env?.BASE_SHA === "${{ github.event.merge_group.base_sha }}",
       gate?.["working-directory"] === undefined && gate?.shell === undefined,
       gate?.run === ciMergeGroupApiCommand,

@@ -34,7 +34,9 @@ engine-written workflows already had the trigger. `ci.yml`, `codeql.yml`,
    `.github/rulesets/main.json`. Each one needs exactly one job with its name,
    and a `merge_group` trigger that is bare or names exactly `main` and
    `checks_requested`. The job may have a condition or need another job only
-   when it runs with `if: always()`, because either one can skip it. Step
+   when it runs with `if: always()`, because either one can skip it. It may
+   not replace its shell or use a container, because either can report success
+   without running the script. A computed job name counts as a match. Step
    conditions of the two engine-written workflows are not checked.
 5. The engine-written `praetor-api.yml` reads only the pull-request base. On a
    merge group it falls back to the newest release tag. The CI job

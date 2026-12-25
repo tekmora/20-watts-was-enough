@@ -11,7 +11,7 @@ the exact diff; this file records why the project changed.
   `ci.yml` and `codeql.yml` check the merge-group commit; `pr-title.yml` and
   `labeler.yml` report that the pull request decided their check.
   `npm run validate:policy` refuses a required check whose workflow lacks the
-  trigger, or whose job a condition or a needed job can skip. The CI job
+  trigger, or whose job can be skipped or replaces its shell. The CI job
   `merge-group-api` compares the Go API with the merge-group base. The
   queue itself is not switched on by this change
   ([decision 0141](decisions/0141-run-required-checks-on-merge-groups.md)).
@@ -247,8 +247,9 @@ the exact diff; this file records why the project changed.
 - Start the Fixture 019 workstation job second instead of twelfth. Its rank
   dated from a 37-second run
   ([decision 0066](decisions/0066-create-longer-workstation-matrix-jobs-first.md));
-  hosted CI now takes about 375 seconds for it, so the local suite waited for
-  this one job at the end.
+  that job now takes 360 to 375 seconds on hosted CI. The local suite runs
+  four jobs at a time in this order and waited for it alone at the end.
+  Hosted full plans pack it with the short fixtures, so that job moves too.
 - The update bot now moves approved action commits with the workflows, and the
   Trivy version with its checksum, in one pull request each.
   Buildx, Node and Python releases get update pull requests of their own
