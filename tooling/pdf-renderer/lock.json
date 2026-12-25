@@ -3,8 +3,8 @@
   "platform": "linux/amd64",
   "source_date_epoch": 1787612224,
   "builder": {
-    "buildx_version": "0.39.0",
-    "buildx_revision": "360040a78d6113dc84e5d4dcdf0f438e1be7a41f",
+    "buildx_version": "0.39.1",
+    "buildx_revision": "334b63fe2bb0f0e89a8fd067704a0d113f57ec25",
     "buildkit_version": "0.32.2",
     "buildkit_image": "moby/buildkit:v0.32.2@sha256:28a898719c18a33f4e8000685287fa36fd0dd9560c6440227d3a732d79bb41d8"
   },
