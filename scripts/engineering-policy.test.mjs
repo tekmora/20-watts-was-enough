@@ -110,6 +110,7 @@ import {
   validateUnpinnedImageSourceLabels,
   validateWorkstationShardScriptsObject,
   validateWorkflowObject,
+  validateRequiredCheckMergeGroups,
   validateUncachedGoJobs,
   validateWorkflowTree,
 } from "./validate-engineering-policy.mjs";
@@ -526,6 +527,7 @@ function runCiSuccessGate(source, overrides = {}) {
     RESULT_CONTAINER: "success",
     RESULT_DEPENDENCY_REVIEW: "skipped",
     RESULT_SECRET_SCAN: "success",
+    RESULT_MERGE_GROUP_API: "skipped",
     ...overrides,
   };
   return spawnSync(BASH, ["-c", source], { encoding: "utf8", env: environment });
@@ -2599,7 +2601,7 @@ test("CI impact selection is projected once and every job state fails closed", (
       (type) => type !== eventType,
     );
     assert.ok(validateCiImpactWorkflowObject(missingEvent).includes(
-      ".github/workflows/ci.yml: CI must run on main pushes, manual dispatches, pull-request code updates, and ready_for_review",
+      ".github/workflows/ci.yml: CI must run on main pushes, merge groups, manual dispatches, pull-request code updates, and ready_for_review",
     ));
   }
 
@@ -2612,7 +2614,7 @@ test("CI impact selection is projected once and every job state fails closed", (
   const titleOnlyTrigger = structuredClone(valid);
   titleOnlyTrigger.on.pull_request.types.push("edited");
   assert.ok(validateCiImpactWorkflowObject(titleOnlyTrigger).includes(
-    ".github/workflows/ci.yml: CI must run on main pushes, manual dispatches, pull-request code updates, and ready_for_review",
+    ".github/workflows/ci.yml: CI must run on main pushes, merge groups, manual dispatches, pull-request code updates, and ready_for_review",
   ));
 
   const unselectedDependencyReview = structuredClone(valid);
@@ -2739,7 +2741,7 @@ test("CI selected-lane aggregation and artifact dispatch fail closed", () => {
     step.name === "Require every expected gate state"
   ));
   pullRequestOnlySource.run = pullRequestOnlySource.run.replace(
-    'if [[ "$EVENT_NAME" != "pull_request" && "$EVENT_NAME" != "push" ]]; then',
+    'if [[ "$EVENT_NAME" != "pull_request" && "$EVENT_NAME" != "push" && "$EVENT_NAME" != "merge_group" ]]; then',
     'if [[ "$EVENT_NAME" != "pull_request" ]]; then',
   );
   assert.ok(validateCiImpactWorkflowObject(pullRequestOnlyImpact).includes(successFinding));
@@ -3449,7 +3451,7 @@ test("the pull-request labeler builds without a cache", () => {
 test("pull-request metadata uses only trusted main and explicit bounded authority", () => {
   const relativePath = ".github/workflows/labeler.yml";
   const valid = workflow("labeler");
-  const triggerFinding = `${relativePath}: pull_request types for metadata must be opened, edited, synchronize, reopened, closed, and ready_for_review`;
+  const triggerFinding = `${relativePath}: pull_request types for metadata must be opened, edited, synchronize, reopened, closed, and ready_for_review, beside the main merge_group trigger`;
   const permissionFinding = `${relativePath}: pull-request metadata needs only contents:read, issues:write, and pull-requests:write at job scope`;
   const stepsFinding = `${relativePath}: pull-request metadata must skip path labeling on close, check out only trusted main, build without a cache, and run the exact bounded Go projection and lifecycle cleanup`;
   const boundaryFinding = `${relativePath}: pull-request metadata must keep its bounded hosted runner and maximum per-pull-request pending queue`;
@@ -3617,6 +3619,216 @@ test("the label manifest closes the accepted pull-request title types", () => {
   const workflowShellBypass = structuredClone(valid);
   workflowShellBypass.defaults = { run: { shell: "true {0}" } };
   assert.deepEqual(validatePullRequestTitleTypeAuthority(workflowShellBypass, manifest), [finding]);
+});
+
+test("every workflow with a required check runs on merge groups", () => {
+  const paths = ["ci", "codeql", "labeler", "pr-title", "praetor-api", "praetor-docs"];
+  const workflows = new Map(paths.map((name) => [`.github/workflows/${name}.yml`, workflow(name)]));
+  const ruleset = JSON.parse(readFileSync(new URL("../.github/rulesets/main.json", import.meta.url), "utf8"));
+  const required = ruleset.rules
+    .find((rule) => rule.type === "required_status_checks")
+    .parameters.required_status_checks.map((check) => check.context);
+  assert.equal(required.length, 9);
+  assert.deepEqual(validateRequiredCheckMergeGroups(workflows, required), []);
+
+  for (const [relativePath, source] of workflows) {
+    const planted = new Map(workflows);
+    const withoutTrigger = structuredClone(source);
+    delete withoutTrigger.on.merge_group;
+    planted.set(relativePath, withoutTrigger);
+    const findings = validateRequiredCheckMergeGroups(planted, required);
+    assert.ok(findings.length > 0, relativePath);
+    assert.ok(findings.every((finding) => finding.startsWith(`${relativePath}: required check `)));
+  }
+});
+
+test("a required check cannot be filtered or skipped on merge groups", () => {
+  const check = "Go analysis";
+  const findingsAfter = (mutate) => {
+    const planted = workflow("codeql");
+    mutate(planted);
+    return validateRequiredCheckMergeGroups(new Map([["codeql.yml", planted]]), [check]);
+  };
+  assert.deepEqual(findingsAfter((candidate) => { candidate.on.merge_group = null; }), []);
+  for (const filtered of [
+    { types: [] },
+    { branches: ["other"], types: ["checks_requested"] },
+    { branches: ["main"], types: ["checks_requested"], paths: ["docs/**"] },
+  ]) {
+    assert.deepEqual(findingsAfter((candidate) => { candidate.on.merge_group = filtered; }), [
+      `codeql.yml: required check ${check} needs a merge_group trigger, bare or with branches [main] and types [checks_requested]`,
+    ]);
+  }
+  for (const skippable of [
+    { if: "github.event_name != 'merge_group'" },
+    { needs: "analyze" },
+    { needs: ["analyze"], if: "success()" },
+  ]) {
+    assert.deepEqual(findingsAfter((candidate) => { Object.assign(candidate.jobs["analyze-go"], skippable); }), [
+      `codeql.yml: required check ${check} must not be skippable by a job condition or a needed job`,
+    ]);
+  }
+  assert.deepEqual(findingsAfter((candidate) => {
+    Object.assign(candidate.jobs["analyze-go"], { needs: ["analyze"], if: "always()" });
+  }), []);
+  for (const suppress of [
+    (candidate) => { candidate.jobs["analyze-go"]["continue-on-error"] = true; },
+    (candidate) => { candidate.jobs["analyze-go"].steps.at(-1)["continue-on-error"] = true; },
+  ]) {
+    assert.deepEqual(findingsAfter(suppress), [
+      `codeql.yml: required check ${check} must not continue on error`,
+    ]);
+  }
+  const shell = "bash -c true {0}";
+  for (const mutate of [
+    (candidate) => { candidate.defaults = { run: { shell } }; },
+    (candidate) => { candidate.jobs["analyze-go"].defaults = { run: { shell } }; },
+    (candidate) => { candidate.jobs["analyze-go"].container = "example"; },
+    (candidate) => { candidate.jobs["analyze-go"].steps.at(-1).shell = shell; },
+    (candidate) => { candidate.env = { BASH_ENV: "pass.sh" }; },
+    (candidate) => { candidate.jobs["analyze-go"].env = { BASH_ENV: "pass.sh" }; },
+    (candidate) => { candidate.jobs["analyze-go"].steps.at(-1).env = { BASH_ENV: "pass.sh" }; },
+  ]) {
+    assert.deepEqual(findingsAfter(mutate), [
+      `codeql.yml: required check ${check} must not replace the shell or run in a container`,
+    ]);
+  }
+});
+
+test("the code-shape reset check names a base on merge groups", () => {
+  const planted = workflow("ci");
+  const step = planted.jobs["quality-full"].steps
+    .find((candidate) => candidate.name === "Reject a code-shape baseline reset");
+  step.env.BASE_SHA = "${{ github.event.pull_request.base.sha || github.event.before }}";
+  assert.equal(validateCiCodeShapeResetWorkflowObject(planted).length, 1);
+});
+
+test("a required check needs exactly one job with its name", () => {
+  const source = workflow("pr-title");
+  const finding = (count) => [
+    `.github/workflows: required check PR title needs exactly one job with that name, found ${count}`,
+  ];
+  assert.deepEqual(validateRequiredCheckMergeGroups(new Map(), ["PR title"]), finding(0));
+
+  const twin = structuredClone(source);
+  twin.jobs["pr-title-merge-group"] = { ...twin.jobs["pr-title"], if: "github.event_name == 'merge_group'" };
+  assert.deepEqual(
+    validateRequiredCheckMergeGroups(new Map([["pr-title.yml", twin]]), ["PR title"]),
+    finding(2),
+  );
+  twin.jobs["pr-title-merge-group"].name = "${{ format('PR {0}', 'title') }}";
+  assert.deepEqual(validateRequiredCheckMergeGroups(new Map([["pr-title.yml", twin]]), ["PR title"]), finding(2));
+
+  for (const change of [
+    { name: "PR ti${{ 'tle-disabled' }}" },
+    { strategy: { matrix: { part: [1] } } },
+    { uses: "./.github/workflows/other.yml" },
+  ]) {
+    const renamed = structuredClone(source);
+    Object.assign(renamed.jobs["pr-title"], change);
+    assert.deepEqual(validateRequiredCheckMergeGroups(new Map([["pr-title.yml", renamed]]), ["PR title"]), [
+      "pr-title.yml: required check PR title needs a literal job name, no matrix and no called workflow",
+    ]);
+  }
+});
+
+test("merge groups cannot skip the title check on a pull request", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../.github/labels.json", import.meta.url), "utf8"));
+  const valid = workflow("pr-title");
+  for (const mutate of [
+    (candidate) => { delete candidate.on.merge_group; },
+    (candidate) => { candidate.on.merge_group.branches = ["other"]; },
+    (candidate) => { candidate.jobs["pr-title"].steps.shift(); },
+    (candidate) => { delete candidate.jobs["pr-title"].steps[0].if; },
+    (candidate) => { candidate.jobs["pr-title"].steps[0].run = "true"; },
+    (candidate) => { candidate.jobs["pr-title"].steps[1].if = "github.event_name == 'merge_group'"; },
+    (candidate) => { delete candidate.jobs["pr-title"].steps[1].if; },
+  ]) {
+    const planted = structuredClone(valid);
+    mutate(planted);
+    assert.equal(validatePullRequestTitleTypeAuthority(planted, manifest).length, 1, mutate.toString());
+  }
+});
+
+test("merge groups cannot skip the metadata steps on a pull request", () => {
+  const valid = workflow("labeler");
+  assert.deepEqual(validatePullRequestMetadataWorkflowObject(valid), []);
+  for (const mutate of [
+    (candidate) => { delete candidate.on.merge_group; },
+    (candidate) => { candidate.jobs.label.steps.shift(); },
+    (candidate) => { candidate.jobs.label.steps[0].if = "always()"; },
+    (candidate) => { candidate.jobs.label.steps[1].if = "github.event_name == 'merge_group'"; },
+    (candidate) => { candidate.jobs.label.steps[5].if = "github.event_name == 'merge_group'"; },
+    (candidate) => { candidate.concurrency.group = "${{ github.workflow }}-${{ github.event.pull_request.number }}"; },
+  ]) {
+    const planted = structuredClone(valid);
+    mutate(planted);
+    assert.ok(validatePullRequestMetadataWorkflowObject(planted).length > 0, mutate.toString());
+  }
+});
+
+test("CI compares a merge group with its base commit", () => {
+  const valid = workflow("ci");
+  const planStep = (candidate) => candidate.jobs["impact-plan"].steps.find((step) => step.id === "plan");
+  for (const mutate of [
+    (candidate) => { delete candidate.on.merge_group; },
+    (candidate) => { candidate.on.merge_group.types = []; },
+    (candidate) => { planStep(candidate).env.BEFORE_SHA = "${{ github.event.before }}"; },
+    (candidate) => { planStep(candidate).run = planStep(candidate).run.replace(' || "$EVENT_NAME" == "merge_group"', ""); },
+  ]) {
+    const planted = structuredClone(valid);
+    mutate(planted);
+    assert.ok(validateCiImpactWorkflowObject(planted).length > 0, mutate.toString());
+  }
+});
+
+test("CI compares the Go API of a merge group with its base commit", () => {
+  const valid = workflow("ci");
+  const finding = ".github/workflows/ci.yml: merge-group-api must compare the Go API of a merge group with its base commit";
+  assert.deepEqual(validateCiImpactWorkflowObject(valid), []);
+  for (const mutate of [
+    (jobs) => { delete jobs["merge-group-api"]; },
+    (jobs) => { jobs["merge-group-api"].if = "github.event_name == 'pull_request'"; },
+    (jobs) => { jobs["merge-group-api"].needs = "impact-plan"; },
+    (jobs) => { jobs["merge-group-api"].defaults = { run: { shell: "bash -c true {0}" } }; },
+    (jobs) => { jobs["merge-group-api"].name = "Go API"; },
+    (jobs) => { jobs["merge-group-api"].steps[2].env.GOFLAGS = "-overlay=x.json"; },
+    (jobs) => { jobs["merge-group-api"]["continue-on-error"] = true; },
+    (jobs) => { delete jobs["merge-group-api"].steps[0].with["fetch-depth"]; },
+    (jobs) => { jobs["merge-group-api"].steps[0].with.ref = "main"; },
+    (jobs) => { jobs["merge-group-api"].steps[0].with.repository = "example/other"; },
+    (jobs) => { jobs["merge-group-api"].steps[0].with.path = "copy"; },
+    (jobs) => { jobs["merge-group-api"].steps[2].if = "false"; },
+    (jobs) => { jobs["merge-group-api"].steps[2].env.BASE_SHA = "${{ github.event.pull_request.base.sha }}"; },
+    (jobs) => { jobs["merge-group-api"].steps[2].run = 'go run tools/apicompat/gate/main.go -base="$BASE_SHA"'; },
+    (jobs) => { jobs["merge-group-api"].steps[2].run += " || true"; },
+  ]) {
+    const planted = structuredClone(valid);
+    mutate(planted.jobs);
+    assert.ok(validateCiImpactWorkflowObject(planted).includes(finding), mutate.toString());
+  }
+});
+
+test("CI success requires the merge-group API result on merge groups only", () => {
+  const source = workflow("ci").jobs["ci-success"].steps.find((step) => (
+    step.name === "Require every expected gate state"
+  )).run;
+  for (const [event, wanted] of [["merge_group", "success"], ["pull_request", "skipped"], ["push", "skipped"]]) {
+    const vector = {
+      ...impactStateVector(),
+      EVENT_NAME: event,
+      RESULT_DEPENDENCY_REVIEW: event === "pull_request" ? "success" : "skipped",
+    };
+    for (const state of ["success", "skipped", "failure", "cancelled", ""]) {
+      const result = runCiSuccessGate(source, { ...vector, RESULT_MERGE_GROUP_API: state });
+      if (state === wanted) {
+        assert.equal(result.status, 0, `${event} ${state}: ${result.stdout}`);
+      } else {
+        assert.notEqual(result.status, 0, `${event} ${state} must fail`);
+        assert.match(result.stdout, /::error::merge-group-api state/);
+      }
+    }
+  }
 });
 
 test("retired ChatGPT Site paths remain forbidden", (t) => {
@@ -4936,6 +5148,26 @@ test("engine-managed workflows keep pins, read-only permissions, runner and time
         `${relativePath}: public-repository job ${jobName} must run on GitHub-hosted ubuntu-26.04`,
       ], String(runner));
     }
+    const running = "github.event.pull_request.draft != true";
+    assert.deepEqual(mutated((_, job) => { delete job.steps.at(-1).if; }), []);
+    for (const mutate of [
+      (_, job) => { job.steps.at(-1).if = "github.event_name != 'merge_group'"; },
+      (_, job) => { job.steps.at(-1).if = "github.event.pull_request.draft == true"; },
+      (_, job) => { job.steps[checkout].if = `${running} && github.event_name == 'push'`; },
+      (_, job) => { job.steps.shift(); },
+      (_, job) => { job.steps[0].if = running; },
+      (_, job) => { job.steps[0].run = "true"; },
+      (_, job) => { job.steps[0].run = `exit 0\n${job.steps[0].run}`; },
+      (_, job) => { job.steps[0].shell = "bash -c true {0}"; },
+      (_, job) => { job.steps[0].env.BASH_ENV = "skip.sh"; },
+      (_, job) => { job.steps.at(-1)["continue-on-error"] = true; },
+      (_, job) => { job.steps = {}; },
+      (_, job) => { job.steps = 1; },
+    ]) {
+      assert.deepEqual(mutated(mutate), [
+        `${relativePath}: job ${jobName} must fail on a draft in its first step and run every other step otherwise`,
+      ], mutate.toString());
+    }
     for (const timeout of [undefined, 0, -5, "10"]) {
       assert.deepEqual(mutated((_, job) => { job["timeout-minutes"] = timeout; }), [
         `${relativePath}: job ${jobName} needs a positive timeout-minutes`,
@@ -4990,6 +5222,20 @@ test("no other workflow file can claim the engine-managed carve-out", (t) => {
   const tagged = about(validateWorkflowTree(root), "praetor-api.yml");
   assert.equal(tagged.length, 1, tagged.join(" | "));
   assert.match(tagged[0], /must pin an external action to a full commit SHA; got actions\/checkout@v7$/u);
+
+  // The required-check rules read the same jobs once a ruleset names them.
+  for (const name of claimants) rmSync(path.join(workflowDirectory, name));
+  const ruleset = ".github/rulesets/main.json";
+  mkdirSync(path.dirname(path.join(root, ruleset)));
+  writeFileSync(path.join(root, ruleset), source(ruleset));
+  for (const relativePath of engineManagedWorkflowPaths) {
+    for (const steps of [{}, 1, null]) {
+      const planted = parse(source(relativePath));
+      Object.values(planted.jobs)[0].steps = steps;
+      writeFileSync(path.join(root, relativePath), JSON.stringify(planted));
+      assert.ok(validateWorkflowTree(root).includes(`${relativePath}: the steps of a job must be a list`));
+    }
+  }
 });
 
 function hookFiles() {

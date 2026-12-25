@@ -31,7 +31,7 @@ function plantedRoot(t, changes) {
   const root = mkdtempSync(path.join(tmpdir(), "20w-pin-lockstep-"));
   t.after(() => rmSync(root, { force: true, recursive: true }));
   cpSync(path.join(repositoryRoot, ".github/workflows"), path.join(root, ".github/workflows"), { recursive: true });
-  for (const relativePath of [ACTION_PINS_PATH, RENDERER_LOCK_PATH, "renovate.json"]) {
+  for (const relativePath of [ACTION_PINS_PATH, RENDERER_LOCK_PATH, ".github/rulesets/main.json", "renovate.json"]) {
     mkdirSync(path.dirname(path.join(root, relativePath)), { recursive: true });
     writeFileSync(path.join(root, relativePath), source(relativePath));
   }
@@ -176,6 +176,15 @@ test("the pins file accepts only the line shape the update bot moves", () => {
     assert.ok(findings.every((finding) => finding.startsWith(`${ACTION_PINS_PATH}: `)), name);
     assert.equal(pins.size, 0, name);
   }
+});
+
+test("the workflow tree is checked for required checks that merge groups cannot run", (t) => {
+  const findings = findingsAfter(t, {
+    ".github/workflows/praetor-api.yml": (text) => replaceOnce(text, "  merge_group:\n", ""),
+  });
+  assert.deepEqual(findings, [
+    ".github/workflows/praetor-api.yml: required check Go API Compatibility needs a merge_group trigger, bare or with branches [main] and types [checks_requested]",
+  ]);
 });
 
 test("Trivy stays in the shape that moves its version and checksum together", () => {
