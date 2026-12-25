@@ -374,6 +374,9 @@ export function provisionFixture019Python(
   let published = false;
   try {
     buildStagedVenv(baseCommand, staging, lock, environment, { venvTimeoutMs, installTimeoutMs });
+    // The two test shards can both find the cache empty. The later one keeps the venv the
+    // earlier one published, because running workers may already use it.
+    if (isValidVenv(cacheRoot, venvDir, venvBin, lock, environment)) return venvBin;
     publishStagedVenv(staging, venvDir);
     published = true;
   } finally {

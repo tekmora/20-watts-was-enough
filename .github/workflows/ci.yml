@@ -633,12 +633,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Use the locked Python runtime for Fixture 019
-        if: contains(format(' {0} ', matrix.scripts), ' test:workstation:fixture-019 ')
+        if: contains(format(' {0}', matrix.scripts), ' test:workstation:fixture-019:shard-')
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.15.2'
       - name: Install the locked scientific runtime for Fixture 019
-        if: contains(format(' {0} ', matrix.scripts), ' test:workstation:fixture-019 ')
+        if: contains(format(' {0}', matrix.scripts), ' test:workstation:fixture-019:shard-')
         run: python -m pip install --disable-pip-version-check --no-deps --require-hashes -r requirements-ci.txt
       - name: Use Node.js 26
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7

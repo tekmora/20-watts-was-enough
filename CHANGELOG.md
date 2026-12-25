@@ -235,6 +235,13 @@ the exact diff; this file records why the project changed.
 
 ### Changed
 
+- Split the Fixture 019 workstation test job into two whole-file shards at
+  creation ranks 2 and 3, and remove it from the packed `short-fixtures` job.
+  The locked Python and NumPy runtime in CI follows both shards, and policy
+  checks cover the twelve allowlisted shard scripts and the Fixture 019
+  manifest inventory, including `python-runtime.test.mjs`
+  ([decision 0142](decisions/0142-split-fixture-019-into-two-shards.md)).
+
 - The update bot now moves approved action commits with the workflows, and the
   Trivy version with its checksum, in one pull request each.
   Buildx, Node and Python releases get update pull requests of their own

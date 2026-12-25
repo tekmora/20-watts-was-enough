@@ -150,13 +150,16 @@ function runtimeDiffers(stub) {
 // writeBaseProvisionStub writes a base interpreter stub on pathDir that reports baseVersion
 // to the stdlib base probe and populates staging via Node when `-m venv` is invoked. When
 // rmBin is set, the staged interpreter removes its staging directory after printing its
-// probe response and before draining stdin.
-async function writeBaseProvisionStub(root, pathDir, name, { baseVersion, stagedRecord, rmBin }) {
+// probe response and before draining stdin. When otherVenv is set, the pip step also creates
+// that venv, as another process does that publishes first.
+async function writeBaseProvisionStub(root, pathDir, name, { baseVersion, stagedRecord, rmBin, otherVenv }) {
   const makerPath = path.join(root, "make-staged.mjs");
   const stagedResponse = JSON.stringify({ ok: true, result: stagedRecord });
   const stagedBody = [
     "#!/bin/sh",
-    "if [ \"$1\" = \"-m\" ] && [ \"$2\" = \"pip\" ]; then exit 0; fi",
+    "if [ \"$1\" = \"-m\" ] && [ \"$2\" = \"pip\" ]; then",
+    ...(otherVenv ? [`  exec "${process.execPath}" "${makerPath}" "${otherVenv}"`] : ["  exit 0"]),
+    "fi",
     "IFS= read -r _",
     `printf '%s\\n' '${stagedResponse}'`,
     ...(rmBin ? [`"${rmBin}" -rf -- "\${0%/bin/python}"`] : []),
@@ -172,6 +175,7 @@ async function writeBaseProvisionStub(root, pathDir, name, { baseVersion, staged
     "const py = path.join(binDir, 'python');",
     `writeFileSync(py, ${JSON.stringify(stagedBody)});`,
     "chmodSync(py, 0o755);",
+    "writeFileSync(path.join(process.argv[2], 'created-as.txt'), process.argv[2]);",
     "",
   ].join("\n");
   await writeFile(makerPath, makerSource);
@@ -677,6 +681,23 @@ test("a failed venv publication restores the previous venv and leaves no staging
       { code: "ENOENT", syscall: "rename" },
     );
     assert.equal(await readFile(markerPath, "utf8"), "preserve-on-failed-publication");
+    assert.deepEqual(await readdir(cacheRoot), [`venv-${lock.python_version}`]);
+  });
+});
+
+test("a venv that another process published during the build is kept", posixStubOnly, async () => {
+  const lock = await readLock();
+  await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
+    const cacheRoot = path.join(xdgDir, "fixture-019-python");
+    const venvDir = path.join(cacheRoot, `venv-${lock.python_version}`);
+    await writeBaseProvisionStub(root, pathDir, versionedName(lock), {
+      baseVersion: lock.python_version,
+      stagedRecord: lockedRecord(lock),
+      otherVenv: venvDir,
+    });
+    const publishedBin = provisionFixture019Python({ XDG_CACHE_HOME: xdgDir, PATH: pathDir });
+    assert.equal(publishedBin, path.join(venvDir, "bin", "python"));
+    assert.equal(await readFile(path.join(venvDir, "created-as.txt"), "utf8"), venvDir);
     assert.deepEqual(await readdir(cacheRoot), [`venv-${lock.python_version}`]);
   });
 });
