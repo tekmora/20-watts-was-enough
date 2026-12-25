@@ -47,7 +47,8 @@ jobs:
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: tooling/go.mod
-          cache-dependency-path: tooling/go.sum
+          # Other jobs of the pull request can write the cache this job would restore, and this token can write.
+          cache: false
       - name: Project the managed issue metadata
         if: github.event.pull_request.head.repo.full_name == github.repository
         env:

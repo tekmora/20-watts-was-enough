@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 
 import { parseDocument } from "yaml";
 
@@ -16,6 +17,7 @@ import {
   validatePortableOperationsTree,
   validatePortableWorkflowObject,
 } from "./lib/portable-operations.mjs";
+import { renovateActionNames, renovateLockstepFindings, trivyPinFindings } from "./lib/renovate-lockstep.mjs";
 import { listRepositoryFiles } from "./lib/repository-inventory.mjs";
 import { validateResearchDisclosure } from "./prepare-release-assets.mjs";
 
@@ -1052,6 +1054,38 @@ export function validateGoRuntimeWorkflowObject(
   return findings;
 }
 
+// setup-go saves the build cache of a pull request, and its other jobs restore
+// it. Container smoke runs a scanner nobody has reviewed yet, so it saves none.
+// The planner selects the gates and Go analysis can write security events, so
+// they restore none.
+const uncachedGoJobs = Object.freeze({
+  ".github/workflows/ci.yml": ["impact-plan", "container-smoke"],
+  ".github/workflows/codeql.yml": ["analyze-go"],
+});
+
+function goJobIsUncached(job) {
+  const steps = Array.isArray(job?.steps) ? job.steps : [];
+  const setups = steps.filter((step) => String(step?.uses).toLowerCase().startsWith("actions/setup-go@"));
+  return (
+    setups.length === 1
+    && isDeepStrictEqual(setups[0].with, { "go-version-file": "tooling/go.mod", cache: false })
+    && !steps.some((step) => String(step?.uses).toLowerCase().startsWith("actions/cache"))
+  );
+}
+
+/**
+ * Checks that no shared Go cache links an unreviewed tool with a privileged job.
+ *
+ * @param {object} workflow - Parsed workflow.
+ * @param {string} relativePath - Workflow path, which selects the jobs.
+ * @returns {string[]} One finding per job that shares a cache.
+ */
+export function validateUncachedGoJobs(workflow, relativePath) {
+  return (uncachedGoJobs[relativePath] ?? [])
+    .filter((jobName) => !goJobIsUncached(workflow?.jobs?.[jobName]))
+    .map((jobName) => `${relativePath}: job ${jobName} must use Go from tooling/go.mod without a shared cache`);
+}
+
 function pagesPublicTransportJobBoundaryIsExact(job) {
   return (
     job?.needs === "deploy"
@@ -1788,7 +1822,7 @@ function impactPlanGoSetupIsExact(setup) {
   return [
     actionUses(setup, "actions/setup-go"),
     setup?.with?.["go-version-file"] === "tooling/go.mod",
-    setup?.with?.["cache-dependency-path"] === "tooling/go.sum",
+    setup?.with?.cache === false,
     setup?.if === undefined,
     setup?.shell === undefined,
     continueOnErrorIsDisabled(setup),
@@ -2399,7 +2433,7 @@ function goCodeQlJobIsExact(job) {
     })
     && codeQlStepIsExact(steps[1], "Use Go 1.27", "actions/setup-go", {
       "go-version-file": "tooling/go.mod",
-      "cache-dependency-path": "tooling/go.sum",
+      cache: false,
     })
     && codeQlStepIsExact(steps[2], "Initialize CodeQL", "github/codeql-action/init", {
       languages: "go",
@@ -2437,7 +2471,7 @@ export function validateGoCodeQlWorkflowObject(
   workflow,
   relativePath = ".github/workflows/codeql.yml",
 ) {
-  const findings = validateGoRuntimeWorkflowObject(workflow, "analyze-go", relativePath);
+  const findings = validateUncachedGoJobs(workflow, relativePath);
   const steps = workflow?.jobs?.["analyze-go"]?.steps ?? [];
   const initialize = steps.find((step) => step?.uses?.startsWith("github/codeql-action/init@"));
   const analyze = steps.find((step) => step?.uses?.startsWith("github/codeql-action/analyze@"));
@@ -2613,7 +2647,7 @@ function pullRequestGoSetupIsExact(setup) {
     && setup?.if === "github.event.pull_request.head.repo.full_name == github.repository"
     && propertiesMatch(setup?.with, {
       "go-version-file": "tooling/go.mod",
-      "cache-dependency-path": "tooling/go.sum",
+      cache: false,
     })
     && Object.keys(setup?.with ?? {}).length === 2
   );
@@ -2718,7 +2752,7 @@ export function validatePullRequestMetadataWorkflowObject(
     findings.push(`${relativePath}: pull-request metadata must keep its bounded hosted runner and maximum per-pull-request pending queue`);
   }
   if (!pullRequestMetadataStepsAreExact(job?.steps)) {
-    findings.push(`${relativePath}: pull-request metadata must skip path labeling on close, check out only trusted main, and run the exact bounded Go projection and lifecycle cleanup`);
+    findings.push(`${relativePath}: pull-request metadata must skip path labeling on close, check out only trusted main, build without a cache, and run the exact bounded Go projection and lifecycle cleanup`);
   }
   return findings;
 }
@@ -5250,7 +5284,7 @@ function renovateToolConstraintFindings(config, relativePath) {
     .map(([tool, version]) => `${relativePath}: constraints.${tool} must be ${JSON.stringify(version)}`);
 }
 
-export function validateRenovateConfigObject(config, relativePath = "renovate.json") {
+export function validateRenovateConfigObject(config, { actionNames, relativePath = "renovate.json" }) {
   const findings = [];
   findings.push(...renovateToolConstraintFindings(config, relativePath));
   const rules = Array.isArray(config?.packageRules) ? config.packageRules : [];
@@ -5272,10 +5306,19 @@ export function validateRenovateConfigObject(config, relativePath = "renovate.js
     }
   }
   findings.push(...renovateGroupFindings(config, rules, relativePath));
+  findings.push(...renovateLockstepFindings(config, rules, { actionNames, relativePath }));
   return findings;
 }
 
-function validateRenovate(root, findings) {
+// validateWorkflowTree reports an entry that is not a regular file.
+function workflowTexts(root) {
+  const directory = ".github/workflows";
+  return Object.fromEntries(fs.readdirSync(path.join(root, directory), { withFileTypes: true })
+    .filter((entry) => entry.isFile() && /\.ya?ml$/u.test(entry.name))
+    .map(({ name }) => [`${directory}/${name}`, readText(root, `${directory}/${name}`)]));
+}
+
+export function validateRenovate(root, findings) {
   const relativePath = "renovate.json";
   let config;
   try {
@@ -5284,7 +5327,10 @@ function validateRenovate(root, findings) {
     findings.push(`${relativePath}: invalid JSON: ${error.message}`);
     return;
   }
-  findings.push(...validateRenovateConfigObject(config, relativePath));
+  // validateWorkflowTree reports what is wrong with the pin sources.
+  const actionNames = renovateActionNames(loadPinAuthority(root).authority.actionPins);
+  findings.push(...validateRenovateConfigObject(config, { actionNames, relativePath }));
+  findings.push(...trivyPinFindings(workflowTexts(root)));
 }
 
 function pullRequestTitleTriggerIsExact(trigger) {
@@ -5631,6 +5677,7 @@ function validateReleaseWorkflowPolicy(workflow, relativePath, authorities, find
 function validateCiWorkflowPolicy(workflow, relativePath, authorities, findings) {
   const { lock, pins } = authorities;
   findings.push(...validateCiImpactWorkflowObject(workflow, relativePath));
+  findings.push(...validateUncachedGoJobs(workflow, relativePath));
   findings.push(...validateCiExperimentImageWorkflowObject(workflow, relativePath, defaultRoot, pins));
   findings.push(...validateCiFuzzingWorkflowObject(workflow, relativePath));
   findings.push(...validateCiCodeShapeResetWorkflowObject(workflow, relativePath));
