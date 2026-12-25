@@ -10,7 +10,7 @@
   "engines": {
     "node": "26.15.0"
   },
-  "packageManager": "npm@12.2.2",
+  "packageManager": "npm@12.2.3",
   "scripts": {
     "dev": "npm run dev:github-pages",
     "dev:github-pages": "npm run prepare:reader-artifacts && vite --config vite.pages.config.ts",
@@ -131,7 +131,7 @@
   "dependencies": {
     "github-slugger": "2.0.0",
     "katex": "0.19.1",
-    "mermaid": "12.2.0",
+    "mermaid": "12.4.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-markdown": "10.1.0",
@@ -153,31 +153,31 @@
       "katex": "$katex"
     },
     "@typescript-eslint/typescript-estree": {
-      "minimatch": "11.0.10"
+      "minimatch": "11.0.22"
     }
   },
   "devDependencies": {
     "@eslint/js": "9.39.5",
-    "@tailwindcss/postcss": "4.3.3",
+    "@tailwindcss/postcss": "4.3.5",
     "@types/node": "26.6.12",
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "@vitejs/plugin-react": "6.1.2",
+    "@vitejs/plugin-react": "6.4.0",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",
-    "es-module-lexer": "3.0.4",
+    "es-module-lexer": "3.0.6",
     "eslint": "9.39.5",
     "eslint-plugin-jsx-a11y": "6.10.2",
     "eslint-plugin-react": "7.37.5",
     "eslint-plugin-react-hooks": "7.1.1",
-    "globals": "17.13.0",
-    "postcss": "8.5.32",
+    "globals": "17.15.1",
+    "postcss": "8.5.35",
     "remark-parse": "11.0.0",
-    "tailwindcss": "4.3.3",
+    "tailwindcss": "4.3.5",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.71.2",
+    "typescript-eslint": "8.77.0",
     "unified": "11.0.5",
-    "vite": "8.3.7",
+    "vite": "8.4.5",
     "yaml": "2.9.1"
   },
   "type": "module"
