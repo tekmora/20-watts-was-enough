@@ -235,6 +235,18 @@ the exact diff; this file records why the project changed.
 
 ### Changed
 
+- The update bot now moves approved action commits with the workflows, and the
+  Trivy version with its checksum, in one pull request each.
+  Buildx, Node and Python releases get update pull requests of their own
+  ([Decision 0140](decisions/0140-let-the-update-bot-move-every-copy-of-a-pin.md)).
+
+- The CLRS context packager now refuses a `pyproject.toml` that differs from the
+  hash in the image contract.
+
+- The labeler, the CI planner and the Go analysis build without a cache, and the
+  job that runs Trivy no longer writes the shared Go cache. That job can run a
+  scanner release that nobody has reviewed yet.
+
 - The checks now read approved action commits from
   `scripts/approved-action-pins.yml`, and the Buildx and BuildKit values
   from the PDF renderer lock. The policy validator no longer holds copies of

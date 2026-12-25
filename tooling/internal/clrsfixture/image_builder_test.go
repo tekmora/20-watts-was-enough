@@ -88,6 +88,7 @@ func TestValidateGeneratorBuilderRejectsMalformedValues(t *testing.T) {
 		"buildx version":        func(b *GeneratorBuilder) { b.BuildxVersion = "" },
 		"buildx revision":       func(b *GeneratorBuilder) { b.BuildxRevision = b.BuildxRevision[1:] },
 		"buildkit version":      func(b *GeneratorBuilder) { b.BuildKitVersion = "" },
+		"foreign registry":      func(b *GeneratorBuilder) { b.BuildKitImage = "registry.example/" + b.BuildKitImage },
 		"mutable image":         func(b *GeneratorBuilder) { b.BuildKitImage = "moby/buildkit:v" + b.BuildKitVersion },
 		"short image digest":    func(b *GeneratorBuilder) { b.BuildKitImage = b.BuildKitImage[:len(b.BuildKitImage)-1] },
 		"image tag":             func(b *GeneratorBuilder) { b.BuildKitVersion += "1" },

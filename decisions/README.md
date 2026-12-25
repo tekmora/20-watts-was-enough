@@ -119,7 +119,7 @@ than silently changing its outcome.
 | [0112](0112-keep-the-20w-cli-and-release-module-graph-without-kong-or-spdx-tools-golang.md) | Keep the 20w command line and release module graph without kong or spdx/tools-golang | accepted |
 | [0113](0113-lift-the-certifi-cutoff-in-the-clrs-generator.md) | Lift the certifi cutoff in the CLRS generator | accepted |
 | [0114](0114-lock-pip-in-the-clrs-generator.md) | Lock pip in the CLRS generator | accepted |
-| [0115](0115-move-the-renderer-lock-to-buildx-0-38-1-and-let-the-update-bot-carry-it.md) | Move the renderer lock to Buildx 0.38.1 and let the update bot carry it | accepted |
+| [0115](0115-move-the-renderer-lock-to-buildx-0-38-1-and-let-the-update-bot-carry-it.md) | Move the renderer lock to Buildx 0.38.1 and let the update bot carry it | accepted; items 3 and 4 superseded in part by [0140](0140-let-the-update-bot-move-every-copy-of-a-pin.md) |
 | [0116](0116-cancel-superseded-branch-runs-and-let-main-runs-finish.md) | Cancel superseded branch runs and let main runs finish | accepted |
 | [0117](0117-skip-pages-domain-verification-behind-cloudflare.md) | Skip Pages domain verification behind Cloudflare | accepted |
 | [0118](0118-lock-setuptools-84-1-0-in-the-clrs-generator.md) | Lock setuptools 84.1.0 in the CLRS generator | accepted |
@@ -141,3 +141,4 @@ than silently changing its outcome.
 | [0137](0137-renew-the-declared-verify-skip-to-2026-12-12.md) | Renew the declared-verify skip to 2026-12-12 | accepted; item 2 superseded by [0138](0138-drop-the-declared-verify-skip.md) |
 | [0138](0138-drop-the-declared-verify-skip.md) | Drop the declared-verify skip | accepted |
 | [0139](0139-read-approved-action-buildx-and-buildkit-pins-from-one-file.md) | Read approved action, Buildx and BuildKit pins from one file | accepted |
+| [0140](0140-let-the-update-bot-move-every-copy-of-a-pin.md) | Let the update bot move every copy of a pin | accepted |

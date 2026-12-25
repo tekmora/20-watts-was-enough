@@ -94,7 +94,7 @@ import {
   validateReleaseBuilderWorkflowObject,
   validateReleaseCallerWorkflowObject,
   validateReleaseWorkflowObject,
-  validateRenovateConfigObject,
+  validateRenovateConfigObject as validateRenovateConfigWithActions,
   validateRetiredHostingPaths,
   validateResearchLanePythonWorkflowObject,
   validateRepositoryPolicy,
@@ -110,6 +110,7 @@ import {
   validateUnpinnedImageSourceLabels,
   validateWorkstationShardScriptsObject,
   validateWorkflowObject,
+  validateUncachedGoJobs,
   validateWorkflowTree,
 } from "./validate-engineering-policy.mjs";
 
@@ -1777,18 +1778,17 @@ test("the npm runtime lock binds the exact reviewed registry archive", () => {
 
 test("Go workflows use tooling/go.mod and the Go CodeQL lane", () => {
   const valid = workflow("codeql");
-  assert.deepEqual(validateGoRuntimeWorkflowObject(valid, "analyze-go"), []);
   assert.deepEqual(validateGoCodeQlWorkflowObject(valid), []);
 
   const tampered = structuredClone(valid);
   delete tampered.jobs["analyze-go"].steps.find(
     (step) => step.uses?.startsWith("actions/setup-go@"),
-  ).with["cache-dependency-path"];
+  ).with.cache;
   tampered.jobs["analyze-go"].steps.find(
     (step) => step.uses?.startsWith("github/codeql-action/init@"),
   ).with.languages = "javascript-typescript";
   assert.deepEqual(validateGoCodeQlWorkflowObject(tampered), [
-    ".github/workflows/codeql.yml: job analyze-go must use Go 1.27.5 from tooling/go.mod with tooling/go.sum caching",
+    ".github/workflows/codeql.yml: job analyze-go must use Go from tooling/go.mod without a shared cache",
     ".github/workflows/codeql.yml: analyze-go must initialize CodeQL autobuild for Go",
     ".github/workflows/codeql.yml: Go CodeQL must keep its exact fail-closed initialization and analysis boundary",
   ]);
@@ -3408,12 +3408,50 @@ test("Go renderer and CI owners retain their path-derived pull-request labels", 
   ]) assert.deepEqual(labelsFor(file), [], file);
 });
 
+test("the Trivy job writes no Go cache and the planner and Go analysis restore none", () => {
+  for (const [name, jobName] of [["ci", "impact-plan"], ["ci", "container-smoke"], ["codeql", "analyze-go"]]) {
+    const relativePath = `.github/workflows/${name}.yml`;
+    const valid = workflow(name);
+    assert.deepEqual(validateUncachedGoJobs(valid, relativePath), []);
+    const setupIn = (planted) => planted.jobs[jobName].steps.find((step) => step.uses?.startsWith("actions/setup-go@"));
+    const shared = {
+      "the default cache": (planted) => { delete setupIn(planted).with.cache; },
+      "a cache switched on": (planted) => { setupIn(planted).with.cache = true; },
+      "a cache key beside the switch": (planted) => { setupIn(planted).with["cache-dependency-path"] = "tooling/go.sum"; },
+      "a second setup": (planted) => { planted.jobs[jobName].steps.push({ uses: "Actions/Setup-Go@v7" }); },
+      "a cache action": (planted) => { planted.jobs[jobName].steps.push({ uses: "actions/cache/save@v6" }); },
+      "no setup": (planted) => { planted.jobs[jobName].steps = []; },
+      "no job": (planted) => { delete planted.jobs[jobName]; },
+    };
+    for (const [change, plant] of Object.entries(shared)) {
+      const planted = structuredClone(valid);
+      plant(planted);
+      assert.deepEqual(validateUncachedGoJobs(planted, relativePath), [
+        `${relativePath}: job ${jobName} must use Go from tooling/go.mod without a shared cache`,
+      ], change);
+    }
+  }
+  assert.deepEqual(validateUncachedGoJobs({}, ".github/workflows/soak.yml"), []);
+});
+
+test("the pull-request labeler builds without a cache", () => {
+  const valid = workflow("labeler");
+  // setup-go restores a cache by default, and other jobs of the pull request can write that cache.
+  for (const cacheInputs of [{}, { cache: true }, { "cache-dependency-path": "tooling/go.sum" }]) {
+    const sharedCache = structuredClone(valid);
+    sharedCache.jobs.label.steps.find(
+      (step) => step.uses?.startsWith("actions/setup-go@"),
+    ).with = { "go-version-file": "tooling/go.mod", ...cacheInputs };
+    assert.match(validatePullRequestMetadataWorkflowObject(sharedCache).join("\n"), /build without a cache/u);
+  }
+});
+
 test("pull-request metadata uses only trusted main and explicit bounded authority", () => {
   const relativePath = ".github/workflows/labeler.yml";
   const valid = workflow("labeler");
   const triggerFinding = `${relativePath}: pull_request types for metadata must be opened, edited, synchronize, reopened, closed, and ready_for_review`;
   const permissionFinding = `${relativePath}: pull-request metadata needs only contents:read, issues:write, and pull-requests:write at job scope`;
-  const stepsFinding = `${relativePath}: pull-request metadata must skip path labeling on close, check out only trusted main, and run the exact bounded Go projection and lifecycle cleanup`;
+  const stepsFinding = `${relativePath}: pull-request metadata must skip path labeling on close, check out only trusted main, build without a cache, and run the exact bounded Go projection and lifecycle cleanup`;
   const boundaryFinding = `${relativePath}: pull-request metadata must keep its bounded hosted runner and maximum per-pull-request pending queue`;
   assert.deepEqual(validatePullRequestMetadataWorkflowObject(valid), []);
 
@@ -4742,6 +4780,9 @@ test("release pins the SBOM generator for every published container", () => {
   }
 });
 
+// pin-lockstep.test.mjs plants the cases that need the approved actions.
+const validateRenovateConfigObject = (config) => validateRenovateConfigWithActions(config, { actionNames: [] });
+
 test("the update bot leaves the CLRS generator folder alone and keeps the preset ignore list", () => {
   const config = JSON.parse(readFileSync(new URL("../renovate.json", import.meta.url), "utf8"));
   assert.deepEqual(validateRenovateConfigObject(config), []);
@@ -4764,10 +4805,10 @@ test("the update bot leaves the CLRS generator folder alone and keeps the preset
     "renovate.json: timezone must be Europe/Berlin",
   ]);
   assert.deepEqual(
-    validateRenovateConfigObject({ ...config, packageRules: [{ automerge: true }] }),
+    validateRenovateConfigObject({ ...config, packageRules: [...config.packageRules, { automerge: true }] }),
     ["renovate.json: automerge stays disabled until required CI and repository rules are verified"],
   );
-  assert.equal(validateRenovateConfigObject(null).length, 12);
+  assert.equal(validateRenovateConfigObject(null).length, 17);
 });
 
 test("the update bot updates lock files with the pinned Node and npm", () => {
@@ -4817,24 +4858,24 @@ test("no update group of the bot carries a workflow tool version", () => {
   for (const [caseIndex, change] of refused.entries()) {
     assert.deepEqual(validateRenovateConfigObject(withGroupRule(change)), [finding(groupIndex)], `case ${caseIndex}`);
   }
-  const appended = (rule) => ({ ...config, packageRules: [...config.packageRules, rule] });
-  const last = config.packageRules.length;
+  // In front of the rules that take Buildx and the runtimes out of every group.
+  const inserted = (rule) => ({ ...config, packageRules: config.packageRules.toSpliced(1, 0, rule) });
   for (const matchManagers of [
     undefined, [], "npm", ["github-actions"], ["npm", "github-actions"], ["/.*/"], ["!npm"], ["*"],
     ["custom.regex"], [7],
   ]) {
     assert.deepEqual(
-      validateRenovateConfigObject(appended({ matchManagers, groupName: "planted group" })),
-      [finding(last)],
+      validateRenovateConfigObject(inserted({ matchManagers, groupName: "planted group" })),
+      [finding(1)],
       JSON.stringify(matchManagers),
     );
   }
-  assert.deepEqual(validateRenovateConfigObject(appended({ matchManagers: ["npm"], groupName: "npm tools" })), []);
+  assert.deepEqual(validateRenovateConfigObject(inserted({ matchManagers: ["npm"], groupName: "npm tools" })), []);
   assert.deepEqual(
-    validateRenovateConfigObject(appended({ matchPackageNames: ["*"], matchDepTypes: ["action", "!uses-with"], groupName: "wide" })),
+    validateRenovateConfigObject(inserted({ matchPackageNames: ["*"], matchDepTypes: ["action", "!uses-with"], groupName: "wide" })),
     [],
   );
-  assert.deepEqual(validateRenovateConfigObject(appended({ matchManagers: ["github-actions"], groupName: null })), []);
+  assert.deepEqual(validateRenovateConfigObject(inserted({ matchManagers: ["github-actions"], groupName: null })), []);
   assert.deepEqual(validateRenovateConfigObject({ ...config, groupName: "everything" }), [
     "renovate.json: groupName outside packageRules would group workflow tool versions with every other update",
   ]);
