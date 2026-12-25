@@ -3685,6 +3685,9 @@ test("a required check cannot be filtered or skipped on merge groups", () => {
     (candidate) => { candidate.jobs["analyze-go"].defaults = { run: { shell } }; },
     (candidate) => { candidate.jobs["analyze-go"].container = "example"; },
     (candidate) => { candidate.jobs["analyze-go"].steps.at(-1).shell = shell; },
+    (candidate) => { candidate.env = { BASH_ENV: "pass.sh" }; },
+    (candidate) => { candidate.jobs["analyze-go"].env = { BASH_ENV: "pass.sh" }; },
+    (candidate) => { candidate.jobs["analyze-go"].steps.at(-1).env = { BASH_ENV: "pass.sh" }; },
   ]) {
     assert.deepEqual(findingsAfter(mutate), [
       `codeql.yml: required check ${check} must not replace the shell or run in a container`,
@@ -3716,11 +3719,17 @@ test("a required check needs exactly one job with its name", () => {
   twin.jobs["pr-title-merge-group"].name = "${{ format('PR {0}', 'title') }}";
   assert.deepEqual(validateRequiredCheckMergeGroups(new Map([["pr-title.yml", twin]]), ["PR title"]), finding(2));
 
-  const computed = structuredClone(source);
-  computed.jobs["pr-title"].name = "PR ti${{ 'tle-disabled' }}";
-  assert.deepEqual(validateRequiredCheckMergeGroups(new Map([["pr-title.yml", computed]]), ["PR title"]), [
-    "pr-title.yml: required check PR title needs a literal job name, not a computed one",
-  ]);
+  for (const change of [
+    { name: "PR ti${{ 'tle-disabled' }}" },
+    { strategy: { matrix: { part: [1] } } },
+    { uses: "./.github/workflows/other.yml" },
+  ]) {
+    const renamed = structuredClone(source);
+    Object.assign(renamed.jobs["pr-title"], change);
+    assert.deepEqual(validateRequiredCheckMergeGroups(new Map([["pr-title.yml", renamed]]), ["PR title"]), [
+      "pr-title.yml: required check PR title needs a literal job name, no matrix and no called workflow",
+    ]);
+  }
 });
 
 test("merge groups cannot skip the title check on a pull request", () => {

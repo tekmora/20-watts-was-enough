@@ -431,8 +431,10 @@ function jobNameCanBe(name, check) {
 }
 
 // A replaced shell or container can report success without running the script.
-function jobKeepsHostedShell(job) {
-  return job?.defaults === undefined && job?.container === undefined
+// Bash runs the file that BASH_ENV names before the script.
+function jobKeepsHostedShell(workflow, job) {
+  return workflow.defaults === undefined && job?.defaults === undefined && job?.container === undefined
+    && [workflow, job, ...(job?.steps ?? [])].every((level) => level?.env?.BASH_ENV === undefined)
     && (job?.steps ?? []).every((step) => [undefined, "bash"].includes(step?.shell));
 }
 
@@ -456,8 +458,9 @@ export function validateRequiredCheckMergeGroups(workflows, requiredChecks) {
       continue;
     }
     const [{ relativePath, workflow, job }] = carriers;
-    if (job.name !== check) {
-      findings.push(`${relativePath}: required check ${check} needs a literal job name, not a computed one`);
+    // GitHub adds the matrix values or the called job to the reported name.
+    if (job.name !== check || job.strategy !== undefined || job.uses !== undefined) {
+      findings.push(`${relativePath}: required check ${check} needs a literal job name, no matrix and no called workflow`);
     }
     const trigger = workflow.on?.merge_group;
     // A bare `merge_group:` parses to null and covers every merge group.
@@ -472,7 +475,7 @@ export function validateRequiredCheckMergeGroups(workflows, requiredChecks) {
     if (![job, ...(job.steps ?? [])].every(continueOnErrorIsDisabled)) {
       findings.push(`${relativePath}: required check ${check} must not continue on error`);
     }
-    if (workflow.defaults !== undefined || !jobKeepsHostedShell(job)) {
+    if (!jobKeepsHostedShell(workflow, job)) {
       findings.push(`${relativePath}: required check ${check} must not replace the shell or run in a container`);
     }
   }

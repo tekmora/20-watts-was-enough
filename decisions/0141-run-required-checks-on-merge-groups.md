@@ -35,10 +35,12 @@ engine-written workflows already had the trigger. `ci.yml`, `codeql.yml`,
    and a `merge_group` trigger that is bare or names exactly `main` and
    `checks_requested`. The job may have a condition or need another job only
    when it runs with `if: always()`, because either one can skip it. It may
-   not replace its shell, use a container or continue on error, because each
-   can report success without a passing script. A computed job name counts as
-   a second match and is refused for the only one. The two engine-written
-   workflows must fail on a draft in their first step and run every other step.
+   not replace its shell, set `BASH_ENV`, use a container or continue on
+   error, because each can report success without a passing script. A computed
+   job name counts as a second match and is refused for the only one, as are a
+   matrix and a called workflow: both change the reported name. The two
+   engine-written workflows must fail on a draft in their first step and run
+   every other step.
 5. The engine-written `praetor-api.yml` reads only the pull-request base. On a
    merge group it falls back to the newest release tag. The CI job
    `merge-group-api` runs the same gate against `merge_group.base_sha`, and
