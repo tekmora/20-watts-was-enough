@@ -2294,6 +2294,7 @@ function validateCiMergeGroupApiJob(jobs, relativePath, findings) {
       String(checkout?.uses ?? "").startsWith("actions/checkout@"),
       checkout?.with?.["fetch-depth"] === 0,
       checkout?.with?.["persist-credentials"] === false,
+      Object.keys(checkout?.with ?? {}).length === 2,
       String(go?.uses ?? "").startsWith("actions/setup-go@"),
       gate?.env?.BASE_SHA === "${{ github.event.merge_group.base_sha }}",
       gate?.["working-directory"] === undefined && gate?.shell === undefined,
