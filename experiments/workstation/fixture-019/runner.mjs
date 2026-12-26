@@ -291,16 +291,22 @@ function acquirePublicationLock(lockDir, timeoutMs) {
   );
 }
 
-// publishUnlessReplaced publishes staging under the publication lock and returns true. It
-// returns false when venvDir is no longer the entry named by identityBefore: another process
-// then published a venv it had checked against its own lock file, and running workers may
-// already use it. Callers still check the runtime against python-environment.lock.json.
-function publishUnlessReplaced(staging, venvDir, identityBefore, lockTimeoutMs) {
+// publishUnlessUsable publishes staging under the publication lock and returns true. It
+// returns false when isUsable accepts the venv at venvDir, which running workers may already
+// use: another process published it, or its first check failed for a passing reason. A venv
+// that isUsable refuses is replaced only while it is still the entry named by identityBefore.
+// Another process published any other entry, so that one stays in place and the call throws.
+function publishUnlessUsable(staging, venvDir, identityBefore, lockTimeoutMs, isUsable) {
   const lockDir = `${venvDir}.lock`;
   acquirePublicationLock(lockDir, lockTimeoutMs);
   try {
+    if (isUsable()) return false;
     const current = venvIdentity(venvDir);
-    if (current !== null && current !== identityBefore) return false;
+    if (current !== null && current !== identityBefore) {
+      throw new Error(
+        `Fixture 019 venv ${venvDir} was published by another process and failed the locked runtime check.`,
+      );
+    }
     publishStagedVenv(staging, venvDir);
     return true;
   } finally {
@@ -395,8 +401,8 @@ function buildStagedVenv(baseCommand, staging, lock, environment, { venvTimeoutM
 // and version, builds and validates in staging under optional positive-integer millisecond
 // bounds (60 s venv and 120 s pip install by default, killing the step's process group on
 // timeout or signal), and publishes under a lock it waits for at most lockTimeoutMs (30 s by
-// default), keeping a venv that another process published meanwhile. Intended for test setup, not the runner CLI
-// execution path.
+// default), keeping a venv that passes a second check there and refusing one that another
+// process published and that fails it. Intended for test setup, not the runner CLI execution path.
 export function provisionFixture019Python(
   environment = process.env,
   { venvTimeoutMs = 60000, installTimeoutMs = 120000, lockTimeoutMs = 30000 } = {},
@@ -412,7 +418,8 @@ export function provisionFixture019Python(
   const venvBin = path.join(venvDir, "bin", "python");
   // Read before the check: a venv published after this line must count as another one.
   const identityBefore = venvIdentity(venvDir);
-  if (isValidVenv(cacheRoot, venvDir, venvBin, lock, environment)) return venvBin;
+  const isUsable = () => isValidVenv(cacheRoot, venvDir, venvBin, lock, environment);
+  if (isUsable()) return venvBin;
   const versioned = versionedPythonName(lock.python_version);
   if (matchesLockedRuntime(versioned, lock, environment)) return versioned;
   const baseCommand = selectBaseInterpreter(versioned, lock, environment);
@@ -425,7 +432,7 @@ export function provisionFixture019Python(
   let published = false;
   try {
     buildStagedVenv(baseCommand, staging, lock, environment, { venvTimeoutMs, installTimeoutMs });
-    published = publishUnlessReplaced(staging, venvDir, identityBefore, lockTimeoutMs);
+    published = publishUnlessUsable(staging, venvDir, identityBefore, lockTimeoutMs, isUsable);
   } finally {
     if (!published) rmSync(staging, { recursive: true, force: true });
   }

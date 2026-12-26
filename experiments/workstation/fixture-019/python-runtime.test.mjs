@@ -19,6 +19,8 @@ import {
   provisionFixture019Python,
 } from "./runner.mjs";
 import {
+  killIfAlive,
+  killProcessTree,
   processHasExited,
   processPsState,
   verifiedFixture019Python,
@@ -202,6 +204,12 @@ async function writeBaseProvisionStub(root, pathDir, name, { baseVersion, staged
   return stub;
 }
 
+// resolveSystemBin returns the absolute path of a system command, for stubs that run under
+// an isolated PATH.
+function resolveSystemBin(name) {
+  return execFileSync("sh", ["-c", `command -v ${name}`], { encoding: "utf8", timeout: 5_000 }).trim();
+}
+
 // writeHungVenvBaseStub writes a base interpreter stub on pathDir that passes the stdlib
 // base probe and, on `-m venv <staging>`, creates staging, starts a background `sleep 30`
 // grandchild recorded at pidFile, and sleeps 30 s itself.
@@ -229,16 +237,6 @@ async function writeHungVenvBaseStub(pathDir, name, { baseVersion, pidFile, slee
   await writeFile(stub, script);
   await chmod(stub, 0o755);
   return stub;
-}
-
-// killIfAlive sends SIGKILL to pid when pid is an integer above 1, ignoring ESRCH.
-function killIfAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 1) return;
-  try {
-    process.kill(pid, "SIGKILL");
-  } catch (error) {
-    if (error?.code !== "ESRCH") throw error;
-  }
 }
 
 async function killRecordedGrandchild(pidFile) {
@@ -489,7 +487,7 @@ test("a cached venv is refused when venvDir or cache root is a symbolic link to 
 
 test("fixture019PythonCommand kills a SIGTERM-ignoring cached venv stub within 15 seconds", { ...posixStubOnly, timeout: 15_000 }, async () => {
   const lock = await readLock();
-  const sleepBin = execFileSync("sh", ["-c", "command -v sleep"], { encoding: "utf8", timeout: 5_000 }).trim();
+  const sleepBin = resolveSystemBin("sleep");
   await withIsolatedEnvironment(async ({ xdgDir, pathDir }) => {
     const binDir = path.join(xdgDir, "fixture-019-python", `venv-${lock.python_version}`, "bin");
     await mkdir(binDir, { recursive: true });
@@ -603,8 +601,8 @@ test("test-helpers does not provision at import or when TWENTYW_FIXTURE_019_PYTH
 test("a timed-out venv step kills the step's process group and leaves no staging", { ...posixStubOnly, timeout: 15_000 }, async () => {
   const lock = await readLock();
   const versioned = versionedName(lock);
-  const sleepBin = execFileSync("sh", ["-c", "command -v sleep"], { encoding: "utf8", timeout: 5_000 }).trim();
-  const mkdirBin = execFileSync("sh", ["-c", "command -v mkdir"], { encoding: "utf8", timeout: 5_000 }).trim();
+  const sleepBin = resolveSystemBin("sleep");
+  const mkdirBin = resolveSystemBin("mkdir");
   await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
     const pidFile = path.join(root, "grandchild.pid");
     await writeHungVenvBaseStub(pathDir, versioned, {
@@ -666,7 +664,7 @@ test("provisionFixture019Python rejects non-positive or non-integer timeout boun
 test("a failed venv publication restores the previous venv and leaves no staging or old directory", posixStubOnly, async () => {
   const lock = await readLock();
   const versioned = versionedName(lock);
-  const rmBin = execFileSync("sh", ["-c", "command -v rm"], { encoding: "utf8", timeout: 5_000 }).trim();
+  const rmBin = resolveSystemBin("rm");
   await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
     const cacheRoot = path.join(xdgDir, "fixture-019-python");
     const venvDir = path.join(cacheRoot, `venv-${lock.python_version}`);
@@ -738,9 +736,13 @@ async function writePublicationBarrier(root) {
   return barrierPath;
 }
 
+const childOutputLimitBytes = 64 * 1024;
+
 // provisionInChild runs provisionFixture019Python in its own Node process behind the barrier
-// and resolves to its exit code, printed interpreter path and error output.
-async function provisionInChild(barrierPath, environment, self, peer) {
+// and resolves to its exit code, printed interpreter path and error output. The process and
+// all its descendants are killed, and have exited before the call resolves, when signal
+// aborts, after 25 s, or when one output stream passes childOutputLimitBytes.
+async function provisionInChild(barrierPath, environment, self, peer, signal) {
   const runnerUrl = pathToFileURL(path.join(fixtureRoot, "runner.mjs")).href;
   const child = spawn(process.execPath, [
     "--import", pathToFileURL(barrierPath).href, "--input-type=module", "--eval",
@@ -749,18 +751,72 @@ async function provisionInChild(barrierPath, environment, self, peer) {
   ], {
     env: { ...process.env, BARRIER_DIR: path.dirname(barrierPath), BARRIER_SELF: self, BARRIER_PEER: peer },
     stdio: ["ignore", "pipe", "pipe"],
-    timeout: 25_000,
-    killSignal: "SIGKILL",
   });
+  const closed = once(child, "close");
+  let killed = [];
+  const stop = () => { if (killed.length === 0) killed = killProcessTree(child.pid); };
+  const limit = AbortSignal.any([signal, AbortSignal.timeout(25_000)]);
+  limit.addEventListener("abort", stop, { once: true });
   const output = { stdout: "", stderr: "" };
-  child.stdout.on("data", (chunk) => { output.stdout += chunk; });
-  child.stderr.on("data", (chunk) => { output.stderr += chunk; });
-  const [code] = await once(child, "close");
+  for (const name of ["stdout", "stderr"]) {
+    child[name].on("data", (chunk) => {
+      if (Buffer.byteLength(output[name]) + chunk.length > childOutputLimitBytes) stop();
+      else output[name] += chunk;
+    });
+  }
+  const [code] = await closed;
+  limit.removeEventListener("abort", stop);
+  await Promise.all(killed.map(waitForProcessExit));
   return { code, ...output };
 }
 
+test("cancelling a provisioning child also ends the step it started", { ...posixStubOnly, timeout: 30_000 }, async (t) => {
+  const lock = await readLock();
+  await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
+    const pidFile = path.join(root, "grandchild.pid");
+    await writeHungVenvBaseStub(pathDir, versionedName(lock), {
+      baseVersion: lock.python_version, pidFile, sleepBin: resolveSystemBin("sleep"), mkdirBin: resolveSystemBin("mkdir"),
+    });
+    const cancel = new AbortController();
+    const environment = { XDG_CACHE_HOME: xdgDir, PATH: pathDir };
+    const barrierPath = await writePublicationBarrier(root);
+    const result = provisionInChild(barrierPath, environment, "a", "b", AbortSignal.any([t.signal, cancel.signal]));
+    try {
+      let recorded = "";
+      for (let step = 0; step < 400 && !recorded.endsWith("\n"); step += 1) {
+        await delay(50);
+        recorded = await readFile(pidFile, "utf8").catch(() => "");
+      }
+      const grandchild = Number(recorded);
+      assert.ok(grandchild > 1, `no grandchild pid: ${recorded}`);
+      assert.equal(processHasExited(grandchild), false);
+      cancel.abort();
+      assert.equal((await result).code, null);
+      assert.equal(processHasExited(grandchild), true);
+    } finally {
+      cancel.abort();
+      await result;
+      await killRecordedGrandchild(pidFile);
+    }
+  });
+});
+
+test("a provisioning child that prints too much is stopped", { ...posixStubOnly, timeout: 30_000 }, async (t) => {
+  await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
+    const noisyPath = path.join(root, "noisy.mjs");
+    await writeFile(noisyPath, [
+      `process.stderr.write("x".repeat(${childOutputLimitBytes + 1}));`,
+      "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10_000);",
+      "",
+    ].join("\n"));
+    const result = await provisionInChild(noisyPath, { XDG_CACHE_HOME: xdgDir, PATH: pathDir }, "a", "b", t.signal);
+    assert.equal(result.code, null);
+    assert.ok(Buffer.byteLength(result.stderr) <= childOutputLimitBytes);
+  });
+});
+
 for (const [cacheState, staleNumpy] of [["an empty", null], ["an outdated", "0.0.0"]]) {
-  test(`two processes that publish at once into ${cacheState} cache share one venv`, { ...posixStubOnly, timeout: 30_000 }, async () => {
+  test(`two processes that publish at once into ${cacheState} cache share one venv`, { ...posixStubOnly, timeout: 30_000 }, async (t) => {
     const lock = await readLock();
     await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
       const cacheRoot = path.join(xdgDir, "fixture-019-python");
@@ -775,8 +831,8 @@ for (const [cacheState, staleNumpy] of [["an empty", null], ["an outdated", "0.0
       const barrierPath = await writePublicationBarrier(root);
       const environment = { XDG_CACHE_HOME: xdgDir, PATH: pathDir };
       const results = await Promise.all([
-        provisionInChild(barrierPath, environment, "a", "b"),
-        provisionInChild(barrierPath, environment, "b", "a"),
+        provisionInChild(barrierPath, environment, "a", "b", t.signal),
+        provisionInChild(barrierPath, environment, "b", "a", t.signal),
       ]);
       assert.deepEqual(results, [
         { code: 0, stdout: venvBin, stderr: "" },
@@ -814,6 +870,47 @@ test("a venv published while the outdated one is being checked is kept", posixSt
   });
 });
 
+test("a cached venv that fails only its first check is kept", posixStubOnly, async () => {
+  const lock = await readLock();
+  await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
+    await writeBaseProvisionStub(root, pathDir, versionedName(lock), {
+      baseVersion: lock.python_version,
+      stagedRecord: lockedRecord(lock),
+    });
+    const venvBin = await writeCachedVenvStub(xdgDir, lock.python_version, lockedRecord(lock));
+    const checked = path.join(root, "checked");
+    const answer = (await readFile(venvBin, "utf8")).replace("#!/bin/sh\n", "");
+    await writeFile(venvBin, `#!/bin/sh\nif [ ! -e "${checked}" ]; then : > "${checked}"; exit 1; fi\n${answer}`);
+    assert.equal(provisionFixture019Python({ XDG_CACHE_HOME: xdgDir, PATH: pathDir }), venvBin);
+    assert.match(await readFile(venvBin, "utf8"), /checked/u);
+    assert.deepEqual(await readdir(path.join(xdgDir, "fixture-019-python")), [`venv-${lock.python_version}`]);
+  });
+});
+
+test("a venv that another process published for another lock is refused and left in place", posixStubOnly, async () => {
+  const lock = await readLock();
+  await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
+    const cacheRoot = path.join(xdgDir, "fixture-019-python");
+    const venvDir = path.join(cacheRoot, `venv-${lock.python_version}`);
+    const otherVenv = path.join(root, "other");
+    await writeBaseProvisionStub(root, pathDir, versionedName(lock), {
+      baseVersion: lock.python_version,
+      stagedRecord: lockedRecord(lock),
+    });
+    await mkdir(path.join(otherVenv, "bin"), { recursive: true });
+    await writeWorkerStub(path.join(otherVenv, "bin", "python"), { ...lockedRecord(lock), numpy_version: "0.0.0" });
+    const outdatedBin = await writeCachedVenvStub(xdgDir, lock.python_version, lockedRecord(lock));
+    const swap = `const fs = require("node:fs"); fs.renameSync("${venvDir}", "${root}/outdated"); fs.renameSync("${otherVenv}", "${venvDir}");`;
+    await writeFile(outdatedBin, `#!/bin/sh\n"${process.execPath}" -e '${swap}'\nexit 1\n`);
+    assert.throws(
+      () => provisionFixture019Python({ XDG_CACHE_HOME: xdgDir, PATH: pathDir }),
+      (error) => error.message.includes(venvDir) && error.message.includes("published by another process"),
+    );
+    assert.match(await readFile(outdatedBin, "utf8"), /0\.0\.0/u);
+    assert.deepEqual(await readdir(cacheRoot), [`venv-${lock.python_version}`]);
+  });
+});
+
 test("a cache path that cannot be read does not hide a matching interpreter on PATH", posixStubOnly, async () => {
   const lock = await readLock();
   await withIsolatedEnvironment(async ({ xdgDir, pathDir }) => {
@@ -843,7 +940,7 @@ test("a publication lock that stays held is named after the bound and left in pl
 });
 
 test("processHasExited treats an unreaped zombie as exited and a live process as running", { ...posixStubOnly, timeout: 15_000 }, async () => {
-  const shBin = execFileSync("sh", ["-c", "command -v sh"], { encoding: "utf8", timeout: 5_000 }).trim();
+  const shBin = resolveSystemBin("sh");
   const parent = spawn(shBin, ["-c", "sleep 0 & echo $!; exec sleep 10"], {
     stdio: ["ignore", "pipe", "ignore"],
     windowsHide: true,

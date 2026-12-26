@@ -145,6 +145,32 @@ export function processHasExited(pid) {
   return state === null || state.startsWith("Z");
 }
 
+// killIfAlive sends SIGKILL to pid when pid is an integer above 1, ignoring ESRCH.
+export function killIfAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 1) return;
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch (error) {
+    if (error?.code !== "ESRCH") throw error;
+  }
+}
+
+// killProcessTree stops pid so that it starts nothing more, sends SIGKILL to it and to every
+// descendant ps lists, also in other process groups, and returns their pids. POSIX only.
+export function killProcessTree(pid) {
+  assert.ok(Number.isInteger(pid) && pid > 1, `invalid pid: ${pid}`);
+  const tree = [pid];
+  try {
+    process.kill(pid, "SIGSTOP");
+    const listing = execFileSync("ps", ["-A", "-o", "pid=", "-o", "ppid="], { encoding: "utf8", timeout: 5_000 });
+    const rows = listing.trim().split("\n").map((line) => line.trim().split(/\s+/u).map(Number));
+    for (const parent of tree) tree.push(...rows.filter(([, ppid]) => ppid === parent).map(([child]) => child));
+  } finally {
+    tree.forEach(killIfAlive);
+  }
+  return tree;
+}
+
 // waitForProcessExit polls up to 2 s in 50 ms steps until pid is gone (ESRCH) or an
 // unreaped zombie.
 export async function waitForProcessExit(pid) {

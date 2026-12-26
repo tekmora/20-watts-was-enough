@@ -17,7 +17,7 @@
    - `test:workstation:fixture-019:shard-2`: `t01-runner.test.mjs`, `t01-contract.test.mjs`, `t01-estimators.test.mjs`, `t01-generator.test.mjs`, `analysis.test.mjs`, `evaluator-agreement.test.mjs`, `promotion-evidence.test.mjs`, `scoring.test.mjs` and `simulator-boundaries.test.mjs`.
 3. Register `experiments/workstation/fixture-019/python-runtime.test.mjs` in `tests` and `full_tests` of `experiments/workstation/manifests/fixture-019.json`, and extend shard policy in `scripts/validate-engineering-policy.mjs` to Fixture 019 (twelve allowlisted shard scripts, exact inventories and manifest coverage).
 4. Condition the two locked Python and NumPy steps in `workstation-artifacts` (`.github/workflows/ci.yml`) on `contains(format(' {0}', matrix.scripts), ' test:workstation:fixture-019:shard-')`, so the scientific runtime follows both Fixture 019 shards and leaves `short-fixtures`.
-5. Keep a cached Python environment that the other shard published first. Without `TWENTYW_FIXTURE_019_PYTHON`, with an empty cache and without a matching interpreter on `PATH`, both shards build it at the same time. One lock, waited for at most 30 seconds, covers the publication, and a shard that finds a newly published environment under the lock keeps it.
+5. Keep a cached Python environment that the other shard published first. Without `TWENTYW_FIXTURE_019_PYTHON`, with an empty cache and without a matching interpreter on `PATH`, both shards build it at the same time. One lock, waited for at most 30 seconds, covers the publication. Under the lock a shard checks the cached environment again: it keeps one that passes, and it stops with an error, without replacing it, when another process published one that fails.
 6. Remove or weaken no Fixture 019 test, and change no seed, timeout, concurrency cap, memory limit per job or `NO_RESULT` boundary. The policy and Go tests that count or list jobs follow the new jobs, and one Fixture 019 test stub gains an option for a new test. In two runs on two build machines, on earlier revisions of this change, the shards ran one after the other with the Python environment already installed. They took 212 and 204 seconds in the first run and 320 and 301 seconds in the second. In the first hosted run of this change the whole jobs took 146 and 152 seconds, and `short-fixtures` took 123 seconds.
 
 ## Consequences
@@ -26,6 +26,7 @@
 - Both shards start near the head of the matrix and of the local runner queue, and any missing, extra or unsharded Fixture 019 test fails deterministic policy and Go inventory checks.
 - Locally the two shards may use twice the memory of the old single job, because each has the same limit of its own.
 - A process killed during the short publication step leaves the lock directory behind. The next process that has to publish then stops after 30 seconds with an error that names the directory to remove. A valid cached environment is still used without the lock.
+- Each check of an environment ends after 5 seconds. If a valid cached environment that no other process replaced misses that limit in both checks, it is still replaced while another shard may use it.
 - The hosted times come from one run, so their spread is unknown. No scientific or benchmark result follows from this scheduling change.
 
 ## Supersession
