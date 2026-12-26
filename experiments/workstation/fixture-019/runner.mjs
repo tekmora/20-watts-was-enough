@@ -16,7 +16,7 @@ import {
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn, spawnSync } from "node:child_process";
-import { lstatSync, mkdirSync, readFileSync, renameSync, rmdirSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { homedir } from "node:os";
 import { performance } from "node:perf_hooks";
@@ -304,13 +304,15 @@ function publishUnlessUsable(staging, venvDir, identityBefore, lockTimeoutMs, is
     const current = venvIdentity(venvDir);
     if (current !== null && current !== identityBefore) {
       throw new Error(
-        `Fixture 019 venv ${venvDir} was published by another process and failed the locked runtime check.`,
+        `Fixture 019 venv ${venvDir} was published by another process and failed the locked runtime check. `
+        + "If the check only ran out of time, run the command again.",
       );
     }
     publishStagedVenv(staging, venvDir);
     return true;
   } finally {
-    rmdirSync(lockDir);
+    // force: a lock directory that someone removed by hand is no publication failure.
+    rmSync(lockDir, { recursive: true, force: true });
   }
 }
 
@@ -328,7 +330,7 @@ function isKillablePid(pid) {
 
 // killProvisionProcessGroup sends SIGKILL to a POSIX child's process group,
 // ignoring ESRCH when the group already exited.
-function killProvisionProcessGroup(pid) {
+export function killProvisionProcessGroup(pid) {
   // POSIX kill(-1) signals every user process; a spawned child pid is always above 1.
   if (process.platform === "win32" || !isKillablePid(pid)) return;
   try {

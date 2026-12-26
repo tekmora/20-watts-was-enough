@@ -15,12 +15,11 @@ import {
   FIXTURE_019_PYTHON_VARIABLE,
   assertFixture019Runtime,
   fixture019PythonCommand,
+  killProvisionProcessGroup,
   prepareFixture019,
   provisionFixture019Python,
 } from "./runner.mjs";
 import {
-  killIfAlive,
-  killProcessTree,
   processHasExited,
   processPsState,
   verifiedFixture019Python,
@@ -239,17 +238,6 @@ async function writeHungVenvBaseStub(pathDir, name, { baseVersion, pidFile, slee
   return stub;
 }
 
-async function killRecordedGrandchild(pidFile) {
-  let recorded;
-  try {
-    recorded = await readFile(pidFile, "utf8");
-  } catch (error) {
-    if (error.code === "ENOENT") return;
-    throw error;
-  }
-  killIfAlive(Number(recorded.trim()));
-}
-
 // waitForZombieState polls up to 2 s in 50 ms steps until procps or BSD ps reports pid in
 // zombie state.
 async function waitForZombieState(pid) {
@@ -276,10 +264,10 @@ async function readFirstStdoutLine(child) {
   }
 }
 
-// stopChild sends SIGKILL to child (ignoring ESRCH), closes its stdout pipe, and awaits
+// stopChild sends SIGKILL to child unless it has exited, closes its stdout pipe, and awaits
 // exit or spawn error so no child process leaks.
 async function stopChild(child, completion) {
-  killIfAlive(child.pid);
+  child.kill("SIGKILL");
   child.stdout?.destroy();
   const outcome = await completion;
   if (outcome.error) throw outcome.error;
@@ -611,22 +599,18 @@ test("a timed-out venv step kills the step's process group and leaves no staging
       sleepBin,
       mkdirBin,
     });
-    try {
-      assert.throws(
-        () => provisionFixture019Python({ XDG_CACHE_HOME: xdgDir, PATH: pathDir }, { venvTimeoutMs: 2_000 }),
-        (error) => error instanceof Error && error.message.startsWith("venv creation failed"),
-      );
-      const grandchildPid = Number((await readFile(pidFile, "utf8")).trim());
-      assert.ok(Number.isInteger(grandchildPid) && grandchildPid > 1, `invalid grandchild pid: ${grandchildPid}`);
-      await waitForProcessExit(grandchildPid);
-      const cacheRoot = path.join(xdgDir, "fixture-019-python");
-      const venvDir = path.join(cacheRoot, `venv-${lock.python_version}`);
-      assert.equal(existsSync(venvDir), false);
-      const entries = existsSync(cacheRoot) ? await readdir(cacheRoot) : [];
-      assert.deepEqual(entries.filter((name) => name.includes(".staging-")), []);
-    } finally {
-      await killRecordedGrandchild(pidFile);
-    }
+    assert.throws(
+      () => provisionFixture019Python({ XDG_CACHE_HOME: xdgDir, PATH: pathDir }, { venvTimeoutMs: 2_000 }),
+      (error) => error instanceof Error && error.message.startsWith("venv creation failed"),
+    );
+    const grandchildPid = Number((await readFile(pidFile, "utf8")).trim());
+    assert.ok(Number.isInteger(grandchildPid) && grandchildPid > 1, `invalid grandchild pid: ${grandchildPid}`);
+    await waitForProcessExit(grandchildPid);
+    const cacheRoot = path.join(xdgDir, "fixture-019-python");
+    const venvDir = path.join(cacheRoot, `venv-${lock.python_version}`);
+    assert.equal(existsSync(venvDir), false);
+    const entries = existsSync(cacheRoot) ? await readdir(cacheRoot) : [];
+    assert.deepEqual(entries.filter((name) => name.includes(".staging-")), []);
   });
 });
 
@@ -706,13 +690,17 @@ test("a venv that another process published during the build is kept", posixStub
 // writePublicationBarrier writes a module for `node --import` that stops a process right before
 // it renames its staging directory to the published path, until the other process has reached
 // the same point or has found the publication lock taken. The wait ends after 10 seconds.
+// Steps stay in the process group of the process that starts them, so one signal ends all.
 async function writePublicationBarrier(root) {
   const barrierPath = path.join(root, "barrier.mjs");
   await writeFile(barrierPath, [
+    "import childProcess from 'node:child_process';",
     "import fs from 'node:fs';",
     "import { syncBuiltinESMExports } from 'node:module';",
     "const { BARRIER_DIR: dir, BARRIER_SELF: self, BARRIER_PEER: peer } = process.env;",
     "const { mkdirSync, renameSync } = fs;",
+    "const { spawnSync } = childProcess;",
+    "childProcess.spawnSync = (command, args, options) => spawnSync(command, args, { ...options, detached: false });",
     "const arrive = () => fs.writeFileSync(`${dir}/arrived-${self}`, '');",
     "fs.mkdirSync = (target, options) => {",
     "  try { return mkdirSync(target, options); } catch (error) {",
@@ -739,9 +727,10 @@ async function writePublicationBarrier(root) {
 const childOutputLimitBytes = 64 * 1024;
 
 // provisionInChild runs provisionFixture019Python in its own Node process behind the barrier
-// and resolves to its exit code, printed interpreter path and error output. The process and
-// all its descendants are killed, and have exited before the call resolves, when signal
-// aborts, after 25 s, or when one output stream passes childOutputLimitBytes.
+// and resolves to its exit code, printed interpreter path and error output. The process
+// leads its own process group, which is killed when signal aborts, after 25 s, or when one
+// output stream passes childOutputLimitBytes. The group is signalled only while its leader
+// has not been reaped, so its number cannot belong to other processes.
 async function provisionInChild(barrierPath, environment, self, peer, signal) {
   const runnerUrl = pathToFileURL(path.join(fixtureRoot, "runner.mjs")).href;
   const child = spawn(process.execPath, [
@@ -751,12 +740,15 @@ async function provisionInChild(barrierPath, environment, self, peer, signal) {
   ], {
     env: { ...process.env, BARRIER_DIR: path.dirname(barrierPath), BARRIER_SELF: self, BARRIER_PEER: peer },
     stdio: ["ignore", "pipe", "pipe"],
+    detached: true,
   });
   const closed = once(child, "close");
-  let killed = [];
-  const stop = () => { if (killed.length === 0) killed = killProcessTree(child.pid); };
+  const stop = () => {
+    if (child.exitCode === null && child.signalCode === null) killProvisionProcessGroup(child.pid);
+  };
   const limit = AbortSignal.any([signal, AbortSignal.timeout(25_000)]);
   limit.addEventListener("abort", stop, { once: true });
+  if (limit.aborted) stop();
   const output = { stdout: "", stderr: "" };
   for (const name of ["stdout", "stderr"]) {
     child[name].on("data", (chunk) => {
@@ -766,7 +758,6 @@ async function provisionInChild(barrierPath, environment, self, peer, signal) {
   }
   const [code] = await closed;
   limit.removeEventListener("abort", stop);
-  await Promise.all(killed.map(waitForProcessExit));
   return { code, ...output };
 }
 
@@ -792,12 +783,20 @@ test("cancelling a provisioning child also ends the step it started", { ...posix
       assert.equal(processHasExited(grandchild), false);
       cancel.abort();
       assert.equal((await result).code, null);
-      assert.equal(processHasExited(grandchild), true);
+      await waitForProcessExit(grandchild);
     } finally {
       cancel.abort();
       await result;
-      await killRecordedGrandchild(pidFile);
     }
+  });
+});
+
+test("a provisioning child is stopped when its signal was aborted before the start", { ...posixStubOnly, timeout: 30_000 }, async () => {
+  await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
+    const idlePath = path.join(root, "idle.mjs");
+    await writeFile(idlePath, "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10_000);\n");
+    const result = await provisionInChild(idlePath, { XDG_CACHE_HOME: xdgDir, PATH: pathDir }, "a", "b", AbortSignal.abort());
+    assert.equal(result.code, null);
   });
 });
 
@@ -870,22 +869,26 @@ test("a venv published while the outdated one is being checked is kept", posixSt
   });
 });
 
-test("a cached venv that fails only its first check is kept", posixStubOnly, async () => {
-  const lock = await readLock();
-  await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
-    await writeBaseProvisionStub(root, pathDir, versionedName(lock), {
-      baseVersion: lock.python_version,
-      stagedRecord: lockedRecord(lock),
+for (const [event, removeLock] of [["", false], [", also when its lock directory disappears", true]]) {
+  test(`a cached venv that fails only its first check is kept${event}`, posixStubOnly, async () => {
+    const lock = await readLock();
+    await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
+      await writeBaseProvisionStub(root, pathDir, versionedName(lock), {
+        baseVersion: lock.python_version,
+        stagedRecord: lockedRecord(lock),
+      });
+      const venvBin = await writeCachedVenvStub(xdgDir, lock.python_version, lockedRecord(lock));
+      const checked = path.join(root, "checked");
+      const lockDir = path.join(xdgDir, "fixture-019-python", `venv-${lock.python_version}.lock`);
+      const secondCheck = removeLock ? `"${resolveSystemBin("rmdir")}" "${lockDir}" || exit 1\n` : "";
+      const answer = (await readFile(venvBin, "utf8")).replace("#!/bin/sh\n", "");
+      await writeFile(venvBin, `#!/bin/sh\nif [ ! -e "${checked}" ]; then : > "${checked}"; exit 1; fi\n${secondCheck}${answer}`);
+      assert.equal(provisionFixture019Python({ XDG_CACHE_HOME: xdgDir, PATH: pathDir }), venvBin);
+      assert.match(await readFile(venvBin, "utf8"), /checked/u);
+      assert.deepEqual(await readdir(path.join(xdgDir, "fixture-019-python")), [`venv-${lock.python_version}`]);
     });
-    const venvBin = await writeCachedVenvStub(xdgDir, lock.python_version, lockedRecord(lock));
-    const checked = path.join(root, "checked");
-    const answer = (await readFile(venvBin, "utf8")).replace("#!/bin/sh\n", "");
-    await writeFile(venvBin, `#!/bin/sh\nif [ ! -e "${checked}" ]; then : > "${checked}"; exit 1; fi\n${answer}`);
-    assert.equal(provisionFixture019Python({ XDG_CACHE_HOME: xdgDir, PATH: pathDir }), venvBin);
-    assert.match(await readFile(venvBin, "utf8"), /checked/u);
-    assert.deepEqual(await readdir(path.join(xdgDir, "fixture-019-python")), [`venv-${lock.python_version}`]);
   });
-});
+}
 
 test("a venv that another process published for another lock is refused and left in place", posixStubOnly, async () => {
   const lock = await readLock();
