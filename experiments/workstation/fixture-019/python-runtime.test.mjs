@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { chmod, mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -645,11 +646,13 @@ test("provisionFixture019Python rejects non-positive or non-integer timeout boun
       { venvTimeoutMs: Number.NaN },
       { installTimeoutMs: Number.POSITIVE_INFINITY },
       { venvTimeoutMs: "500" },
+      { lockTimeoutMs: 0 },
+      { lockTimeoutMs: 1.5 },
     ];
     for (const options of invalidCases) {
       assert.throws(
         () => provisionFixture019Python(env, options),
-        { name: "Error", message: /^(?:venv|install)TimeoutMs must be a positive integer/u },
+        { name: "Error", message: /^(?:venv|install|lock)TimeoutMs must be a positive integer/u },
       );
     }
     assert.throws(
@@ -699,6 +702,143 @@ test("a venv that another process published during the build is kept", posixStub
     assert.equal(publishedBin, path.join(venvDir, "bin", "python"));
     assert.equal(await readFile(path.join(venvDir, "created-as.txt"), "utf8"), venvDir);
     assert.deepEqual(await readdir(cacheRoot), [`venv-${lock.python_version}`]);
+  });
+});
+
+// writePublicationBarrier writes a module for `node --import` that stops a process right before
+// it renames its staging directory to the published path, until the other process has reached
+// the same point or has found the publication lock taken. The wait ends after 10 seconds.
+async function writePublicationBarrier(root) {
+  const barrierPath = path.join(root, "barrier.mjs");
+  await writeFile(barrierPath, [
+    "import fs from 'node:fs';",
+    "import { syncBuiltinESMExports } from 'node:module';",
+    "const { BARRIER_DIR: dir, BARRIER_SELF: self, BARRIER_PEER: peer } = process.env;",
+    "const { mkdirSync, renameSync } = fs;",
+    "const arrive = () => fs.writeFileSync(`${dir}/arrived-${self}`, '');",
+    "fs.mkdirSync = (target, options) => {",
+    "  try { return mkdirSync(target, options); } catch (error) {",
+    "    if (error.code === 'EEXIST' && String(target).endsWith('.lock')) arrive();",
+    "    throw error;",
+    "  }",
+    "};",
+    "fs.renameSync = (from, to) => {",
+    "  if (String(from).includes('.staging-')) {",
+    "    arrive();",
+    "    const deadline = performance.now() + 10_000;",
+    "    while (performance.now() < deadline && !fs.existsSync(`${dir}/arrived-${peer}`)) {",
+    "      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);",
+    "    }",
+    "  }",
+    "  return renameSync(from, to);",
+    "};",
+    "syncBuiltinESMExports();",
+    "",
+  ].join("\n"));
+  return barrierPath;
+}
+
+// provisionInChild runs provisionFixture019Python in its own Node process behind the barrier
+// and resolves to its exit code, printed interpreter path and error output.
+async function provisionInChild(barrierPath, environment, self, peer) {
+  const runnerUrl = pathToFileURL(path.join(fixtureRoot, "runner.mjs")).href;
+  const child = spawn(process.execPath, [
+    "--import", pathToFileURL(barrierPath).href, "--input-type=module", "--eval",
+    `import { provisionFixture019Python } from ${JSON.stringify(runnerUrl)};`
+    + `process.stdout.write(provisionFixture019Python(${JSON.stringify(environment)}));`,
+  ], {
+    env: { ...process.env, BARRIER_DIR: path.dirname(barrierPath), BARRIER_SELF: self, BARRIER_PEER: peer },
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 25_000,
+    killSignal: "SIGKILL",
+  });
+  const output = { stdout: "", stderr: "" };
+  child.stdout.on("data", (chunk) => { output.stdout += chunk; });
+  child.stderr.on("data", (chunk) => { output.stderr += chunk; });
+  const [code] = await once(child, "close");
+  return { code, ...output };
+}
+
+for (const [cacheState, staleNumpy] of [["an empty", null], ["an outdated", "0.0.0"]]) {
+  test(`two processes that publish at once into ${cacheState} cache share one venv`, { ...posixStubOnly, timeout: 30_000 }, async () => {
+    const lock = await readLock();
+    await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
+      const cacheRoot = path.join(xdgDir, "fixture-019-python");
+      const venvBin = path.join(cacheRoot, `venv-${lock.python_version}`, "bin", "python");
+      if (staleNumpy !== null) {
+        await writeCachedVenvStub(xdgDir, lock.python_version, { ...lockedRecord(lock), numpy_version: staleNumpy });
+      }
+      await writeBaseProvisionStub(root, pathDir, versionedName(lock), {
+        baseVersion: lock.python_version,
+        stagedRecord: lockedRecord(lock),
+      });
+      const barrierPath = await writePublicationBarrier(root);
+      const environment = { XDG_CACHE_HOME: xdgDir, PATH: pathDir };
+      const results = await Promise.all([
+        provisionInChild(barrierPath, environment, "a", "b"),
+        provisionInChild(barrierPath, environment, "b", "a"),
+      ]);
+      assert.deepEqual(results, [
+        { code: 0, stdout: venvBin, stderr: "" },
+        { code: 0, stdout: venvBin, stderr: "" },
+      ]);
+      assert.equal(fixture019PythonCommand(environment), venvBin);
+      assert.deepEqual(await readdir(cacheRoot), [`venv-${lock.python_version}`]);
+    });
+  });
+}
+
+test("a venv published while the outdated one is being checked is kept", posixStubOnly, async () => {
+  const lock = await readLock();
+  await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
+    const cacheRoot = path.join(xdgDir, "fixture-019-python");
+    const venvDir = path.join(cacheRoot, `venv-${lock.python_version}`);
+    await writeBaseProvisionStub(root, pathDir, versionedName(lock), {
+      baseVersion: lock.python_version,
+      stagedRecord: lockedRecord(lock),
+    });
+    // The outdated interpreter puts another venv in its place while it answers the first check.
+    const swapPath = path.join(root, "swap.mjs");
+    await writeFile(swapPath, [
+      "import { renameSync } from 'node:fs';",
+      `renameSync(process.argv[2], ${JSON.stringify(path.join(root, "outdated"))});`,
+      "await import('./make-staged.mjs');",
+      "",
+    ].join("\n"));
+    const outdatedBin = await writeCachedVenvStub(xdgDir, lock.python_version, lockedRecord(lock));
+    await writeFile(outdatedBin, `#!/bin/sh\n"${process.execPath}" "${swapPath}" "${venvDir}"\nexit 1\n`);
+    const publishedBin = provisionFixture019Python({ XDG_CACHE_HOME: xdgDir, PATH: pathDir });
+    assert.equal(publishedBin, path.join(venvDir, "bin", "python"));
+    assert.equal(await readFile(path.join(venvDir, "created-as.txt"), "utf8"), venvDir);
+    assert.deepEqual(await readdir(cacheRoot), [`venv-${lock.python_version}`]);
+  });
+});
+
+test("a cache path that cannot be read does not hide a matching interpreter on PATH", posixStubOnly, async () => {
+  const lock = await readLock();
+  await withIsolatedEnvironment(async ({ xdgDir, pathDir }) => {
+    await mkdir(xdgDir, { recursive: true });
+    await writeFile(path.join(xdgDir, "fixture-019-python"), "a file, not a directory");
+    await writeWorkerStub(path.join(pathDir, versionedName(lock)), lockedRecord(lock));
+    assert.equal(provisionFixture019Python({ XDG_CACHE_HOME: xdgDir, PATH: pathDir }), versionedName(lock));
+  });
+});
+
+test("a publication lock that stays held is named after the bound and left in place", posixStubOnly, async () => {
+  const lock = await readLock();
+  await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
+    const cacheRoot = path.join(xdgDir, "fixture-019-python");
+    const lockName = `venv-${lock.python_version}.lock`;
+    await mkdir(path.join(cacheRoot, lockName), { recursive: true });
+    await writeBaseProvisionStub(root, pathDir, versionedName(lock), {
+      baseVersion: lock.python_version,
+      stagedRecord: lockedRecord(lock),
+    });
+    assert.throws(
+      () => provisionFixture019Python({ XDG_CACHE_HOME: xdgDir, PATH: pathDir }, { lockTimeoutMs: 100 }),
+      (error) => error.message.includes(path.join(cacheRoot, lockName)) && error.message.includes("after 100 ms"),
+    );
+    assert.deepEqual(await readdir(cacheRoot), [lockName]);
   });
 });
 

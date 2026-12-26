@@ -16,7 +16,7 @@ import {
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn, spawnSync } from "node:child_process";
-import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, renameSync, rmdirSync, rmSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { homedir } from "node:os";
 import { performance } from "node:perf_hooks";
@@ -261,6 +261,53 @@ function publishStagedVenv(staging, venvDir) {
   if (movedExisting) rmSync(oldDir, { recursive: true, force: true });
 }
 
+// venvIdentity returns the device and inode of target, or null when target cannot be read, so
+// an unusable cache does not stop the lookup of a matching interpreter on PATH.
+function venvIdentity(target) {
+  try {
+    const info = lstatSync(target, { bigint: true });
+    return `${info.dev}:${info.ino}`;
+  } catch {
+    return null;
+  }
+}
+
+// acquirePublicationLock creates lockDir, which only one process can do, and waits up to
+// timeoutMs while another process holds it. It never removes a lock it did not create.
+function acquirePublicationLock(lockDir, timeoutMs) {
+  const deadline = performance.now() + timeoutMs;
+  while (performance.now() < deadline) {
+    try {
+      mkdirSync(lockDir, { mode: 0o700 });
+      return;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+  }
+  throw new Error(
+    `Fixture 019 venv publication lock ${lockDir} was still held after ${timeoutMs} ms. `
+    + "Remove that directory if no other process is preparing the environment.",
+  );
+}
+
+// publishUnlessReplaced publishes staging under the publication lock and returns true. It
+// returns false when venvDir is no longer the entry named by identityBefore: another process
+// then published a venv it had checked against its own lock file, and running workers may
+// already use it. Callers still check the runtime against python-environment.lock.json.
+function publishUnlessReplaced(staging, venvDir, identityBefore, lockTimeoutMs) {
+  const lockDir = `${venvDir}.lock`;
+  acquirePublicationLock(lockDir, lockTimeoutMs);
+  try {
+    const current = venvIdentity(venvDir);
+    if (current !== null && current !== identityBefore) return false;
+    publishStagedVenv(staging, venvDir);
+    return true;
+  } finally {
+    rmdirSync(lockDir);
+  }
+}
+
 // assertProvisionTimeout rejects non-integer or non-positive millisecond bounds before any
 // provisioning probe or child process starts.
 function assertProvisionTimeout(name, value) {
@@ -347,20 +394,24 @@ function buildStagedVenv(baseCommand, staging, lock, environment, { venvTimeoutM
 // verifies a base interpreter (python{major}.{minor}, then python) for exact implementation
 // and version, builds and validates in staging under optional positive-integer millisecond
 // bounds (60 s venv and 120 s pip install by default, killing the step's process group on
-// timeout or signal), and publishes atomically. Intended for test setup, not the runner CLI
+// timeout or signal), and publishes under a lock it waits for at most lockTimeoutMs (30 s by
+// default), keeping a venv that another process published meanwhile. Intended for test setup, not the runner CLI
 // execution path.
 export function provisionFixture019Python(
   environment = process.env,
-  { venvTimeoutMs = 60000, installTimeoutMs = 120000 } = {},
+  { venvTimeoutMs = 60000, installTimeoutMs = 120000, lockTimeoutMs = 30000 } = {},
 ) {
   assertProvisionTimeout("venvTimeoutMs", venvTimeoutMs);
   assertProvisionTimeout("installTimeoutMs", installTimeoutMs);
+  assertProvisionTimeout("lockTimeoutMs", lockTimeoutMs);
   const configured = configuredFixture019Python(environment);
   if (configured !== null) return configured;
   const lock = readPythonEnvironmentLock();
   const cacheRoot = fixture019CacheRoot(environment);
   const venvDir = path.join(cacheRoot, `venv-${lock.python_version}`);
   const venvBin = path.join(venvDir, "bin", "python");
+  // Read before the check: a venv published after this line must count as another one.
+  const identityBefore = venvIdentity(venvDir);
   if (isValidVenv(cacheRoot, venvDir, venvBin, lock, environment)) return venvBin;
   const versioned = versionedPythonName(lock.python_version);
   if (matchesLockedRuntime(versioned, lock, environment)) return versioned;
@@ -374,11 +425,7 @@ export function provisionFixture019Python(
   let published = false;
   try {
     buildStagedVenv(baseCommand, staging, lock, environment, { venvTimeoutMs, installTimeoutMs });
-    // The two test shards can both find the cache empty. The later one keeps the venv the
-    // earlier one published, because running workers may already use it.
-    if (isValidVenv(cacheRoot, venvDir, venvBin, lock, environment)) return venvBin;
-    publishStagedVenv(staging, venvDir);
-    published = true;
+    published = publishUnlessReplaced(staging, venvDir, identityBefore, lockTimeoutMs);
   } finally {
     if (!published) rmSync(staging, { recursive: true, force: true });
   }
