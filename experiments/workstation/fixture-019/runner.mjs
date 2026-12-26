@@ -98,13 +98,23 @@ function configuredFixture019Python(environment) {
   return configured;
 }
 
-// readPythonEnvironmentLock loads python-environment.lock.json and requires python_version.
+// readPythonEnvironmentLock loads python-environment.lock.json and requires python_version
+// and the NumPy version, which name the cached venv.
 function readPythonEnvironmentLock() {
   const lock = JSON.parse(readFileSync(lockFilePath, "utf8"));
   if (typeof lock.python_version !== "string" || lock.python_version === "") {
     throw new Error("python-environment.lock.json has no python_version.");
   }
+  if (typeof lock.packages?.numpy !== "string" || lock.packages.numpy === "") {
+    throw new Error("python-environment.lock.json has no NumPy version.");
+  }
   return lock;
+}
+
+// cachedVenvDir names the venv after both locked versions, so worktrees that pin different
+// versions never replace each other's venv in a shared cache.
+function cachedVenvDir(cacheRoot, lock) {
+  return path.join(cacheRoot, `venv-${lock.python_version}-numpy-${lock.packages.numpy}`);
 }
 
 // matchesLockedRuntime probes command via worker.py's environment action under environment
@@ -157,8 +167,8 @@ function versionedPythonName(version) {
 // fixture019PythonCommand returns the interpreter Fixture 019 spawns in lookup order:
 // (1) the absolute path in TWENTYW_FIXTURE_019_PYTHON (relative paths are refused so the
 // choice cannot depend on the working directory); (2) a valid user-owned cached venv at
-// <XDG_CACHE_HOME or ~/.cache>/fixture-019-python/venv-<version>/bin/python accepted by the
-// worker runtime probe; (3) python{major}.{minor} on environment.PATH when accepted by the
+// <XDG_CACHE_HOME or ~/.cache>/fixture-019-python/venv-<version>-numpy-<version>/bin/python
+// accepted by the worker runtime probe; (3) python{major}.{minor} on environment.PATH when accepted by the
 // worker runtime probe; or (4) bare `python` as last resort. Never provisions a venv; call
 // provisionFixture019Python for that. Callers still check the runtime against
 // python-environment.lock.json.
@@ -167,7 +177,7 @@ export function fixture019PythonCommand(environment = process.env) {
   if (configured !== null) return configured;
   const lock = readPythonEnvironmentLock();
   const cacheRoot = fixture019CacheRoot(environment);
-  const venvDir = path.join(cacheRoot, `venv-${lock.python_version}`);
+  const venvDir = cachedVenvDir(cacheRoot, lock);
   const venvBin = path.join(venvDir, "bin", "python");
   if (isValidVenv(cacheRoot, venvDir, venvBin, lock, environment)) return venvBin;
   const versioned = versionedPythonName(lock.python_version);
@@ -261,6 +271,63 @@ function publishStagedVenv(staging, venvDir) {
   if (movedExisting) rmSync(oldDir, { recursive: true, force: true });
 }
 
+// entryIdentity returns the device, inode and creation time of target, because a file system may
+// give the inode of a removed directory to a new one. It returns null when target cannot be
+// read, so an unusable cache does not stop the lookup of a matching interpreter on PATH.
+function entryIdentity(target) {
+  try {
+    const info = lstatSync(target, { bigint: true });
+    return `${info.dev}:${info.ino}:${info.birthtimeNs}`;
+  } catch {
+    return null;
+  }
+}
+
+// acquirePublicationLock creates lockDir, which only one process can do, and returns its
+// identity. It waits up to timeoutMs while another process holds the lock and never removes a
+// lock it did not create.
+function acquirePublicationLock(lockDir, timeoutMs) {
+  const deadline = performance.now() + timeoutMs;
+  while (performance.now() < deadline) {
+    try {
+      mkdirSync(lockDir, { mode: 0o700 });
+      return entryIdentity(lockDir);
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+  }
+  throw new Error(
+    `Fixture 019 venv publication lock ${lockDir} was still held after ${timeoutMs} ms. `
+    + "Remove that directory if no other process is preparing the environment.",
+  );
+}
+
+// publishUnlessUsable publishes staging under the publication lock and returns true. It
+// returns false when isUsable accepts the venv at venvDir, which running workers may already
+// use: another process published it, or its first check failed for a passing reason. A venv
+// that isUsable refuses is replaced only while it is still the entry named by identityBefore.
+// Another process published any other entry, so that one stays in place and the call throws.
+function publishUnlessUsable(staging, venvDir, identityBefore, lockTimeoutMs, isUsable) {
+  const lockDir = `${venvDir}.lock`;
+  const ownLock = acquirePublicationLock(lockDir, lockTimeoutMs);
+  try {
+    if (isUsable()) return false;
+    const current = entryIdentity(venvDir);
+    if (current !== null && current !== identityBefore) {
+      throw new Error(
+        `Fixture 019 venv ${venvDir} was published by another process and failed the locked runtime check. `
+        + "If the check only ran out of time, run the command again.",
+      );
+    }
+    publishStagedVenv(staging, venvDir);
+    return true;
+  } finally {
+    // Someone may have removed the lock by hand, and another process may have taken a new one.
+    if (ownLock !== null && entryIdentity(lockDir) === ownLock) rmSync(lockDir, { recursive: true, force: true });
+  }
+}
+
 // assertProvisionTimeout rejects non-integer or non-positive millisecond bounds before any
 // provisioning probe or child process starts.
 function assertProvisionTimeout(name, value) {
@@ -275,7 +342,7 @@ function isKillablePid(pid) {
 
 // killProvisionProcessGroup sends SIGKILL to a POSIX child's process group,
 // ignoring ESRCH when the group already exited.
-function killProvisionProcessGroup(pid) {
+export function killProvisionProcessGroup(pid) {
   // POSIX kill(-1) signals every user process; a spawned child pid is always above 1.
   if (process.platform === "win32" || !isKillablePid(pid)) return;
   try {
@@ -347,21 +414,26 @@ function buildStagedVenv(baseCommand, staging, lock, environment, { venvTimeoutM
 // verifies a base interpreter (python{major}.{minor}, then python) for exact implementation
 // and version, builds and validates in staging under optional positive-integer millisecond
 // bounds (60 s venv and 120 s pip install by default, killing the step's process group on
-// timeout or signal), and publishes atomically. Intended for test setup, not the runner CLI
-// execution path.
+// timeout or signal), and publishes under a lock it waits for at most lockTimeoutMs (30 s by
+// default), keeping a venv that passes a second check there and refusing one that another
+// process published and that fails it. Intended for test setup, not the runner CLI execution path.
 export function provisionFixture019Python(
   environment = process.env,
-  { venvTimeoutMs = 60000, installTimeoutMs = 120000 } = {},
+  { venvTimeoutMs = 60000, installTimeoutMs = 120000, lockTimeoutMs = 30000 } = {},
 ) {
   assertProvisionTimeout("venvTimeoutMs", venvTimeoutMs);
   assertProvisionTimeout("installTimeoutMs", installTimeoutMs);
+  assertProvisionTimeout("lockTimeoutMs", lockTimeoutMs);
   const configured = configuredFixture019Python(environment);
   if (configured !== null) return configured;
   const lock = readPythonEnvironmentLock();
   const cacheRoot = fixture019CacheRoot(environment);
-  const venvDir = path.join(cacheRoot, `venv-${lock.python_version}`);
+  const venvDir = cachedVenvDir(cacheRoot, lock);
   const venvBin = path.join(venvDir, "bin", "python");
-  if (isValidVenv(cacheRoot, venvDir, venvBin, lock, environment)) return venvBin;
+  // Read before the check: a venv published after this line must count as another one.
+  const identityBefore = entryIdentity(venvDir);
+  const isUsable = () => isValidVenv(cacheRoot, venvDir, venvBin, lock, environment);
+  if (isUsable()) return venvBin;
   const versioned = versionedPythonName(lock.python_version);
   if (matchesLockedRuntime(versioned, lock, environment)) return versioned;
   const baseCommand = selectBaseInterpreter(versioned, lock, environment);
@@ -374,8 +446,7 @@ export function provisionFixture019Python(
   let published = false;
   try {
     buildStagedVenv(baseCommand, staging, lock, environment, { venvTimeoutMs, installTimeoutMs });
-    publishStagedVenv(staging, venvDir);
-    published = true;
+    published = publishUnlessUsable(staging, venvDir, identityBefore, lockTimeoutMs, isUsable);
   } finally {
     if (!published) rmSync(staging, { recursive: true, force: true });
   }

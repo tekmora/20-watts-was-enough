@@ -554,7 +554,7 @@ test("tooling validation runs all five offline authorities in order", () => {
 
 test("workstation shard scripts retain their exact disjoint inventories", () => {
   const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-  const workstationManifests = Object.fromEntries(["026", "029"].map((fixture) => [
+  const workstationManifests = Object.fromEntries(["019", "026", "029"].map((fixture) => [
     fixture,
     JSON.parse(readFileSync(
       new URL(`../experiments/workstation/manifests/fixture-${fixture}.json`, import.meta.url),
@@ -577,7 +577,7 @@ test("workstation shard scripts retain their exact disjoint inventories", () => 
   extraShard.scripts["test:workstation:fixture-029:shard-3"] =
     extraShard.scripts["test:workstation:fixture-029:shard-2"];
   assert.ok(validate(extraShard).includes(
-    "package.json: workstation shard script identities must be exactly the ten allowlisted names",
+    "package.json: workstation shard script identities must be exactly the twelve allowlisted names",
   ));
 
   const serialFullGate = structuredClone(manifest);
@@ -607,6 +607,46 @@ test("workstation shard scripts retain their exact disjoint inventories", () => 
   unshardedRegisteredTest["026"].implementation.full_tests.push(unshardedPath);
   assert.ok(validate(manifest, unshardedRegisteredTest).includes(
     "package.json: Fixture 026 tests and full_tests must match and every registered test must appear in exactly one shard",
+  ));
+});
+
+test("Fixture 019 shard scripts reject missing files, extra shards, and unsharded tests", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  const workstationManifests = Object.fromEntries(["019", "026", "029"].map((fixture) => [
+    fixture,
+    JSON.parse(readFileSync(
+      new URL(`../experiments/workstation/manifests/fixture-${fixture}.json`, import.meta.url),
+      "utf8",
+    )),
+  ]));
+
+  const missingFile = structuredClone(manifest);
+  missingFile.scripts["test:workstation:fixture-019:shard-1"] =
+    missingFile.scripts["test:workstation:fixture-019:shard-1"].replace(
+      " experiments/workstation/fixture-019/contract.test.mjs",
+      "",
+    );
+  const missingFindings = validateWorkstationShardScriptsObject(missingFile, workstationManifests);
+  assert.ok(missingFindings.includes(
+    "package.json: test:workstation:fixture-019:shard-1 must retain its exact bounded test inventory",
+  ));
+  assert.ok(missingFindings.includes(
+    "package.json: Fixture 019 tests and full_tests must match and every registered test must appear in exactly one shard",
+  ));
+
+  const extraShard = structuredClone(manifest);
+  extraShard.scripts["test:workstation:fixture-019:shard-3"] =
+    extraShard.scripts["test:workstation:fixture-019:shard-2"];
+  assert.ok(validateWorkstationShardScriptsObject(extraShard, workstationManifests).includes(
+    "package.json: workstation shard script identities must be exactly the twelve allowlisted names",
+  ));
+
+  const unsharded = structuredClone(workstationManifests);
+  const unshardedPath = "experiments/workstation/fixture-019/future-contract.test.mjs";
+  unsharded["019"].implementation.tests.push(unshardedPath);
+  unsharded["019"].implementation.full_tests.push(unshardedPath);
+  assert.ok(validateWorkstationShardScriptsObject(manifest, unsharded).includes(
+    "package.json: Fixture 019 tests and full_tests must match and every registered test must appear in exactly one shard",
   ));
 });
 
@@ -2808,6 +2848,30 @@ test("CI workstation artifact dispatch fails closed", () => {
   assert.ok(validateCiImpactWorkflowObject(legacyScriptDispatch).includes(
     ".github/workflows/ci.yml: workstation matrix execution must quote the Go-projected script without a second dispatch table",
   ));
+});
+
+test("CI workstation scientific runtime condition requires Fixture 019 shards", () => {
+  const valid = workflow("ci");
+  const finding = ".github/workflows/ci.yml: only Fixture 019 may provision the locked scientific runtime in the artifact matrix";
+  const legacyCondition = "contains(format(' {0} ', matrix.scripts), ' test:workstation:fixture-019 ')";
+  assert.deepEqual(validateCiImpactWorkflowObject(valid), []);
+
+  const pythonStepIndices = valid.jobs["workstation-artifacts"].steps.flatMap((step, index) => (
+    step.uses?.startsWith("actions/setup-python@") || String(step.run ?? "").includes("requirements-ci.txt")
+      ? [index]
+      : []
+  ));
+  assert.equal(pythonStepIndices.length, 2);
+  for (const index of pythonStepIndices) {
+    const singleLegacy = structuredClone(valid);
+    singleLegacy.jobs["workstation-artifacts"].steps[index].if = legacyCondition;
+    assert.ok(validateCiImpactWorkflowObject(singleLegacy).includes(finding));
+  }
+  const bothLegacy = structuredClone(valid);
+  for (const index of pythonStepIndices) {
+    bothLegacy.jobs["workstation-artifacts"].steps[index].if = legacyCondition;
+  }
+  assert.ok(validateCiImpactWorkflowObject(bothLegacy).includes(finding));
 });
 
 test("CI workstation and success authority cannot be conditionally skipped", () => {

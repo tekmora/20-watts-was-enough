@@ -111,7 +111,7 @@ than silently changing its outcome.
 | [0104](0104-own-clrs-container-execution-in-go.md) | Own CLRS container execution in Go | accepted |
 | [0105](0105-move-the-renderer-lock-to-buildx-0-38-0.md) | Move the renderer lock to Buildx 0.38.0 | accepted |
 | [0106](0106-fan-out-full-ci-to-impact-lanes.md) | Fan out full CI to impact lanes | accepted |
-| [0107](0107-pack-short-workstation-fixtures.md) | Pack short workstation fixtures | accepted |
+| [0107](0107-pack-short-workstation-fixtures.md) | Pack short workstation fixtures | accepted; Fixture 019 packing and Python-runtime condition partly superseded by [0142](0142-split-fixture-019-into-two-shards.md) |
 | [0108](0108-run-the-two-image-build-chains-concurrently.md) | Run the two image-build chains concurrently | accepted |
 | [0109](0109-split-the-site-lane-browser-tests-into-their-own-job.md) | Split the site lane browser tests into their own job | accepted |
 | [0110](0110-tag-book-pdf-display-equations-as-figures.md) | Tag book PDF display equations as figures with TeX alternative text | accepted |
@@ -142,3 +142,4 @@ than silently changing its outcome.
 | [0138](0138-drop-the-declared-verify-skip.md) | Drop the declared-verify skip | accepted |
 | [0139](0139-read-approved-action-buildx-and-buildkit-pins-from-one-file.md) | Read approved action, Buildx and BuildKit pins from one file | accepted |
 | [0140](0140-let-the-update-bot-move-every-copy-of-a-pin.md) | Let the update bot move every copy of a pin | accepted |
+| [0142](0142-split-fixture-019-into-two-shards.md) | Split Fixture 019 into two shards | accepted |
