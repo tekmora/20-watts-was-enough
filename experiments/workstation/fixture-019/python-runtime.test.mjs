@@ -696,17 +696,13 @@ test("a venv that another process published during the build is kept", posixStub
 // writePublicationBarrier writes a module for `node --import` that stops a process right before
 // it renames its staging directory to the published path, until the other process has reached
 // the same point or has found the publication lock taken. The wait ends after 10 seconds.
-// Steps stay in the process group of the process that starts them, so one signal ends all.
 async function writePublicationBarrier(root) {
   const barrierPath = path.join(root, "barrier.mjs");
   await writeFile(barrierPath, [
-    "import childProcess from 'node:child_process';",
     "import fs from 'node:fs';",
     "import { syncBuiltinESMExports } from 'node:module';",
     "const { BARRIER_DIR: dir, BARRIER_SELF: self, BARRIER_PEER: peer } = process.env;",
     "const { mkdirSync, renameSync } = fs;",
-    "const { spawnSync } = childProcess;",
-    "childProcess.spawnSync = (command, args, options) => spawnSync(command, args, { ...options, detached: false });",
     "const arrive = () => fs.writeFileSync(`${dir}/arrived-${self}`, '');",
     "fs.mkdirSync = (target, options) => {",
     "  try { return mkdirSync(target, options); } catch (error) {",
@@ -732,19 +728,29 @@ async function writePublicationBarrier(root) {
 
 const childOutputLimitBytes = 64 * 1024;
 
-// provisionInChild runs provisionFixture019Python in its own Node process behind the barrier
-// and resolves to its exit code, printed interpreter path and error output. The process
+// sameGroupPreload keeps the steps of a provisioning child in its process group. The runner
+// gives each step its own group, which a kill of the child's group would not reach.
+const sameGroupPreload = `data:text/javascript,${encodeURIComponent([
+  "import childProcess from 'node:child_process';",
+  "import { syncBuiltinESMExports } from 'node:module';",
+  "const { spawnSync } = childProcess;",
+  "childProcess.spawnSync = (command, args, options) => spawnSync(command, args, { ...options, detached: false });",
+  "syncBuiltinESMExports();",
+].join("\n"))}`;
+
+// provisionInChild runs provisionFixture019Python in its own Node process after the module at
+// preloadPath and resolves to its exit code, printed interpreter path and error output. The process
 // leads its own process group, which is killed when signal aborts, after 25 s, or when one
 // output stream passes childOutputLimitBytes. The group is signalled only while its leader
 // has not been reaped, so its number cannot belong to other processes.
-async function provisionInChild(barrierPath, environment, self, peer, signal) {
+async function provisionInChild(preloadPath, environment, self, peer, signal) {
   const runnerUrl = pathToFileURL(path.join(fixtureRoot, "runner.mjs")).href;
   const child = spawn(process.execPath, [
-    "--import", pathToFileURL(barrierPath).href, "--input-type=module", "--eval",
+    "--import", sameGroupPreload, "--import", pathToFileURL(preloadPath).href, "--input-type=module", "--eval",
     `import { provisionFixture019Python } from ${JSON.stringify(runnerUrl)};`
     + `process.stdout.write(provisionFixture019Python(${JSON.stringify(environment)}));`,
   ], {
-    env: { ...process.env, BARRIER_DIR: path.dirname(barrierPath), BARRIER_SELF: self, BARRIER_PEER: peer },
+    env: { ...process.env, BARRIER_DIR: path.dirname(preloadPath), BARRIER_SELF: self, BARRIER_PEER: peer },
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
   });
