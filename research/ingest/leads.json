@@ -5,10 +5,10 @@
       "canonical_key": "arxiv:2506.14350",
       "origins": [
         {
-          "stable_key": "VMAFx/pelorus#121",
+          "stable_key": "vidiko/pelorus#121",
           "node_id": "I_kwDOS6YaTc8AAAABV7e4Pg",
           "title": "[EPIC] Research and competitive watch (ongoing)",
-          "url": "https://github.com/VMAFx/pelorus/issues/121",
+          "url": "https://github.com/vidiko/pelorus/issues/121",
           "state": "open",
           "visibility": "public",
           "labels": [
@@ -38,10 +38,10 @@
           "watermark": ""
         },
         {
-          "stable_key": "VMAFx/pelorus#213",
+          "stable_key": "vidiko/pelorus#213",
           "node_id": "I_kwDOS6YaTc8AAAABV7qjCQ",
           "title": "ffmpeg: rebase the patch stack on each FFmpeg release and review overlap with upstream filters",
-          "url": "https://github.com/VMAFx/pelorus/issues/213",
+          "url": "https://github.com/vidiko/pelorus/issues/213",
           "state": "open",
           "visibility": "public",
           "labels": [
@@ -78,10 +78,10 @@
       "canonical_key": "arxiv:2610.08579",
       "origins": [
         {
-          "stable_key": "VMAFx/vmafx#2395",
+          "stable_key": "vidiko/vmafx#2395",
           "node_id": "I_kwDOSqOYRs8AAAABVkOXAg",
           "title": "Research radar: weekly sweep of public video-quality research (recurring epic)",
-          "url": "https://github.com/VMAFx/vmafx/issues/2395",
+          "url": "https://github.com/vidiko/vmafx/issues/2395",
           "state": "open",
           "visibility": "public",
           "labels": [
@@ -114,10 +114,10 @@
           "watermark": ""
         },
         {
-          "stable_key": "VMAFx/vmafx#2755",
+          "stable_key": "vidiko/vmafx#2755",
           "node_id": "I_kwDOSqOYRs8AAAABWqRGEw",
           "title": "Research radar digest 2026-W42",
-          "url": "https://github.com/VMAFx/vmafx/issues/2755",
+          "url": "https://github.com/vidiko/vmafx/issues/2755",
           "state": "open",
           "visibility": "public",
           "labels": [
@@ -190,10 +190,10 @@
       "canonical_key": "issue:I_kwDOR0KIgs8AAAABd1nkaw",
       "origins": [
         {
-          "stable_key": "golusoris/goenvoy#296",
+          "stable_key": "plurano/goenvoy#296",
           "node_id": "I_kwDOR0KIgs8AAAABd1nkaw",
           "title": "docs/upstream: record target versions and watch self-hosted upstream releases",
-          "url": "https://github.com/golusoris/goenvoy/issues/296",
+          "url": "https://github.com/plurano/goenvoy/issues/296",
           "state": "open",
           "visibility": "public",
           "labels": [
@@ -223,10 +223,10 @@
       "canonical_key": "issue:I_kwDOR0KIgs8AAAABd1vTFg",
       "origins": [
         {
-          "stable_key": "golusoris/goenvoy#300",
+          "stable_key": "plurano/goenvoy#300",
           "node_id": "I_kwDOR0KIgs8AAAABd1vTFg",
           "title": "qBittorrent 5.2.0 added API-key authentication; downloadclient/qbit supports only cookie login",
-          "url": "https://github.com/golusoris/goenvoy/issues/300",
+          "url": "https://github.com/plurano/goenvoy/issues/300",
           "state": "open",
           "visibility": "public",
           "labels": [
@@ -256,10 +256,10 @@
       "canonical_key": "issue:I_kwDOR0KIgs8AAAABd1vVfg",
       "origins": [
         {
-          "stable_key": "golusoris/goenvoy#301",
+          "stable_key": "plurano/goenvoy#301",
           "node_id": "I_kwDOR0KIgs8AAAABd1vVfg",
           "title": "rTorrent 0.16.16 deprecates d.multicall2, which downloadclient/rtorrent sends for every listing",
-          "url": "https://github.com/golusoris/goenvoy/issues/301",
+          "url": "https://github.com/plurano/goenvoy/issues/301",
           "state": "open",
           "visibility": "public",
           "labels": [
@@ -267,7 +267,7 @@
           ],
           "milestone_title": "Ongoing — Research and upstream watch",
           "created_at": "2026-11-10T00:22:45Z",
-          "updated_at": "2026-11-10T00:22:45Z",
+          "updated_at": "2026-12-20T23:16:56Z",
           "closed_at": null,
           "author_type": "User",
           "tier": "untiered",
@@ -278,8 +278,8 @@
             "release_tags": []
           },
           "content_hash": "4c0703345df8a244b2b877b3f2973513779723cf423cc0499ae067ffe0e77fed",
-          "fetched_at": "2026-11-10T14:30:38.386Z",
-          "watermark": "2026-11-09T02:08:31.698Z"
+          "fetched_at": "2026-12-26T14:53:48.147Z",
+          "watermark": "2026-11-19T02:13:29.052Z"
         }
       ],
       "private_origin_count": 0,
@@ -289,10 +289,10 @@
       "canonical_key": "issue:I_kwDOS6YaTc8AAAABV7giew",
       "origins": [
         {
-          "stable_key": "VMAFx/pelorus#151",
+          "stable_key": "vidiko/pelorus#151",
           "node_id": "I_kwDOS6YaTc8AAAABV7giew",
           "title": "study: AV2/AVM, EVC and APV readiness watch (no build)",
-          "url": "https://github.com/VMAFx/pelorus/issues/151",
+          "url": "https://github.com/vidiko/pelorus/issues/151",
           "state": "open",
           "visibility": "public",
           "labels": [
@@ -325,10 +325,10 @@
       "canonical_key": "issue:I_kwDOSBdLbc8AAAABRcvB4g",
       "origins": [
         {
-          "stable_key": "golusoris/golusoris#550",
+          "stable_key": "plurano/golusoris#550",
           "node_id": "I_kwDOSBdLbc8AAAABRcvB4g",
           "title": "Specify a Rust sibling framework: five day-one crates, each justified by 6-14x duplication already in Aegis-OS",
-          "url": "https://github.com/golusoris/golusoris/issues/550",
+          "url": "https://github.com/plurano/golusoris/issues/550",
           "state": "open",
           "visibility": "public",
           "labels": [
@@ -361,10 +361,10 @@
       "canonical_key": "issue:I_kwDOSBdLbc8AAAABWTmODg",
       "origins": [
         {
-          "stable_key": "golusoris/golusoris#784",
+          "stable_key": "plurano/golusoris#784",
           "node_id": "I_kwDOSBdLbc8AAAABWTmODg",
           "title": "ci: remove the test/testcontainers-3868 validation branch once the upstream reaper fix is released",
-          "url": "https://github.com/golusoris/golusoris/issues/784",
+          "url": "https://github.com/plurano/golusoris/issues/784",
           "state": "open",
           "visibility": "public",
           "labels": [
@@ -394,10 +394,10 @@
       "canonical_key": "issue:I_kwDOSBdLbc8AAAABWUdTWw",
       "origins": [
         {
-          "stable_key": "golusoris/golusoris#785",
+          "stable_key": "plurano/golusoris#785",
           "node_id": "I_kwDOSBdLbc8AAAABWUdTWw",
           "title": "governance: Praetor upstream defects that still block full adoption",
-          "url": "https://github.com/golusoris/golusoris/issues/785",
+          "url": "https://github.com/plurano/golusoris/issues/785",
           "state": "open",
           "visibility": "public",
           "labels": [
@@ -428,10 +428,10 @@
       "canonical_key": "issue:I_kwDOSBdLbc8AAAABWUdUHg",
       "origins": [
         {
-          "stable_key": "golusoris/golusoris#786",
+          "stable_key": "plurano/golusoris#786",
           "node_id": "I_kwDOSBdLbc8AAAABWUdUHg",
           "title": "devcontainer: take up the upstream Go feature fix for unpinned editor tools",
-          "url": "https://github.com/golusoris/golusoris/issues/786",
+          "url": "https://github.com/plurano/golusoris/issues/786",
           "state": "open",
           "visibility": "public",
           "labels": [
@@ -461,10 +461,10 @@
       "canonical_key": "issue:I_kwDOSBdLbc8AAAABWVp50g",
       "origins": [
         {
-          "stable_key": "golusoris/golusoris#801",
+          "stable_key": "plurano/golusoris#801",
           "node_id": "I_kwDOSBdLbc8AAAABWVp50g",
           "title": "Track Dependabot alert 35: braces 3.0.3 has no patched release (exception until 2027-01-10)",
-          "url": "https://github.com/golusoris/golusoris/issues/801",
+          "url": "https://github.com/plurano/golusoris/issues/801",
           "state": "closed",
           "visibility": "public",
           "labels": [
@@ -495,10 +495,10 @@
       "canonical_key": "issue:I_kwDOSBdLbc8AAAABaq4diw",
       "origins": [
         {
-          "stable_key": "golusoris/golusoris#1175",
+          "stable_key": "plurano/golusoris#1175",
           "node_id": "I_kwDOSBdLbc8AAAABaq4diw",
           "title": "refactor(auth/oauth2server): evaluate go-oauth2/oauth2 as the protocol engine",
-          "url": "https://github.com/golusoris/golusoris/issues/1175",
+          "url": "https://github.com/plurano/golusoris/issues/1175",
           "state": "closed",
           "visibility": "public",
           "labels": [
@@ -532,10 +532,10 @@
       "canonical_key": "issue:I_kwDOSBdLbc8AAAABaq4qoA",
       "origins": [
         {
-          "stable_key": "golusoris/golusoris#1182",
+          "stable_key": "plurano/golusoris#1182",
           "node_id": "I_kwDOSBdLbc8AAAABaq4qoA",
           "title": "refactor(ai/llm): evaluate provider SDKs for the OpenAI, Anthropic and Ollama wire clients",
-          "url": "https://github.com/golusoris/golusoris/issues/1182",
+          "url": "https://github.com/plurano/golusoris/issues/1182",
           "state": "closed",
           "visibility": "public",
           "labels": [
@@ -569,10 +569,10 @@
       "canonical_key": "issue:I_kwDOSBdLbc8AAAABaq4sdQ",
       "origins": [
         {
-          "stable_key": "golusoris/golusoris#1183",
+          "stable_key": "plurano/golusoris#1183",
           "node_id": "I_kwDOSBdLbc8AAAABaq4sdQ",
           "title": "refactor(auth/session): evaluate alexedwards/scs as the session engine",
-          "url": "https://github.com/golusoris/golusoris/issues/1183",
+          "url": "https://github.com/plurano/golusoris/issues/1183",
           "state": "closed",
           "visibility": "public",
           "labels": [
@@ -606,10 +606,10 @@
       "canonical_key": "issue:I_kwDOSqOYRs8AAAABVLHplA",
       "origins": [
         {
-          "stable_key": "VMAFx/vmafx#2168",
+          "stable_key": "vidiko/vmafx#2168",
           "node_id": "I_kwDOSqOYRs8AAAABVLHplA",
           "title": "Research watch: quality metrics for neural and generative codecs",
-          "url": "https://github.com/VMAFx/vmafx/issues/2168",
+          "url": "https://github.com/vidiko/vmafx/issues/2168",
           "state": "open",
           "visibility": "public",
           "labels": [
@@ -639,52 +639,13 @@
       "content_duplicate_of": []
     },
     {
-      "canonical_key": "issue:I_kwDOTuoNes8AAAABR6-95g",
-      "origins": [
-        {
-          "stable_key": "cordanaLLM/20-watts-was-enough#136",
-          "node_id": "I_kwDOTuoNes8AAAABR6-95g",
-          "title": "research: host several research topics in one repository (20 watts becomes the founding topic)",
-          "url": "https://github.com/cordanaLLM/20-watts-was-enough/issues/136",
-          "state": "open",
-          "visibility": "public",
-          "labels": [
-            "area:governance",
-            "area:research",
-            "area:site",
-            "research-watch",
-            "severity:p2",
-            "status:needs-triage",
-            "type:feat"
-          ],
-          "milestone_title": "M0 — Evidence, synthesis, and contracts",
-          "created_at": "2026-09-18T08:55:43Z",
-          "updated_at": "2026-11-19T02:07:10Z",
-          "closed_at": null,
-          "author_type": "User",
-          "tier": "untiered",
-          "source_links": {
-            "urls": [],
-            "dois": [],
-            "arxiv_ids": [],
-            "release_tags": []
-          },
-          "content_hash": "4597894e663ec3704a9f6a40fa6e184be3a1d17378f127b7d62243a7bf3484e7",
-          "fetched_at": "2026-11-19T02:13:29.052Z",
-          "watermark": "2026-11-16T02:10:49.192Z"
-        }
-      ],
-      "private_origin_count": 0,
-      "content_duplicate_of": []
-    },
-    {
       "canonical_key": "issue:I_kwDOTuoNes8AAAABW81LZA",
       "origins": [
         {
-          "stable_key": "cordanaLLM/20-watts-was-enough#230",
+          "stable_key": "tekmora/20-watts-was-enough#230",
           "node_id": "I_kwDOTuoNes8AAAABW81LZA",
           "title": "research: extend the mechanism index to audits, decisions and engineering relations when a consumer needs them",
-          "url": "https://github.com/cordanaLLM/20-watts-was-enough/issues/230",
+          "url": "https://github.com/tekmora/20-watts-was-enough/issues/230",
           "state": "open",
           "visibility": "public",
           "labels": [
@@ -717,10 +678,10 @@
       "canonical_key": "issue:I_kwDOTuoNes8AAAABW81N9A",
       "origins": [
         {
-          "stable_key": "cordanaLLM/20-watts-was-enough#232",
+          "stable_key": "tekmora/20-watts-was-enough#232",
           "node_id": "I_kwDOTuoNes8AAAABW81N9A",
           "title": "research: record cluster adaptive sampling as an engineering relation once its code is public",
-          "url": "https://github.com/cordanaLLM/20-watts-was-enough/issues/232",
+          "url": "https://github.com/tekmora/20-watts-was-enough/issues/232",
           "state": "open",
           "visibility": "public",
           "labels": [
@@ -753,10 +714,10 @@
       "canonical_key": "issue:I_kwDOTuoNes8AAAABWr108w",
       "origins": [
         {
-          "stable_key": "cordanaLLM/20-watts-was-enough#213",
+          "stable_key": "tekmora/20-watts-was-enough#213",
           "node_id": "I_kwDOTuoNes8AAAABWr108w",
           "title": "Adopt the five open major dependency updates",
-          "url": "https://github.com/cordanaLLM/20-watts-was-enough/issues/213",
+          "url": "https://github.com/tekmora/20-watts-was-enough/issues/213",
           "state": "open",
           "visibility": "public",
           "labels": [
@@ -788,10 +749,10 @@
       "canonical_key": "issue:I_kwDOTuoNes8AAAABXhgX8w",
       "origins": [
         {
-          "stable_key": "cordanaLLM/20-watts-was-enough#267",
+          "stable_key": "tekmora/20-watts-was-enough#267",
           "node_id": "I_kwDOTuoNes8AAAABXhgX8w",
           "title": "research: define how the hub ingests research-watch issues from every fleet repository",
-          "url": "https://github.com/cordanaLLM/20-watts-was-enough/issues/267",
+          "url": "https://github.com/tekmora/20-watts-was-enough/issues/267",
           "state": "open",
           "visibility": "public",
           "labels": [
@@ -824,10 +785,10 @@
       "canonical_key": "issue:I_kwDOUVsqNs8AAAABV1xqqw",
       "origins": [
         {
-          "stable_key": "cordanaLLM/praetor#878",
+          "stable_key": "tekmora/praetor#878",
           "node_id": "I_kwDOUVsqNs8AAAABV1xqqw",
           "title": "adopt the radar module in an adopter repository with its licence gate",
-          "url": "https://github.com/cordanaLLM/praetor/issues/878",
+          "url": "https://github.com/tekmora/praetor/issues/878",
           "state": "open",
           "visibility": "public",
           "labels": [
@@ -859,10 +820,10 @@
       "canonical_key": "issue:I_kwDOUVsqNs8AAAABV1yzjw",
       "origins": [
         {
-          "stable_key": "cordanaLLM/praetor#885",
+          "stable_key": "tekmora/praetor#885",
           "node_id": "I_kwDOUVsqNs8AAAABV1yzjw",
           "title": "[EPIC] Radar digest capability (Ongoing)",
-          "url": "https://github.com/cordanaLLM/praetor/issues/885",
+          "url": "https://github.com/tekmora/praetor/issues/885",
           "state": "open",
           "visibility": "public",
           "labels": [
@@ -893,10 +854,10 @@
       "canonical_key": "issue:I_kwDOUVsqNs8AAAABV9-mkA",
       "origins": [
         {
-          "stable_key": "cordanaLLM/praetor#1013",
+          "stable_key": "tekmora/praetor#1013",
           "node_id": "I_kwDOUVsqNs8AAAABV9-mkA",
           "title": "Comparison and positioning pages with dated sources and a claims check",
-          "url": "https://github.com/cordanaLLM/praetor/issues/1013",
+          "url": "https://github.com/tekmora/praetor/issues/1013",
           "state": "open",
           "visibility": "public",
           "labels": [
@@ -905,9 +866,9 @@
             "enhancement",
             "research-watch"
           ],
-          "milestone_title": "0.2 — Facts before inference",
+          "milestone_title": "0.16 — Outreach and funding",
           "created_at": "2026-10-08T21:35:33Z",
-          "updated_at": "2026-10-15T20:37:19Z",
+          "updated_at": "2026-12-24T21:22:16Z",
           "closed_at": null,
           "author_type": "User",
           "tier": "untiered",
@@ -918,8 +879,8 @@
             "release_tags": []
           },
           "content_hash": "9efe89e7b24a225495a00a99f6140ca58d2cd71786c985caa796bba200948325",
-          "fetched_at": "2026-10-17T02:07:01.951Z",
-          "watermark": ""
+          "fetched_at": "2026-12-26T14:53:48.147Z",
+          "watermark": "2026-11-19T02:13:29.052Z"
         }
       ],
       "private_origin_count": 0,
@@ -929,10 +890,10 @@
       "canonical_key": "issue:I_kwDOUVsqNs8AAAABWPiNEw",
       "origins": [
         {
-          "stable_key": "cordanaLLM/praetor#1151",
+          "stable_key": "tekmora/praetor#1151",
           "node_id": "I_kwDOUVsqNs8AAAABWPiNEw",
           "title": "skills: research-digest shape in adhd-format and social-text, with a two-stage faithfulness check",
-          "url": "https://github.com/cordanaLLM/praetor/issues/1151",
+          "url": "https://github.com/tekmora/praetor/issues/1151",
           "state": "open",
           "visibility": "public",
           "labels": [
@@ -972,9 +933,9 @@
             "enhancement",
             "research-watch"
           ],
-          "milestone_title": "0.9",
+          "milestone_title": "Ongoing — Research and upstream watch",
           "created_at": "2026-10-11T02:10:59Z",
-          "updated_at": "2026-11-15T21:38:57Z",
+          "updated_at": "2026-12-24T20:27:23Z",
           "closed_at": null,
           "author_type": "User",
           "tier": "untiered",
@@ -985,8 +946,8 @@
             "release_tags": []
           },
           "content_hash": "f952d65436bf4270e045b55c0d9ef90a6ace654c19121cf9d4005fa1bea56396",
-          "fetched_at": "2026-11-16T02:10:49.192Z",
-          "watermark": "2026-11-10T14:30:38.386Z"
+          "fetched_at": "2026-12-26T14:53:48.147Z",
+          "watermark": "2026-11-19T02:13:29.052Z"
         }
       ],
       "private_origin_count": 0,
@@ -1095,10 +1056,10 @@
       "canonical_key": "issue:I_kwDOVC-MNc8AAAABXE_8ZQ",
       "origins": [
         {
-          "stable_key": "VMAFx/ffmpeg-patches#36",
+          "stable_key": "vidiko/ffmpeg-patches#36",
           "node_id": "I_kwDOVC-MNc8AAAABXE_8ZQ",
           "title": "File the NVIDIA NVENC driver report behind 0004 and track its drop condition",
-          "url": "https://github.com/VMAFx/ffmpeg-patches/issues/36",
+          "url": "https://github.com/vidiko/ffmpeg-patches/issues/36",
           "state": "open",
           "visibility": "public",
           "labels": [
@@ -1129,10 +1090,10 @@
       "canonical_key": "issue:I_kwDOVC-MNc8AAAABXE__Ag",
       "origins": [
         {
-          "stable_key": "VMAFx/ffmpeg-patches#40",
+          "stable_key": "vidiko/ffmpeg-patches#40",
           "node_id": "I_kwDOVC-MNc8AAAABXE__Ag",
           "title": "Re-pin and verify when the 24975 backport reaches a tagged 9.0 release",
-          "url": "https://github.com/VMAFx/ffmpeg-patches/issues/40",
+          "url": "https://github.com/vidiko/ffmpeg-patches/issues/40",
           "state": "open",
           "visibility": "public",
           "labels": [
@@ -1163,18 +1124,18 @@
       "canonical_key": "issue:I_kwDOVC-MNc8AAAABbN8Ktg",
       "origins": [
         {
-          "stable_key": "VMAFx/ffmpeg-patches#139",
+          "stable_key": "vidiko/ffmpeg-patches#139",
           "node_id": "I_kwDOVC-MNc8AAAABbN8Ktg",
           "title": "Re-check Vulkan frame-release validation after FFmpeg PR 24970 merges",
-          "url": "https://github.com/VMAFx/ffmpeg-patches/issues/139",
+          "url": "https://github.com/vidiko/ffmpeg-patches/issues/139",
           "state": "open",
           "visibility": "public",
           "labels": [
             "research-watch"
           ],
-          "milestone_title": "v0.8.0",
+          "milestone_title": "v0.9.0",
           "created_at": "2026-10-30T15:01:42Z",
-          "updated_at": "2026-11-08T11:57:04Z",
+          "updated_at": "2026-12-24T20:19:37Z",
           "closed_at": null,
           "author_type": "User",
           "tier": "untiered",
@@ -1185,8 +1146,8 @@
             "release_tags": []
           },
           "content_hash": "cddd1b282ccd70e3e6761ca90b9f4fcbba3c2c066fe2beb2096a8a75b5c05015",
-          "fetched_at": "2026-11-09T02:08:31.698Z",
-          "watermark": "2026-11-06T02:05:24.113Z"
+          "fetched_at": "2026-12-26T14:53:48.147Z",
+          "watermark": "2026-11-19T02:13:29.052Z"
         }
       ],
       "private_origin_count": 0,
@@ -1361,10 +1322,10 @@
       "canonical_key": "transmission/transmission@4.1.0",
       "origins": [
         {
-          "stable_key": "golusoris/goenvoy#295",
+          "stable_key": "plurano/goenvoy#295",
           "node_id": "I_kwDOR0KIgs8AAAABd1nf2g",
           "title": "downloadclient/transmission: speak JSON-RPC 2.0 before Transmission drops the old RPC protocol",
-          "url": "https://github.com/golusoris/goenvoy/issues/295",
+          "url": "https://github.com/plurano/goenvoy/issues/295",
           "state": "open",
           "visibility": "public",
           "labels": [
@@ -1399,10 +1360,10 @@
       "canonical_key": "url:https://api-docs.overseerr.dev/",
       "origins": [
         {
-          "stable_key": "golusoris/goenvoy#297",
+          "stable_key": "plurano/goenvoy#297",
           "node_id": "I_kwDOR0KIgs8AAAABd1nmIQ",
           "title": "arr/seerr, arr/readarr: retarget docs from archived Overseerr and Readarr",
-          "url": "https://github.com/golusoris/goenvoy/issues/297",
+          "url": "https://github.com/plurano/goenvoy/issues/297",
           "state": "open",
           "visibility": "public",
           "labels": [
@@ -1435,10 +1396,10 @@
       "canonical_key": "url:https://code.ffmpeg.org/FFmpeg/FFmpeg/pulls/24368",
       "origins": [
         {
-          "stable_key": "VMAFx/ffmpeg-patches#48",
+          "stable_key": "vidiko/ffmpeg-patches#48",
           "node_id": "I_kwDOVC-MNc8AAAABXg25uA",
           "title": "Track the open FFmpeg pull requests of the series until they merge",
-          "url": "https://github.com/VMAFx/ffmpeg-patches/issues/48",
+          "url": "https://github.com/vidiko/ffmpeg-patches/issues/48",
           "state": "open",
           "visibility": "public",
           "labels": [
@@ -1483,10 +1444,10 @@
       "canonical_key": "url:https://code.ffmpeg.org/FFmpeg/FFmpeg/pulls/25893",
       "origins": [
         {
-          "stable_key": "VMAFx/ffmpeg-patches#273",
+          "stable_key": "vidiko/ffmpeg-patches#273",
           "node_id": "I_kwDOVC-MNc8AAAABdzEkfQ",
           "title": "Track upstream FFmpeg PR 25893: clamp the hqdn3d lowpass result to 16 bits",
-          "url": "https://github.com/VMAFx/ffmpeg-patches/issues/273",
+          "url": "https://github.com/vidiko/ffmpeg-patches/issues/273",
           "state": "open",
           "visibility": "public",
           "labels": [
@@ -1515,13 +1476,54 @@
       "content_duplicate_of": []
     },
     {
+      "canonical_key": "url:https://github.com/tekmora/20-watts-was-enough/blob/main/decisions/0084-multi-topic-research-repository.md",
+      "origins": [
+        {
+          "stable_key": "tekmora/20-watts-was-enough#136",
+          "node_id": "I_kwDOTuoNes8AAAABR6-95g",
+          "title": "research: host several research topics in one repository (20 watts becomes the founding topic)",
+          "url": "https://github.com/tekmora/20-watts-was-enough/issues/136",
+          "state": "open",
+          "visibility": "public",
+          "labels": [
+            "area:governance",
+            "area:research",
+            "area:site",
+            "research-watch",
+            "severity:p2",
+            "status:needs-triage",
+            "type:feat"
+          ],
+          "milestone_title": "M0 — Evidence, synthesis, and contracts",
+          "created_at": "2026-09-18T08:55:43Z",
+          "updated_at": "2026-12-07T20:23:49Z",
+          "closed_at": null,
+          "author_type": "User",
+          "tier": "untiered",
+          "source_links": {
+            "urls": [
+              "https://github.com/tekmora/20-watts-was-enough/blob/main/decisions/0084-multi-topic-research-repository.md"
+            ],
+            "dois": [],
+            "arxiv_ids": [],
+            "release_tags": []
+          },
+          "content_hash": "c5538175f7d74d8c32d4f9b42e1d3c89a7fb6c26677a6dd46fde74ebecadafe4",
+          "fetched_at": "2026-12-26T14:53:48.147Z",
+          "watermark": "2026-11-19T02:13:29.052Z"
+        }
+      ],
+      "private_origin_count": 0,
+      "content_duplicate_of": []
+    },
+    {
       "canonical_key": "url:https://listenbrainz.readthedocs.io/",
       "origins": [
         {
-          "stable_key": "golusoris/goenvoy#298",
+          "stable_key": "plurano/goenvoy#298",
           "node_id": "I_kwDOR0KIgs8AAAABd1oI8Q",
           "title": "docs/upstream: five doc URLs moved and 54 pages unverified since 2026-04-15",
-          "url": "https://github.com/golusoris/goenvoy/issues/298",
+          "url": "https://github.com/plurano/goenvoy/issues/298",
           "state": "closed",
           "visibility": "public",
           "labels": [
