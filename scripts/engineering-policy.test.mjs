@@ -789,7 +789,7 @@ test("the taxonomy gate rebuilds the taxonomy JSON from its sources in every lan
 
   const ci = workflow("ci");
   assert.deepEqual(validateResearchLanePythonWorkflowObject(ci), []);
-  const laneFinding = "workflow.yml: job lane-research must use locked Python 3.15.2 before the research checks";
+  const laneFinding = "workflow.yml: job lane-research must use locked Python 3.15.3 before the research checks";
   const steps = ci.jobs["lane-research"].steps;
   const setup = steps.findIndex((step) => step.uses?.startsWith("actions/setup-python@"));
   const withoutPython = structuredClone(ci);
@@ -1379,9 +1379,9 @@ test("the Go lane installs Semgrep before both its race tests and its read guard
 });
 
 test("scientific workflows must provision the fixture-locked Python and NumPy runtime", () => {
-  const lock = { python_version: "3.15.2", packages: { numpy: "2.5.4" } };
+  const lock = { python_version: "3.15.3", packages: { numpy: "2.5.5" } };
   const validSteps = [
-    { uses: approved("actions/setup-python"), with: { "python-version": "3.15.2" } },
+    { uses: approved("actions/setup-python"), with: { "python-version": "3.15.3" } },
     { run: "python -m pip install --disable-pip-version-check --no-deps --require-hashes -r requirements-ci.txt" },
   ];
   assert.deepEqual(validateScientificRuntimeWorkflowObject(
@@ -1394,8 +1394,8 @@ test("scientific workflows must provision the fixture-locked Python and NumPy ru
     lock,
     "quality",
   ), [
-    "workflow.yml: job quality must use locked Python 3.15.2",
-    "workflow.yml: job quality must install hash-locked NumPy 2.5.4 without dependencies",
+    "workflow.yml: job quality must use locked Python 3.15.3",
+    "workflow.yml: job quality must install hash-locked NumPy 2.5.5 without dependencies",
   ]);
 });
 
@@ -1404,12 +1404,12 @@ test("the scientific runtime lock is the exact reviewed CPython and NumPy artifa
     schema: 1,
     artifact: "fixture-019",
     python_implementation: "CPython",
-    python_version: "3.15.2",
-    packages: { numpy: "2.5.4" },
+    python_version: "3.15.3",
+    packages: { numpy: "2.5.5" },
     package_artifacts: {
       numpy: {
-        filename: "numpy-2.5.4-cp315-cp315-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
-        sha256: "56733449d2544178beaa4545cee357370440cf056c197f9c7bfb19dbfdd0e86d",
+        filename: "numpy-2.5.5-cp315-cp315-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+        sha256: "9c3e1ac3cd5d3329f4d38709ff4c21f0621bbe8779c094d6de8ec8347246fcdc",
       },
     },
     bit_generator: "PCG64DXSM",
@@ -1419,14 +1419,14 @@ test("the scientific runtime lock is the exact reviewed CPython and NumPy artifa
 
   const tampered = structuredClone(valid);
   tampered.python_version = "3.15.1";
-  tampered.packages.numpy = "2.5.5";
+  tampered.packages.numpy = "2.5.6";
   tampered.package_artifacts.numpy.sha256 = "0".repeat(64);
   tampered.unreviewed_package_source = "https://example.invalid";
   assert.deepEqual(validateScientificRuntimeLock(tampered), [
-    "experiments/workstation/fixture-019/python-environment.lock.json: python_version must be \"3.15.2\"",
+    "experiments/workstation/fixture-019/python-environment.lock.json: python_version must be \"3.15.3\"",
     "experiments/workstation/fixture-019/python-environment.lock.json: scientific runtime lock contains an unknown or missing field",
-    "experiments/workstation/fixture-019/python-environment.lock.json: packages must contain only NumPy 2.5.4",
-    "experiments/workstation/fixture-019/python-environment.lock.json: NumPy 2.5.4 must use the approved CPython 3.15 Linux x86_64 wheel and SHA-256 digest",
+    "experiments/workstation/fixture-019/python-environment.lock.json: packages must contain only NumPy 2.5.5",
+    "experiments/workstation/fixture-019/python-environment.lock.json: NumPy 2.5.5 must use the approved CPython 3.15 Linux x86_64 wheel and SHA-256 digest",
   ]);
 });
 
@@ -1437,7 +1437,7 @@ test("JavaScript workflows use the exact Node and npm toolchain in order", () =>
       with: { "node-version-file": ".node-version", cache: "npm" },
     },
     { run: "node scripts/install-locked-npm.mjs" },
-    { run: "test \"$(npm --version)\" = \"12.2.2\"" },
+    { run: "test \"$(npm --version)\" = \"12.2.3\"" },
     { run: "npm ci --no-audit" },
   ];
   assert.deepEqual(validateJavaScriptRuntimeWorkflowObject(
@@ -1446,7 +1446,7 @@ test("JavaScript workflows use the exact Node and npm toolchain in order", () =>
   ), []);
 
   const tampered = structuredClone(validSteps);
-  tampered[0].with = { "node-version": "26.15.0", cache: "npm" };
+  tampered[0].with = { "node-version": "26.15.1", cache: "npm" };
   tampered[1].run = "npm install --global npm@latest";
   tampered[2].run = "test \"$(npm --version)\" = \"12.0.1\"";
   assert.deepEqual(validateJavaScriptRuntimeWorkflowObject(
@@ -1454,8 +1454,8 @@ test("JavaScript workflows use the exact Node and npm toolchain in order", () =>
     "quality",
   ), [
     "workflow.yml: job quality must read the Node version from .node-version with the npm cache",
-    "workflow.yml: job quality must install hash-locked npm 12.2.2 after Node setup",
-    "workflow.yml: job quality must verify locked npm 12.2.2 after installation",
+    "workflow.yml: job quality must install hash-locked npm 12.2.3 after Node setup",
+    "workflow.yml: job quality must verify locked npm 12.2.3 after installation",
     "workflow.yml: job quality must run npm ci --no-audit after verifying the locked npm version",
   ]);
 });
@@ -1503,8 +1503,8 @@ test("every job reads the Node version from the one version file", () => {
   assert.deepEqual(validateNodeSetupWorkflowObject({ jobs: {} }), []);
   assert.deepEqual(validateNodeSetupWorkflowObject(undefined), []);
   for (const inputs of [
-    { "node-version": "26.15.0" },
-    { "node-version-file": ".node-version", "node-version": "26.15.0" },
+    { "node-version": "26.15.1" },
+    { "node-version-file": ".node-version", "node-version": "26.15.1" },
     { "node-version-file": "package.json" },
     { "node-version-file": ".nvmrc" },
     {},
@@ -1520,14 +1520,14 @@ test("every job reads the Node version from the one version file", () => {
 });
 
 test("the Node version file names exactly the reviewed runtime", () => {
-  assert.deepEqual(validateNodeVersionFile("26.15.0\n"), []);
+  assert.deepEqual(validateNodeVersionFile("26.15.1\n"), []);
   assert.deepEqual(
     validateNodeVersionFile(readFileSync(new URL("../.node-version", import.meta.url), "utf8")),
     [],
   );
-  for (const text of ["26.8.0\n", "26.15.0", "v26.15.0\n", "26.15.0\n\n", "26\n", "26.15.0\r\n", ""]) {
+  for (const text of ["26.8.0\n", "26.15.1", "v26.15.1\n", "26.15.1\n\n", "26\n", "26.15.1\r\n", ""]) {
     assert.deepEqual(validateNodeVersionFile(text), [
-      ".node-version: must contain exactly 26.15.0 and a final newline",
+      ".node-version: must contain exactly 26.15.1 and a final newline",
     ]);
   }
 });
@@ -1568,7 +1568,7 @@ test("dependency installation suppresses audit fan-out and one full gate enforce
         with: { "node-version-file": ".node-version", cache: "npm" },
       },
       { run: "node scripts/install-locked-npm.mjs" },
-      { run: "test \"$(npm --version)\" = \"12.2.2\"" },
+      { run: "test \"$(npm --version)\" = \"12.2.3\"" },
       { run: "npm --silent ci" },
     ],
   };
@@ -1761,10 +1761,10 @@ test("one full gate enforces the only explicit dependency audit", () => {
 test("the npm runtime lock binds the exact reviewed registry archive", () => {
   const valid = {
     schema: 1,
-    version: "12.2.2",
-    url: "https://registry.npmjs.org/npm/-/npm-12.2.2.tgz",
-    size: 3_069_597,
-    sha256: "07fecbf753e2c3bc10ebeb3e9ed8738f6a0cc1292998b79e2e9f1dd2a5525e0c",
+    version: "12.2.3",
+    url: "https://registry.npmjs.org/npm/-/npm-12.2.3.tgz",
+    size: 3_072_353,
+    sha256: "fa0711dd513fa1386bbad3962a292cb813461cb57dedf07d6eb7efe76dffe897",
   };
   assert.deepEqual(validateNpmRuntimeLock(valid), []);
 
@@ -1773,8 +1773,8 @@ test("the npm runtime lock binds the exact reviewed registry archive", () => {
   tampered.extra = true;
   assert.deepEqual(validateNpmRuntimeLock(tampered), [
     "scripts/npm-runtime-lock.json: npm runtime lock contains an unknown or missing field",
-    "scripts/npm-runtime-lock.json: url must be \"https://registry.npmjs.org/npm/-/npm-12.2.2.tgz\"",
-    "scripts/npm-runtime-lock.json: size must be 3069597",
+    "scripts/npm-runtime-lock.json: url must be \"https://registry.npmjs.org/npm/-/npm-12.2.3.tgz\"",
+    "scripts/npm-runtime-lock.json: size must be 3072353",
   ]);
 });
 
@@ -4692,9 +4692,9 @@ test("container policy withholds arm64 and enforces exact-digest runtime identit
   for (const [from, to] of [
     ['if [[ "$tooling_identity" != "$expected_tooling_identity" ]]; then', "if false; then"],
     ['"go_version":"go1.27.5"', '"go_version":"go1.28.0"'],
-    ['if [[ "$fixture_007_node" != "v26.15.0" ]]; then', "if false; then"],
-    ['"Python 3.15.2"', '"Python 3.15.1"'],
-    ['numpy.__version__ == \\"2.5.4\\"', 'numpy.__version__ == \\"2.5.5\\"'],
+    ['if [[ "$fixture_007_node" != "v26.15.1" ]]; then', "if false; then"],
+    ['"Python 3.15.3"', '"Python 3.15.1"'],
+    ['numpy.__version__ == \\"2.5.5\\"', 'numpy.__version__ == \\"2.5.6\\"'],
   ]) {
     assertWorkflowTamper(
       "release-build",
@@ -4792,7 +4792,7 @@ test("CI enforces the exact Fixture 007 Node runtime", () => {
     validateCiExperimentImageWorkflowObject,
     (subject) => {
       const step = ciImageStep(subject, "Execute the bounded Fixture 007 smoke path");
-      step.run = step.run.replaceAll("v26.15.0", "v26.8.2");
+      step.run = step.run.replaceAll("v26.15.1", "v26.8.2");
     },
     ".github/workflows/ci.yml: Fixture 007 must run smoke, analyze, and validate against one persistent result volume",
   );
@@ -5039,7 +5039,7 @@ test("the update bot updates lock files with the pinned Node and npm", () => {
   const [major, minor, patch] = node.split(".").map(Number);
   assert.deepEqual(withConstraints({ node: `${major}.${minor}.${patch + 1}`, npm }), [nodeFinding]);
   assert.deepEqual(withConstraints({ node: `^${node}`, npm }), [nodeFinding]);
-  assert.deepEqual(withConstraints({ node, npm: "12.2.2-pre" }), [npmFinding]);
+  assert.deepEqual(withConstraints({ node, npm: "12.2.3-pre" }), [npmFinding]);
   assert.deepEqual(withConstraints({ node: Number.parseInt(node, 10), npm }), [nodeFinding]);
 });
 

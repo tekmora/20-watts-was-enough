@@ -30,15 +30,15 @@ const defaultRoot = path.resolve(scriptDirectory, "..");
 const runtimePolicy = Object.freeze({
   goVersion: "1.27.5",
   nodeVersion: REQUIRED_NODE_VERSION,
-  npmArchiveBytes: 3_069_597,
-  npmArchiveSha256: "07fecbf753e2c3bc10ebeb3e9ed8738f6a0cc1292998b79e2e9f1dd2a5525e0c",
-  npmArchiveUrl: "https://registry.npmjs.org/npm/-/npm-12.2.2.tgz",
-  npmVersion: "12.2.2",
-  numpyDigest: "56733449d2544178beaa4545cee357370440cf056c197f9c7bfb19dbfdd0e86d",
-  numpyFilename: "numpy-2.5.4-cp315-cp315-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
-  numpyVersion: "2.5.4",
+  npmArchiveBytes: 3_072_353,
+  npmArchiveSha256: "fa0711dd513fa1386bbad3962a292cb813461cb57dedf07d6eb7efe76dffe897",
+  npmArchiveUrl: "https://registry.npmjs.org/npm/-/npm-12.2.3.tgz",
+  npmVersion: "12.2.3",
+  numpyDigest: "9c3e1ac3cd5d3329f4d38709ff4c21f0621bbe8779c094d6de8ec8347246fcdc",
+  numpyFilename: "numpy-2.5.5-cp315-cp315-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+  numpyVersion: "2.5.5",
   pythonImplementation: "CPython",
-  pythonVersion: "3.15.2",
+  pythonVersion: "3.15.3",
 });
 
 // Workflows read the Node version from this file. runtimePolicy.nodeVersion
@@ -5195,7 +5195,7 @@ function validateGoModule(root, findings) {
     "",
     `go ${runtimePolicy.goVersion}`,
     "",
-    "require github.com/yuin/goldmark/v2 v2.1.15",
+    "require github.com/yuin/goldmark/v2 v2.2.1",
     "",
   ].join("\n");
   if (readText(root, relativePath).replaceAll("\r\n", "\n") !== expected) {
@@ -5204,8 +5204,8 @@ function validateGoModule(root, findings) {
     );
   }
   const expectedSums = [
-    "github.com/yuin/goldmark/v2 v2.1.15 h1:pbpN8gBduyEjATzLcsZ5pEssSKRiWf//H2MtVl3sd2I=",
-    "github.com/yuin/goldmark/v2 v2.1.15/go.mod h1:G6M4/qOFtfn01/o14BU1UR2Lo5N3S9Qo7xCuz/sHjGQ=",
+    "github.com/yuin/goldmark/v2 v2.2.1 h1:eMEwoRzgYbBlKWfk+lC0qdM60u/Vj8urUlXM0enygkk=",
+    "github.com/yuin/goldmark/v2 v2.2.1/go.mod h1:G6M4/qOFtfn01/o14BU1UR2Lo5N3S9Qo7xCuz/sHjGQ=",
     "",
   ].join("\n");
   if (readText(root, "tooling/go.sum").replaceAll("\r\n", "\n") !== expectedSums) {

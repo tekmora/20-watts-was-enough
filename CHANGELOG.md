@@ -244,6 +244,18 @@ the exact diff; this file records why the project changed.
 
 ### Changed
 
+- Move the locked runtime and build pins to Node.js 26.15.1, npm 12.2.3,
+  CPython 3.15.3, NumPy 2.5.5, Goldmark v2.2.1, Docker Buildx 0.39.1 and
+  cosign v3.1.7, and refresh the Semgrep 1.190.0 and auxiliary Go module locks.
+  Every bound copy in the runtime locks, workflows, experiment manifests and
+  container definitions, release metadata, policy checks and contributor guide
+  moves with them.
+
+- Hold the Candidate 001 arms on client-go v0.36, the minor release of the
+  cluster they run against, and refuse a changed `go.sum` until the recorded
+  arm binaries are built again. The update bot no longer proposes single pins
+  of the Semgrep lock, which semgrep's own version limits refuse.
+
 - Start the Fixture 019 workstation job second instead of twelfth. Its rank
   dated from a 37-second run
   ([decision 0066](decisions/0066-create-longer-workstation-matrix-jobs-first.md));

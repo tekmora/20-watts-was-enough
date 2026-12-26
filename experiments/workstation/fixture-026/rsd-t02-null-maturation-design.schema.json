@@ -9,7 +9,7 @@
     "export": "assertFixture026RsdT02NullMaturationDesign",
     "version_export": "FIXTURE_026_RSD_T02_NULL_MATURATION_DESIGN_VERSION",
     "contract_version": "fixture-026.rsd-t02-null-maturation-design.v1",
-    "canonical_design_sha256": "7403645208332a60e714091fc02c7eabd372446d8b4d6a785dd9433504099e72",
+    "canonical_design_sha256": "530d9d997403ad98dbbedb80083f9e659e491fbb0da6498fe8919ce3ac56e79a",
     "test": "rsd-t02-null-maturation-contract.test.mjs"
   },
   "required": [

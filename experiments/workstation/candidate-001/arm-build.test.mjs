@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { join, basename } from 'node:path';
 import { buildArms, checkBuildInfo, verifyArmBinaries } from './arm-build.mjs';
 import { loadConfig } from './config.mjs';
@@ -31,6 +32,11 @@ async function fixture(t, { differ = false, settings = '' } = {}) {
       return { stdout: Buffer.from(info(config.arm_build, settings)) };
     } } };
 }
+
+test('R38 arm-build: the recorded go.sum hash matches the tracked module lock', async () => {
+  const goSum = await readBounded(fileURLToPath(new URL('./arms/go.sum', import.meta.url)), 1048576);
+  assert.equal(base.arm_build.go_sum, sha256(goSum), 'arms/go.sum changed: run arm-build.mjs --write-config');
+});
 
 test('R38 arm-build: equal builds write exclusive record with complete build arguments', async (t) => {
   const f = await fixture(t), record = await buildArms({ out: f.parent }, f.effects);
