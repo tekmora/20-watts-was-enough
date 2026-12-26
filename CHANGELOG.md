@@ -240,7 +240,8 @@ the exact diff; this file records why the project changed.
   The locked Python and NumPy runtime in CI follows both shards, and policy
   checks cover the twelve allowlisted shard scripts and the Fixture 019
   manifest inventory, including `python-runtime.test.mjs`.
-  Two processes that prepare the Python environment at once now share one copy
+  Two processes that prepare the Python environment at once now share one copy,
+  and the cache keeps one environment for each locked Python and NumPy version
   ([decision 0142](decisions/0142-split-fixture-019-into-two-shards.md)).
 
 - The update bot now moves approved action commits with the workflows, and the

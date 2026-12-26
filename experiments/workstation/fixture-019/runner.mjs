@@ -98,13 +98,23 @@ function configuredFixture019Python(environment) {
   return configured;
 }
 
-// readPythonEnvironmentLock loads python-environment.lock.json and requires python_version.
+// readPythonEnvironmentLock loads python-environment.lock.json and requires python_version
+// and the NumPy version, which name the cached venv.
 function readPythonEnvironmentLock() {
   const lock = JSON.parse(readFileSync(lockFilePath, "utf8"));
   if (typeof lock.python_version !== "string" || lock.python_version === "") {
     throw new Error("python-environment.lock.json has no python_version.");
   }
+  if (typeof lock.packages?.numpy !== "string" || lock.packages.numpy === "") {
+    throw new Error("python-environment.lock.json has no NumPy version.");
+  }
   return lock;
+}
+
+// cachedVenvDir names the venv after both locked versions, so worktrees that pin different
+// versions never replace each other's venv in a shared cache.
+function cachedVenvDir(cacheRoot, lock) {
+  return path.join(cacheRoot, `venv-${lock.python_version}-numpy-${lock.packages.numpy}`);
 }
 
 // matchesLockedRuntime probes command via worker.py's environment action under environment
@@ -157,8 +167,8 @@ function versionedPythonName(version) {
 // fixture019PythonCommand returns the interpreter Fixture 019 spawns in lookup order:
 // (1) the absolute path in TWENTYW_FIXTURE_019_PYTHON (relative paths are refused so the
 // choice cannot depend on the working directory); (2) a valid user-owned cached venv at
-// <XDG_CACHE_HOME or ~/.cache>/fixture-019-python/venv-<version>/bin/python accepted by the
-// worker runtime probe; (3) python{major}.{minor} on environment.PATH when accepted by the
+// <XDG_CACHE_HOME or ~/.cache>/fixture-019-python/venv-<version>-numpy-<version>/bin/python
+// accepted by the worker runtime probe; (3) python{major}.{minor} on environment.PATH when accepted by the
 // worker runtime probe; or (4) bare `python` as last resort. Never provisions a venv; call
 // provisionFixture019Python for that. Callers still check the runtime against
 // python-environment.lock.json.
@@ -167,7 +177,7 @@ export function fixture019PythonCommand(environment = process.env) {
   if (configured !== null) return configured;
   const lock = readPythonEnvironmentLock();
   const cacheRoot = fixture019CacheRoot(environment);
-  const venvDir = path.join(cacheRoot, `venv-${lock.python_version}`);
+  const venvDir = cachedVenvDir(cacheRoot, lock);
   const venvBin = path.join(venvDir, "bin", "python");
   if (isValidVenv(cacheRoot, venvDir, venvBin, lock, environment)) return venvBin;
   const versioned = versionedPythonName(lock.python_version);
@@ -261,25 +271,27 @@ function publishStagedVenv(staging, venvDir) {
   if (movedExisting) rmSync(oldDir, { recursive: true, force: true });
 }
 
-// venvIdentity returns the device and inode of target, or null when target cannot be read, so
-// an unusable cache does not stop the lookup of a matching interpreter on PATH.
-function venvIdentity(target) {
+// entryIdentity returns the device, inode and creation time of target, because a file system may
+// give the inode of a removed directory to a new one. It returns null when target cannot be
+// read, so an unusable cache does not stop the lookup of a matching interpreter on PATH.
+function entryIdentity(target) {
   try {
     const info = lstatSync(target, { bigint: true });
-    return `${info.dev}:${info.ino}`;
+    return `${info.dev}:${info.ino}:${info.birthtimeNs}`;
   } catch {
     return null;
   }
 }
 
-// acquirePublicationLock creates lockDir, which only one process can do, and waits up to
-// timeoutMs while another process holds it. It never removes a lock it did not create.
+// acquirePublicationLock creates lockDir, which only one process can do, and returns its
+// identity. It waits up to timeoutMs while another process holds the lock and never removes a
+// lock it did not create.
 function acquirePublicationLock(lockDir, timeoutMs) {
   const deadline = performance.now() + timeoutMs;
   while (performance.now() < deadline) {
     try {
       mkdirSync(lockDir, { mode: 0o700 });
-      return;
+      return entryIdentity(lockDir);
     } catch (error) {
       if (error.code !== "EEXIST") throw error;
     }
@@ -298,10 +310,10 @@ function acquirePublicationLock(lockDir, timeoutMs) {
 // Another process published any other entry, so that one stays in place and the call throws.
 function publishUnlessUsable(staging, venvDir, identityBefore, lockTimeoutMs, isUsable) {
   const lockDir = `${venvDir}.lock`;
-  acquirePublicationLock(lockDir, lockTimeoutMs);
+  const ownLock = acquirePublicationLock(lockDir, lockTimeoutMs);
   try {
     if (isUsable()) return false;
-    const current = venvIdentity(venvDir);
+    const current = entryIdentity(venvDir);
     if (current !== null && current !== identityBefore) {
       throw new Error(
         `Fixture 019 venv ${venvDir} was published by another process and failed the locked runtime check. `
@@ -311,8 +323,8 @@ function publishUnlessUsable(staging, venvDir, identityBefore, lockTimeoutMs, is
     publishStagedVenv(staging, venvDir);
     return true;
   } finally {
-    // force: a lock directory that someone removed by hand is no publication failure.
-    rmSync(lockDir, { recursive: true, force: true });
+    // Someone may have removed the lock by hand, and another process may have taken a new one.
+    if (ownLock !== null && entryIdentity(lockDir) === ownLock) rmSync(lockDir, { recursive: true, force: true });
   }
 }
 
@@ -416,10 +428,10 @@ export function provisionFixture019Python(
   if (configured !== null) return configured;
   const lock = readPythonEnvironmentLock();
   const cacheRoot = fixture019CacheRoot(environment);
-  const venvDir = path.join(cacheRoot, `venv-${lock.python_version}`);
+  const venvDir = cachedVenvDir(cacheRoot, lock);
   const venvBin = path.join(venvDir, "bin", "python");
   // Read before the check: a venv published after this line must count as another one.
-  const identityBefore = venvIdentity(venvDir);
+  const identityBefore = entryIdentity(venvDir);
   const isUsable = () => isValidVenv(cacheRoot, venvDir, venvBin, lock, environment);
   if (isUsable()) return venvBin;
   const versioned = versionedPythonName(lock.python_version);

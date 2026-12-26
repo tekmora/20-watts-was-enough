@@ -92,10 +92,15 @@ async function writePythonPathStub(filePath, defaultRecord, pythonPathRecord) {
   await chmod(filePath, 0o755);
 }
 
+// cachedVenvName is the directory name the runner must use for lock in the shared cache.
+function cachedVenvName(lock) {
+  return `venv-${lock.python_version}-numpy-${lock.packages.numpy}`;
+}
+
 // writeCachedVenvStub creates <xdgDir>/fixture-019-python/venv-<version>/bin/python
 // answering the worker environment action with record, and returns that interpreter path.
-async function writeCachedVenvStub(xdgDir, version, record) {
-  const binDir = path.join(xdgDir, "fixture-019-python", `venv-${version}`, "bin");
+async function writeCachedVenvStub(xdgDir, lock, record) {
+  const binDir = path.join(xdgDir, "fixture-019-python", cachedVenvName(lock), "bin");
   await mkdir(binDir, { recursive: true });
   const venvBin = path.join(binDir, "python");
   await writeWorkerStub(venvBin, record, 0);
@@ -210,8 +215,9 @@ function resolveSystemBin(name) {
 }
 
 // writeHungVenvBaseStub writes a base interpreter stub on pathDir that passes the stdlib
-// base probe and, on `-m venv <staging>`, creates staging, starts a background `sleep 30`
-// grandchild recorded at pidFile, and sleeps 30 s itself.
+// base probe and, on `-m venv <staging>`, creates staging, starts a background grandchild
+// recorded at pidFile, and sleeps 30 s itself. The grandchild ends after about 30 s or as soon as the
+// directory of pidFile is removed, so a failed test leaves no process and needs no signal.
 async function writeHungVenvBaseStub(pathDir, name, { baseVersion, pidFile, sleepBin, mkdirBin }) {
   const baseInfo = JSON.stringify({
     python_implementation: "CPython",
@@ -226,7 +232,7 @@ async function writeHungVenvBaseStub(pathDir, name, { baseVersion, pidFile, slee
     "fi",
     "if [ \"$1\" = \"-m\" ] && [ \"$2\" = \"venv\" ]; then",
     `  "${mkdirBin}" -p "$3"`,
-    `  "${sleepBin}" 30 &`,
+    `  (n=0; while [ $n -lt 600 ] && [ -d "${path.dirname(pidFile)}" ]; do n=$((n+1)); "${sleepBin}" 0.05; done) &`,
     `  printf '%s\\n' "$!" > "${pidFile}"`,
     `  exec "${sleepBin}" 30`,
     "fi",
@@ -288,7 +294,7 @@ test("unset or empty interpreter override resolves cached venv, matching PATH py
     await writeWorkerStub(path.join(pathDir, versioned), locked);
     assert.equal(fixture019PythonCommand(env), versioned);
 
-    const venvBin = await writeCachedVenvStub(xdgDir, lock.python_version, locked);
+    const venvBin = await writeCachedVenvStub(xdgDir, lock, locked);
     assert.equal(fixture019PythonCommand(env), venvBin);
     assert.equal(fixture019PythonCommand({ ...env, [FIXTURE_019_PYTHON_VARIABLE]: "" }), venvBin);
   });
@@ -297,7 +303,7 @@ test("unset or empty interpreter override resolves cached venv, matching PATH py
 test("relative or empty XDG_CACHE_HOME is ignored during interpreter resolution", posixStubOnly, async () => {
   const lock = await readLock();
   await withIsolatedEnvironment(async ({ xdgDir, pathDir }) => {
-    const relStubBin = await writeCachedVenvStub(xdgDir, lock.python_version, lockedRecord(lock));
+    const relStubBin = await writeCachedVenvStub(xdgDir, lock, lockedRecord(lock));
     const relXdg = `${"../".repeat(20)}${xdgDir.slice(1)}`;
     assert.equal(path.isAbsolute(relXdg), false);
     const baseline = fixture019PythonCommand({ PATH: pathDir });
@@ -306,7 +312,7 @@ test("relative or empty XDG_CACHE_HOME is ignored during interpreter resolution"
     assert.equal(withRelative, baseline);
     assert.equal(withEmpty, baseline);
     assert.notEqual(withRelative, relStubBin);
-    assert.notEqual(withRelative, path.join(relXdg, "fixture-019-python", `venv-${lock.python_version}`, "bin", "python"));
+    assert.notEqual(withRelative, path.join(relXdg, "fixture-019-python", cachedVenvName(lock), "bin", "python"));
   });
 });
 
@@ -444,7 +450,7 @@ test("a cached venv is refused when micro version, numpy version, or implementat
   ];
   for (const mismatched of cases) {
     await withIsolatedEnvironment(async ({ xdgDir, pathDir }) => {
-      const venvBin = await writeCachedVenvStub(xdgDir, lock.python_version, mismatched);
+      const venvBin = await writeCachedVenvStub(xdgDir, lock, mismatched);
       const resolved = fixture019PythonCommand({ XDG_CACHE_HOME: xdgDir, PATH: pathDir });
       assert.equal(resolved, "python");
       assert.notEqual(resolved, venvBin);
@@ -457,12 +463,12 @@ test("a cached venv is refused when venvDir or cache root is a symbolic link to 
   const locked = lockedRecord(lock);
   await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
     const targetRoot = path.join(root, "real-xdg");
-    await writeCachedVenvStub(targetRoot, lock.python_version, locked);
+    await writeCachedVenvStub(targetRoot, lock, locked);
     const cacheRoot = path.join(xdgDir, "fixture-019-python");
     await mkdir(cacheRoot, { recursive: true });
     await symlink(
-      path.join(targetRoot, "fixture-019-python", `venv-${lock.python_version}`),
-      path.join(cacheRoot, `venv-${lock.python_version}`),
+      path.join(targetRoot, "fixture-019-python", cachedVenvName(lock)),
+      path.join(cacheRoot, cachedVenvName(lock)),
     );
     assert.equal(fixture019PythonCommand({ XDG_CACHE_HOME: xdgDir, PATH: pathDir }), "python");
 
@@ -477,7 +483,7 @@ test("fixture019PythonCommand kills a SIGTERM-ignoring cached venv stub within 1
   const lock = await readLock();
   const sleepBin = resolveSystemBin("sleep");
   await withIsolatedEnvironment(async ({ xdgDir, pathDir }) => {
-    const binDir = path.join(xdgDir, "fixture-019-python", `venv-${lock.python_version}`, "bin");
+    const binDir = path.join(xdgDir, "fixture-019-python", cachedVenvName(lock), "bin");
     await mkdir(binDir, { recursive: true });
     const hungStub = path.join(binDir, "python");
     await writeFile(hungStub, `#!/bin/sh\ntrap '' TERM\nexec "${sleepBin}" 60\n`);
@@ -504,7 +510,7 @@ test("provisionFixture019Python refuses a relative override and returns a matchi
     await writeWorkerStub(path.join(pathDir, versioned), lockedRecord(lock));
     const resolved = provisionFixture019Python({ XDG_CACHE_HOME: uncreatedXdg, PATH: pathDir });
     assert.equal(resolved, versioned);
-    assert.equal(existsSync(path.join(uncreatedXdg, "fixture-019-python", `venv-${lock.python_version}`)), false);
+    assert.equal(existsSync(path.join(uncreatedXdg, "fixture-019-python", cachedVenvName(lock))), false);
     assert.equal(existsSync(uncreatedXdg), false);
   });
 });
@@ -524,7 +530,7 @@ test("provisionFixture019Python refuses a base stub reporting 3.15.1 without lea
         && error.message.includes(lock.python_version),
     );
     const cacheRoot = path.join(xdgDir, "fixture-019-python");
-    const venvDir = path.join(cacheRoot, `venv-${lock.python_version}`);
+    const venvDir = path.join(cacheRoot, cachedVenvName(lock));
     assert.equal(existsSync(venvDir), false);
     const entries = existsSync(cacheRoot) ? await readdir(cacheRoot) : [];
     assert.deepEqual(entries.filter((name) => name.includes(".staging-")), []);
@@ -537,7 +543,7 @@ test("provisionFixture019Python removes failed staging without deleting venvDir 
   const versioned = versionedName(lock);
   await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
     const cacheRoot = path.join(xdgDir, "fixture-019-python");
-    const venvDir = path.join(cacheRoot, `venv-${lock.python_version}`);
+    const venvDir = path.join(cacheRoot, cachedVenvName(lock));
     await mkdir(venvDir, { recursive: true });
     const markerPath = path.join(venvDir, "keep.txt");
     await writeFile(markerPath, "preserve-on-failed-staging");
@@ -551,7 +557,7 @@ test("provisionFixture019Python removes failed staging without deleting venvDir 
       /staged venv failed locked runtime validation/u,
     );
     assert.equal(await readFile(markerPath, "utf8"), "preserve-on-failed-staging");
-    assert.deepEqual(await readdir(cacheRoot), [`venv-${lock.python_version}`]);
+    assert.deepEqual(await readdir(cacheRoot), [cachedVenvName(lock)]);
 
     await writeBaseProvisionStub(root, pathDir, versioned, {
       baseVersion: lock.python_version,
@@ -560,7 +566,7 @@ test("provisionFixture019Python removes failed staging without deleting venvDir 
     const publishedBin = provisionFixture019Python({ XDG_CACHE_HOME: xdgDir, PATH: pathDir });
     assert.equal(publishedBin, path.join(venvDir, "bin", "python"));
     assert.equal(existsSync(markerPath), false);
-    assert.deepEqual(await readdir(cacheRoot), [`venv-${lock.python_version}`]);
+    assert.deepEqual(await readdir(cacheRoot), [cachedVenvName(lock)]);
     assert.equal(fixture019PythonCommand({ XDG_CACHE_HOME: xdgDir, PATH: pathDir }), publishedBin);
   });
 });
@@ -607,7 +613,7 @@ test("a timed-out venv step kills the step's process group and leaves no staging
     assert.ok(Number.isInteger(grandchildPid) && grandchildPid > 1, `invalid grandchild pid: ${grandchildPid}`);
     await waitForProcessExit(grandchildPid);
     const cacheRoot = path.join(xdgDir, "fixture-019-python");
-    const venvDir = path.join(cacheRoot, `venv-${lock.python_version}`);
+    const venvDir = path.join(cacheRoot, cachedVenvName(lock));
     assert.equal(existsSync(venvDir), false);
     const entries = existsSync(cacheRoot) ? await readdir(cacheRoot) : [];
     assert.deepEqual(entries.filter((name) => name.includes(".staging-")), []);
@@ -651,7 +657,7 @@ test("a failed venv publication restores the previous venv and leaves no staging
   const rmBin = resolveSystemBin("rm");
   await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
     const cacheRoot = path.join(xdgDir, "fixture-019-python");
-    const venvDir = path.join(cacheRoot, `venv-${lock.python_version}`);
+    const venvDir = path.join(cacheRoot, cachedVenvName(lock));
     await mkdir(venvDir, { recursive: true });
     const markerPath = path.join(venvDir, "keep.txt");
     await writeFile(markerPath, "preserve-on-failed-publication");
@@ -666,7 +672,7 @@ test("a failed venv publication restores the previous venv and leaves no staging
       { code: "ENOENT", syscall: "rename" },
     );
     assert.equal(await readFile(markerPath, "utf8"), "preserve-on-failed-publication");
-    assert.deepEqual(await readdir(cacheRoot), [`venv-${lock.python_version}`]);
+    assert.deepEqual(await readdir(cacheRoot), [cachedVenvName(lock)]);
   });
 });
 
@@ -674,7 +680,7 @@ test("a venv that another process published during the build is kept", posixStub
   const lock = await readLock();
   await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
     const cacheRoot = path.join(xdgDir, "fixture-019-python");
-    const venvDir = path.join(cacheRoot, `venv-${lock.python_version}`);
+    const venvDir = path.join(cacheRoot, cachedVenvName(lock));
     await writeBaseProvisionStub(root, pathDir, versionedName(lock), {
       baseVersion: lock.python_version,
       stagedRecord: lockedRecord(lock),
@@ -683,7 +689,7 @@ test("a venv that another process published during the build is kept", posixStub
     const publishedBin = provisionFixture019Python({ XDG_CACHE_HOME: xdgDir, PATH: pathDir });
     assert.equal(publishedBin, path.join(venvDir, "bin", "python"));
     assert.equal(await readFile(path.join(venvDir, "created-as.txt"), "utf8"), venvDir);
-    assert.deepEqual(await readdir(cacheRoot), [`venv-${lock.python_version}`]);
+    assert.deepEqual(await readdir(cacheRoot), [cachedVenvName(lock)]);
   });
 });
 
@@ -819,9 +825,9 @@ for (const [cacheState, staleNumpy] of [["an empty", null], ["an outdated", "0.0
     const lock = await readLock();
     await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
       const cacheRoot = path.join(xdgDir, "fixture-019-python");
-      const venvBin = path.join(cacheRoot, `venv-${lock.python_version}`, "bin", "python");
+      const venvBin = path.join(cacheRoot, cachedVenvName(lock), "bin", "python");
       if (staleNumpy !== null) {
-        await writeCachedVenvStub(xdgDir, lock.python_version, { ...lockedRecord(lock), numpy_version: staleNumpy });
+        await writeCachedVenvStub(xdgDir, lock, { ...lockedRecord(lock), numpy_version: staleNumpy });
       }
       await writeBaseProvisionStub(root, pathDir, versionedName(lock), {
         baseVersion: lock.python_version,
@@ -838,7 +844,7 @@ for (const [cacheState, staleNumpy] of [["an empty", null], ["an outdated", "0.0
         { code: 0, stdout: venvBin, stderr: "" },
       ]);
       assert.equal(fixture019PythonCommand(environment), venvBin);
-      assert.deepEqual(await readdir(cacheRoot), [`venv-${lock.python_version}`]);
+      assert.deepEqual(await readdir(cacheRoot), [cachedVenvName(lock)]);
     });
   });
 }
@@ -847,7 +853,7 @@ test("a venv published while the outdated one is being checked is kept", posixSt
   const lock = await readLock();
   await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
     const cacheRoot = path.join(xdgDir, "fixture-019-python");
-    const venvDir = path.join(cacheRoot, `venv-${lock.python_version}`);
+    const venvDir = path.join(cacheRoot, cachedVenvName(lock));
     await writeBaseProvisionStub(root, pathDir, versionedName(lock), {
       baseVersion: lock.python_version,
       stagedRecord: lockedRecord(lock),
@@ -860,16 +866,20 @@ test("a venv published while the outdated one is being checked is kept", posixSt
       "await import('./make-staged.mjs');",
       "",
     ].join("\n"));
-    const outdatedBin = await writeCachedVenvStub(xdgDir, lock.python_version, lockedRecord(lock));
+    const outdatedBin = await writeCachedVenvStub(xdgDir, lock, lockedRecord(lock));
     await writeFile(outdatedBin, `#!/bin/sh\n"${process.execPath}" "${swapPath}" "${venvDir}"\nexit 1\n`);
     const publishedBin = provisionFixture019Python({ XDG_CACHE_HOME: xdgDir, PATH: pathDir });
     assert.equal(publishedBin, path.join(venvDir, "bin", "python"));
     assert.equal(await readFile(path.join(venvDir, "created-as.txt"), "utf8"), venvDir);
-    assert.deepEqual(await readdir(cacheRoot), [`venv-${lock.python_version}`]);
+    assert.deepEqual(await readdir(cacheRoot), [cachedVenvName(lock)]);
   });
 });
 
-for (const [event, removeLock] of [["", false], [", also when its lock directory disappears", true]]) {
+for (const [event, takeLock, left] of [
+  ["", "", []],
+  [", also when its lock directory disappears", "rmdir", []],
+  [", and a lock that another process took meanwhile stays", "rmdir mkdir", [".lock"]],
+]) {
   test(`a cached venv that fails only its first check is kept${event}`, posixStubOnly, async () => {
     const lock = await readLock();
     await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
@@ -877,40 +887,74 @@ for (const [event, removeLock] of [["", false], [", also when its lock directory
         baseVersion: lock.python_version,
         stagedRecord: lockedRecord(lock),
       });
-      const venvBin = await writeCachedVenvStub(xdgDir, lock.python_version, lockedRecord(lock));
+      const venvBin = await writeCachedVenvStub(xdgDir, lock, lockedRecord(lock));
       const checked = path.join(root, "checked");
-      const lockDir = path.join(xdgDir, "fixture-019-python", `venv-${lock.python_version}.lock`);
-      const secondCheck = removeLock ? `"${resolveSystemBin("rmdir")}" "${lockDir}" || exit 1\n` : "";
+      const lockDir = path.join(xdgDir, "fixture-019-python", `${cachedVenvName(lock)}.lock`);
+      const secondCheck = takeLock.split(" ").filter(Boolean)
+        .map((name) => `"${resolveSystemBin(name)}" "${lockDir}" || exit 1\n`)
+        .join(`"${resolveSystemBin("sleep")}" 0.05\n`); // so that the new lock gets a later creation time
       const answer = (await readFile(venvBin, "utf8")).replace("#!/bin/sh\n", "");
       await writeFile(venvBin, `#!/bin/sh\nif [ ! -e "${checked}" ]; then : > "${checked}"; exit 1; fi\n${secondCheck}${answer}`);
       assert.equal(provisionFixture019Python({ XDG_CACHE_HOME: xdgDir, PATH: pathDir }), venvBin);
       assert.match(await readFile(venvBin, "utf8"), /checked/u);
-      assert.deepEqual(await readdir(path.join(xdgDir, "fixture-019-python")), [`venv-${lock.python_version}`]);
+      assert.deepEqual(
+        (await readdir(path.join(xdgDir, "fixture-019-python"))).sort(),
+        ["", ...left].map((suffix) => `${cachedVenvName(lock)}${suffix}`),
+      );
     });
   });
 }
 
-test("a venv that another process published for another lock is refused and left in place", posixStubOnly, async () => {
+for (const [event, sameInode] of [["", false], [", also when it got the inode of the replaced one", true]]) {
+  test(`a venv that another process published and that fails the check is refused and left in place${event}`, { ...posixStubOnly, timeout: 30_000 }, async (t) => {
+    const lock = await readLock();
+    await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
+      const cacheRoot = path.join(xdgDir, "fixture-019-python");
+      const venvDir = path.join(cacheRoot, cachedVenvName(lock));
+      const otherVenv = path.join(root, "other");
+      await writeBaseProvisionStub(root, pathDir, versionedName(lock), {
+        baseVersion: lock.python_version,
+        stagedRecord: lockedRecord(lock),
+      });
+      await mkdir(path.join(otherVenv, "bin"), { recursive: true });
+      await writeWorkerStub(path.join(otherVenv, "bin", "python"), { ...lockedRecord(lock), numpy_version: "0.0.0" });
+      // The file system clock advances in steps, so directories made at once can share a creation time.
+      await delay(50);
+      const outdatedBin = await writeCachedVenvStub(xdgDir, lock, lockedRecord(lock));
+      const swap = `const fs = require("node:fs"); fs.renameSync("${venvDir}", "${root}/outdated"); fs.renameSync("${otherVenv}", "${venvDir}");`;
+      await writeFile(outdatedBin, `#!/bin/sh\n"${process.execPath}" -e '${swap}'\nexit 1\n`);
+      const inodePath = path.join(root, "inode.mjs");
+      await writeFile(inodePath, [
+        "import fs from 'node:fs';",
+        "import { syncBuiltinESMExports } from 'node:module';",
+        "const { lstatSync } = fs;",
+        `fs.lstatSync = (target, options) => Object.assign(lstatSync(target, options), ${sameInode ? "options?.bigint && { ino: 1n }" : "{}"});`,
+        "syncBuiltinESMExports();",
+        "",
+      ].join("\n"));
+      const result = await provisionInChild(inodePath, { XDG_CACHE_HOME: xdgDir, PATH: pathDir }, "a", "b", t.signal);
+      assert.equal(result.code, 1);
+      assert.ok(result.stderr.includes(`${venvDir} was published by another process`), result.stderr);
+      assert.match(await readFile(outdatedBin, "utf8"), /0\.0\.0/u);
+      assert.deepEqual(await readdir(cacheRoot), [cachedVenvName(lock)]);
+    });
+  });
+}
+
+test("a venv for another locked NumPy version stays in the shared cache", posixStubOnly, async () => {
   const lock = await readLock();
   await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
-    const cacheRoot = path.join(xdgDir, "fixture-019-python");
-    const venvDir = path.join(cacheRoot, `venv-${lock.python_version}`);
-    const otherVenv = path.join(root, "other");
+    const otherLock = { ...lock, packages: { ...lock.packages, numpy: "0.0.0" } };
+    const otherBin = await writeCachedVenvStub(xdgDir, otherLock, { ...lockedRecord(lock), numpy_version: "0.0.0" });
     await writeBaseProvisionStub(root, pathDir, versionedName(lock), {
       baseVersion: lock.python_version,
       stagedRecord: lockedRecord(lock),
     });
-    await mkdir(path.join(otherVenv, "bin"), { recursive: true });
-    await writeWorkerStub(path.join(otherVenv, "bin", "python"), { ...lockedRecord(lock), numpy_version: "0.0.0" });
-    const outdatedBin = await writeCachedVenvStub(xdgDir, lock.python_version, lockedRecord(lock));
-    const swap = `const fs = require("node:fs"); fs.renameSync("${venvDir}", "${root}/outdated"); fs.renameSync("${otherVenv}", "${venvDir}");`;
-    await writeFile(outdatedBin, `#!/bin/sh\n"${process.execPath}" -e '${swap}'\nexit 1\n`);
-    assert.throws(
-      () => provisionFixture019Python({ XDG_CACHE_HOME: xdgDir, PATH: pathDir }),
-      (error) => error.message.includes(venvDir) && error.message.includes("published by another process"),
-    );
-    assert.match(await readFile(outdatedBin, "utf8"), /0\.0\.0/u);
-    assert.deepEqual(await readdir(cacheRoot), [`venv-${lock.python_version}`]);
+    const cacheRoot = path.join(xdgDir, "fixture-019-python");
+    const publishedBin = provisionFixture019Python({ XDG_CACHE_HOME: xdgDir, PATH: pathDir });
+    assert.equal(publishedBin, path.join(cacheRoot, cachedVenvName(lock), "bin", "python"));
+    assert.match(await readFile(otherBin, "utf8"), /0\.0\.0/u);
+    assert.deepEqual((await readdir(cacheRoot)).sort(), [cachedVenvName(otherLock), cachedVenvName(lock)].sort());
   });
 });
 
@@ -928,7 +972,7 @@ test("a publication lock that stays held is named after the bound and left in pl
   const lock = await readLock();
   await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
     const cacheRoot = path.join(xdgDir, "fixture-019-python");
-    const lockName = `venv-${lock.python_version}.lock`;
+    const lockName = `${cachedVenvName(lock)}.lock`;
     await mkdir(path.join(cacheRoot, lockName), { recursive: true });
     await writeBaseProvisionStub(root, pathDir, versionedName(lock), {
       baseVersion: lock.python_version,
