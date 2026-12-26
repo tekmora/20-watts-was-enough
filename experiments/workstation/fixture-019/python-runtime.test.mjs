@@ -994,8 +994,14 @@ test("a publication lock that stays held is named after the bound and left in pl
 
 test("processHasExited treats an unreaped zombie as exited and a live process as running", { ...posixStubOnly, timeout: 15_000 }, async () => {
   const shBin = resolveSystemBin("sh");
-  const parent = spawn(shBin, ["-c", "sleep 0 & echo $!; exec sleep 10"], {
-    stdio: ["ignore", "pipe", "ignore"],
+  // A shell reaps a child that ends before exec replaces the shell. The child therefore waits
+  // for the end of standard input, and its pid is printed only by the program that exec starts.
+  // The pause before exec keeps the window open in which a child that ends early is reaped.
+  const holder = "console.log(process.argv[1]); setTimeout(() => {}, 10_000);";
+  const parent = spawn(shBin, [
+    "-c", 'exec 3<&0; read _ <&3 & sleep 0.2; exec "$1" -e "$2" "$!"', "sh", process.execPath, holder,
+  ], {
+    stdio: ["pipe", "pipe", "ignore"],
     windowsHide: true,
   });
   const completion = new Promise((resolve) => {
@@ -1005,6 +1011,7 @@ test("processHasExited treats an unreaped zombie as exited and a live process as
   try {
     const zpid = Number(await readFirstStdoutLine(parent));
     assert.ok(Number.isInteger(zpid) && zpid > 1, `invalid zombie pid: ${zpid}`);
+    parent.stdin.end();
     await waitForZombieState(zpid);
     assert.doesNotThrow(() => process.kill(zpid, 0));
     assert.equal(processHasExited(zpid), true);
