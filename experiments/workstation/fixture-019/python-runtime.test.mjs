@@ -970,7 +970,7 @@ test("a cached venv whose check runs out of time twice is named and left in plac
   });
 });
 
-for (const failure of ["SIGHUP", "SIGINT", "SIGQUIT", "SIGKILL", "SIGTERM", "EAGAIN", "ENOMEM"]) {
+for (const failure of ["SIGHUP", "SIGINT", "SIGQUIT", "SIGKILL", "SIGTERM", "EAGAIN", "ENOMEM", "EMFILE", "ENFILE"]) {
   test(`a cached venv whose check the host stops with ${failure} is left in place`, { ...posixStubOnly, timeout: 30_000 }, async (t) => {
     const lock = await readLock();
     await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
@@ -1036,37 +1036,44 @@ test("a cached venv whose check prints too much is replaced", posixStubOnly, asy
   });
 });
 
-test("a cached venv that cannot be read under the lock is not replaced", { ...posixStubOnly, timeout: 30_000 }, async (t) => {
-  const lock = await readLock();
-  await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
-    await writeBaseProvisionStub(root, pathDir, versionedName(lock), {
-      baseVersion: lock.python_version,
-      stagedRecord: lockedRecord(lock),
+for (const [read, entry, bigint] of [
+  ["the identity read of the venv", "venv", true],
+  ["the ownership read of the venv", "venv", false],
+  ["the ownership read of the cache root", "cache root", false],
+]) {
+  test(`a cached venv is not replaced when ${read} fails under the lock`, { ...posixStubOnly, timeout: 30_000 }, async (t) => {
+    const lock = await readLock();
+    await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
+      await writeBaseProvisionStub(root, pathDir, versionedName(lock), {
+        baseVersion: lock.python_version,
+        stagedRecord: lockedRecord(lock),
+      });
+      const venvBin = await writeCachedVenvStub(xdgDir, lock, { ...lockedRecord(lock), numpy_version: "0.0.0" });
+      const venvDir = path.dirname(path.dirname(venvBin));
+      // Only the identity read asks for bigint values. The planted read fails while the publication lock exists.
+      const unreadablePath = path.join(root, "unreadable-venv.mjs");
+      await writeFile(unreadablePath, [
+        "import fs from 'node:fs';",
+        "import { syncBuiltinESMExports } from 'node:module';",
+        "const { existsSync, lstatSync } = fs;",
+        `const unreadable = ${JSON.stringify(entry === "venv" ? venvDir : path.dirname(venvDir))};`,
+        `const lockDir = ${JSON.stringify(`${venvDir}.lock`)};`,
+        "fs.lstatSync = (target, options) => {",
+        `  const planted = target === unreadable && Boolean(options?.bigint) === ${bigint} && existsSync(lockDir);`,
+        "  if (!planted) return lstatSync(target, options);",
+        "  throw Object.assign(new Error('EIO: planted'), { code: 'EIO' });",
+        "};",
+        "syncBuiltinESMExports();",
+        "",
+      ].join("\n"));
+      const result = await provisionInChild(unreadablePath, { XDG_CACHE_HOME: xdgDir, PATH: pathDir }, "a", "b", t.signal);
+      assert.equal(result.code, 1);
+      assert.match(result.stderr, /EIO: planted/u);
+      assert.match(await readFile(venvBin, "utf8"), /0\.0\.0/u);
+      assert.deepEqual(await readdir(path.dirname(venvDir)), [cachedVenvName(lock)]);
     });
-    const venvBin = await writeCachedVenvStub(xdgDir, lock, { ...lockedRecord(lock), numpy_version: "0.0.0" });
-    const venvDir = path.dirname(path.dirname(venvBin));
-    // Only the identity read asks for bigint values; it fails while the publication lock exists.
-    const unreadablePath = path.join(root, "unreadable-venv.mjs");
-    await writeFile(unreadablePath, [
-      "import fs from 'node:fs';",
-      "import { syncBuiltinESMExports } from 'node:module';",
-      "const { existsSync, lstatSync } = fs;",
-      `const venvDir = ${JSON.stringify(venvDir)};`,
-      `const lockDir = ${JSON.stringify(`${venvDir}.lock`)};`,
-      "fs.lstatSync = (target, options) => {",
-      "  if (target !== venvDir || !options?.bigint || !existsSync(lockDir)) return lstatSync(target, options);",
-      "  throw Object.assign(new Error('EIO: planted'), { code: 'EIO' });",
-      "};",
-      "syncBuiltinESMExports();",
-      "",
-    ].join("\n"));
-    const result = await provisionInChild(unreadablePath, { XDG_CACHE_HOME: xdgDir, PATH: pathDir }, "a", "b", t.signal);
-    assert.equal(result.code, 1);
-    assert.match(result.stderr, /EIO: planted/u);
-    assert.match(await readFile(venvBin, "utf8"), /0\.0\.0/u);
-    assert.deepEqual(await readdir(path.dirname(venvDir)), [cachedVenvName(lock)]);
   });
-});
+}
 
 // pythonImportScript prints the module paths that a Python file may import, as directory
 // levels up from the file and path parts. It fails on an import whose name is only known at

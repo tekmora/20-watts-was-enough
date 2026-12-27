@@ -123,7 +123,7 @@ function cachedVenvDir(cacheRoot, lock) {
 
 // unfinishedProbeCodes are the spawnSync errors of a probe that the host stopped or could not
 // start. They say nothing about the probed runtime.
-const unfinishedProbeCodes = new Set(["ETIMEDOUT", "EAGAIN", "ENOMEM"]);
+const unfinishedProbeCodes = new Set(["ETIMEDOUT", "EAGAIN", "ENOMEM", "EMFILE", "ENFILE"]);
 
 // stopSignals end a probe on request from outside, for example when memory ran out or the
 // host shuts down. A crash of the runtime itself has another signal, such as SIGSEGV.
@@ -164,21 +164,28 @@ function matchesLockedRuntime(command, lock, environment) {
   return probeLockedRuntime(command, lock, environment) === "match";
 }
 
-// isOwnedDirectory requires target under lstatSync to be a real directory (not a symlink)
-// owned by process.getuid().
+// strictIsOwnedDirectory requires target under lstatSync to be a real directory (not a symlink)
+// owned by process.getuid(). It returns false when target does not exist and throws when it
+// cannot be read.
+function strictIsOwnedDirectory(target) {
+  const info = lstatSync(target, { throwIfNoEntry: false });
+  if (info === undefined) return false;
+  return info.isDirectory() && (process.getuid === undefined || info.uid === process.getuid());
+}
+
+// isOwnedDirectory returns false also when target cannot be read.
 function isOwnedDirectory(target) {
   try {
-    const info = lstatSync(target);
-    return info.isDirectory() && (process.getuid === undefined || info.uid === process.getuid());
+    return strictIsOwnedDirectory(target);
   } catch {
     return false;
   }
 }
 
 // probeCachedVenv returns the probeLockedRuntime outcome of venvBin, or "mismatch" when
-// cacheRoot or venvDir is not a real user-owned directory.
-function probeCachedVenv(cacheRoot, venvDir, venvBin, lock, environment) {
-  if (!isOwnedDirectory(cacheRoot) || !isOwnedDirectory(venvDir)) return "mismatch";
+// isOwned refuses cacheRoot or venvDir.
+function probeCachedVenv(cacheRoot, venvDir, venvBin, lock, environment, isOwned = isOwnedDirectory) {
+  if (!isOwned(cacheRoot) || !isOwned(venvDir)) return "mismatch";
   return probeLockedRuntime(venvBin, lock, environment);
 }
 
@@ -485,8 +492,7 @@ export function provisionFixture019Python(
   const venvBin = path.join(venvDir, "bin", "python");
   // Read before the check: a venv published after this line must count as another one.
   const identityBefore = entryIdentity(venvDir);
-  const probe = () => probeCachedVenv(cacheRoot, venvDir, venvBin, lock, environment);
-  if (probe() === "match") return venvBin;
+  if (probeCachedVenv(cacheRoot, venvDir, venvBin, lock, environment) === "match") return venvBin;
   const versioned = versionedPythonName(lock.python_version);
   if (matchesLockedRuntime(versioned, lock, environment)) return versioned;
   const baseCommand = selectBaseInterpreter(versioned, lock, environment);
@@ -499,6 +505,8 @@ export function provisionFixture019Python(
   let published = false;
   try {
     buildStagedVenv(baseCommand, staging, lock, environment, { venvTimeoutMs, installTimeoutMs });
+    // A directory that cannot be read here may be a valid venv in use, so the read is strict.
+    const probe = () => probeCachedVenv(cacheRoot, venvDir, venvBin, lock, environment, strictIsOwnedDirectory);
     published = publishUnlessUsable(staging, venvDir, identityBefore, lockTimeoutMs, probe);
   } finally {
     if (!published) rmSync(staging, { recursive: true, force: true });
