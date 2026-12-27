@@ -475,8 +475,8 @@ function buildStagedVenv(baseCommand, staging, lock, environment, { venvTimeoutM
 // bounds (60 s venv and 120 s pip install by default, killing the step's process group on
 // timeout or signal), and publishes under a lock it waits for at most lockTimeoutMs (30 s by
 // default), keeping a venv that passes a second check there and refusing to replace one whose
-// second check did not finish or that another process published. Intended for test setup, not
-// the runner CLI execution path.
+// second check did not finish, whose directory or cache root cannot be read, or that another
+// process published. Intended for test setup, not the runner CLI execution path.
 export function provisionFixture019Python(
   environment = process.env,
   { venvTimeoutMs = 60000, installTimeoutMs = 120000, lockTimeoutMs = 30000 } = {},
