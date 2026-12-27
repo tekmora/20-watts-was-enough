@@ -1996,7 +1996,7 @@ function validateCiImpactWorkstationJobs(jobs, relativePath, findings) {
     findings,
     pythonSteps.length === 2
       && pythonSteps.every((step) => (
-        step.if === "contains(format(' {0} ', matrix.scripts), ' test:workstation:fixture-019 ')"
+        step.if === "contains(format(' {0}', matrix.scripts), ' test:workstation:fixture-019:shard-')"
       )),
     `${relativePath}: only Fixture 019 may provision the locked scientific runtime in the artifact matrix`,
   );
@@ -4384,7 +4384,7 @@ function validateWorkstationShardManifestCoverage(
   relativePath,
 ) {
   const findings = [];
-  for (const fixture of ["026", "029"]) {
+  for (const fixture of ["019", "026", "029"]) {
     const implementation = workstationManifests?.[fixture]?.implementation;
     const tests = implementation?.tests;
     const fullTests = implementation?.full_tests;
@@ -4500,8 +4500,31 @@ function expectedFixture026SecondaryShardEntries() {
   ];
 }
 
+function expectedFixture019ShardEntries() {
+  return [
+    ["test:workstation:fixture-019:shard-1", workstationShardCommand([
+      "experiments/workstation/fixture-019/runner.test.mjs",
+      "experiments/workstation/fixture-019/python-runtime.test.mjs",
+      "experiments/workstation/fixture-019/checkpoint.test.mjs",
+      "experiments/workstation/fixture-019/contract.test.mjs",
+    ])],
+    ["test:workstation:fixture-019:shard-2", workstationShardCommand([
+      "experiments/workstation/fixture-019/t01-runner.test.mjs",
+      "experiments/workstation/fixture-019/t01-contract.test.mjs",
+      "experiments/workstation/fixture-019/t01-estimators.test.mjs",
+      "experiments/workstation/fixture-019/t01-generator.test.mjs",
+      "experiments/workstation/fixture-019/analysis.test.mjs",
+      "experiments/workstation/fixture-019/evaluator-agreement.test.mjs",
+      "experiments/workstation/fixture-019/promotion-evidence.test.mjs",
+      "experiments/workstation/fixture-019/scoring.test.mjs",
+      "experiments/workstation/fixture-019/simulator-boundaries.test.mjs",
+    ])],
+  ];
+}
+
 function expectedWorkstationShardCommands() {
   return new Map([
+    ...expectedFixture019ShardEntries(),
     ...expectedFixture026PrimaryShardEntries(),
     ...expectedFixture026SecondaryShardEntries(),
     ["test:workstation:fixture-029:shard-1", workstationShardCommand([
@@ -4522,14 +4545,14 @@ function validateWorkstationShardCommands(scripts, workstationManifests, relativ
   const findings = [];
   const expected = expectedWorkstationShardCommands();
   const actualShardNames = Object.keys(scripts)
-    .filter((name) => /^test:workstation:fixture-(026|029):shard-/.test(name))
+    .filter((name) => /^test:workstation:fixture-(019|026|029):shard-/.test(name))
     .sort();
   const expectedShardNames = [...expected.keys()].sort();
   if (
     actualShardNames.length !== expectedShardNames.length
     || actualShardNames.some((name, index) => name !== expectedShardNames[index])
   ) {
-    findings.push(`${relativePath}: workstation shard script identities must be exactly the ten allowlisted names`);
+    findings.push(`${relativePath}: workstation shard script identities must be exactly the twelve allowlisted names`);
   }
   for (const [name, command] of expected) {
     if (scripts[name] !== command) {
@@ -4635,7 +4658,7 @@ const requiredPackageScripts = [
 
 function loadWorkstationManifests(root, findings) {
   const workstationManifests = {};
-  for (const fixture of ["026", "029"]) {
+  for (const fixture of ["019", "026", "029"]) {
     const manifestPath = `experiments/workstation/manifests/fixture-${fixture}.json`;
     try {
       workstationManifests[fixture] = JSON.parse(readText(root, manifestPath));
