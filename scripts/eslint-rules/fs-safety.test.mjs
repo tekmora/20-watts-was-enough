@@ -203,6 +203,8 @@ tester.run("explicit-symlink-type", fsSafety.rules["explicit-symlink-type"], {
     'async function link(target, dest, type) { await symlink(target, dest, type); }',
     "async function link(target, dest, kind) { await symlink(target, dest, `${kind}`); }",
     'async function link(source, dest, entry) { await symlink(source, dest, entry.isDirectory() ? "junction" : "file"); }',
+    "function link(target, dest, type) { symlinkSync(target, dest, type); }",
+    "function link(target, dest, type, done) { fs.symlink(target, dest, type, done); }",
     "function link(...args) { return symlink(...args); }",
     "function link(target, ...rest) { return symlinkSync(target, ...rest); }",
     "function link(target, dest, ...rest) { return fs.symlink(target, dest, ...rest); }",
@@ -211,7 +213,7 @@ tester.run("explicit-symlink-type", fsSafety.rules["explicit-symlink-type"], {
   ],
   invalid: [
     {
-      // Planted review finding: a directory link without a type lets Windows guess "dir" and fail without privilege.
+      // Planted review finding: a directory link without a type lets Windows guess the kind of link.
       code: `async function stage(repositoryRoot) {
         await mkdir(path.join(repositoryRoot, "app"));
         await symlink(path.join(repositoryRoot, "app"), path.join(repositoryRoot, "tmp"));
@@ -231,6 +233,9 @@ tester.run("explicit-symlink-type", fsSafety.rules["explicit-symlink-type"], {
       "fs.symlinkSync(target, dest, undefined);",
       "fs.symlink(target, dest, (error) => { if (error) throw error; });",
       "symlink(target, dest, function (error) { return error; });",
+      "fs.symlink(target, dest, done);",
+      "symlink(target, dest, done);",
+      "symlinkSync(target, dest, void 0);",
     ].map((body) => ({ code: `async function link(target, dest) { ${body} }`, errors: [{ messageId: "type" }] })),
   ],
 });

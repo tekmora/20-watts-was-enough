@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -26,7 +26,11 @@ async function withSandbox(copied, callback) {
       if (entry.name === ".git" || copiedTops.has(entry.name)) continue;
       const source = path.join(projectRoot, entry.name);
       if (entry.isFile()) await cp(source, path.join(root, entry.name));
-      else await symlink(source, path.join(root, entry.name), entry.isDirectory() ? "junction" : "file");
+      else {
+        // stat follows a root entry that is itself a link, such as a shared node_modules.
+        const type = (await stat(source)).isDirectory() ? "junction" : "file";
+        await symlink(source, path.join(root, entry.name), type);
+      }
     }
     await callback(root);
   } finally {

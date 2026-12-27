@@ -16,7 +16,9 @@ import { withStableOpenedFileSync } from "./opened-file.mjs";
 import { parseStrictJson } from "./strict-json.mjs";
 
 const FIGURE_BUILD_REASON = "figure build script that the Praetor engine writes and its audit locks byte for byte";
-const MARKDOWN_GATE_REASON = "Markdown gate script that the Praetor engine writes and its audit locks byte for byte (MEL category A, shared end day)";
+const MARKDOWN_GATE_REASON = "Markdown gate script that the Praetor engine writes and its audit locks byte for byte. "
+  + "Risk: on Windows its self-test fixtures link files without a type, so Node guesses it. "
+  + "Remove when the engine passes a type at all four calls, issue 669 (MEL category A, shared end day)";
 const VENDOR_REASON = "interfig source that the Praetor engine vendors byte for byte from upstream";
 const CALENDAR_DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/u;
 const PATTERN_CHARACTERS = /[*?[\]{}()|!\\]|\/$|^\.{0,2}\//u;
