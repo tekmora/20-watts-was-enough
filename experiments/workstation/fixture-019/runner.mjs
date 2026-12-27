@@ -130,16 +130,19 @@ const brokenRuntimeCodes = new Set(["ENOENT", "ENOTDIR", "ELOOP", "ENOBUFS"]);
 // host shuts down. A crash of the runtime itself has another signal, such as SIGSEGV.
 const stopSignals = new Set(["SIGHUP", "SIGINT", "SIGQUIT", "SIGKILL", "SIGTERM"]);
 
-// isUnfinishedProbe reports a probe that ended before it could judge the runtime. EPIPE means
-// only that the runtime ended without reading its input, so its signal decides.
-function isUnfinishedProbe(probe) {
-  if (probe.error && probe.error.code !== "EPIPE") return !brokenRuntimeCodes.has(probe.error.code);
-  return stopSignals.has(probe.signal);
+// unfinishedProbeReason names the error code or signal that ended a probe before it could judge
+// the runtime, and returns null when it did judge it. EPIPE means only that the runtime ended
+// without reading its input, so its signal decides.
+function unfinishedProbeReason(probe) {
+  if (probe.error && probe.error.code !== "EPIPE") {
+    return brokenRuntimeCodes.has(probe.error.code) ? null : probe.error.code ?? probe.error.message;
+  }
+  return stopSignals.has(probe.signal) ? probe.signal : null;
 }
 
 // probeLockedRuntime probes command via worker.py's environment action under environment with a
 // 5 s SIGKILL timeout. It returns "match" only when assertFixture019Runtime accepts the answer,
-// "unfinished" when isUnfinishedProbe holds, and "mismatch" otherwise.
+// the unfinishedProbeReason when there is one, and "mismatch" otherwise.
 function probeLockedRuntime(command, lock, environment) {
   const probe = spawnSync(command, ["-B", workerScriptPath], {
     cwd: fixtureRoot,
@@ -150,7 +153,8 @@ function probeLockedRuntime(command, lock, environment) {
     killSignal: "SIGKILL",
     windowsHide: true,
   });
-  if (isUnfinishedProbe(probe)) return "unfinished";
+  const unfinished = unfinishedProbeReason(probe);
+  if (unfinished !== null) return unfinished;
   if (probe.error || probe.status !== 0 || typeof probe.stdout !== "string") return "mismatch";
   try {
     const response = JSON.parse(probe.stdout.trim());
@@ -353,11 +357,11 @@ function acquirePublicationLock(lockDir, timeoutMs) {
 // one named by identityBefore, so another process published it. An entry that cannot be read
 // also throws.
 function assertReplaceable(venvDir, identityBefore, outcome) {
-  if (outcome === "unfinished") {
+  if (outcome !== "mismatch") {
     throw new Error(
-      `The locked runtime check of the Fixture 019 venv ${venvDir} ran out of time, was stopped from outside or could not start, so the venv was left in place. `
+      `The locked runtime check of the Fixture 019 venv ${venvDir} ran out of time, was stopped from outside or could not start (${outcome}), so the venv was left in place. `
       + "Run the command again when the host is less busy. "
-      + "If the check never ends, remove that directory when no other process uses it.",
+      + "If the same error returns, remove that directory when no other process uses it.",
     );
   }
   const current = strictEntryIdentity(venvDir);

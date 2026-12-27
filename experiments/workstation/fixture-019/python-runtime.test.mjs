@@ -963,7 +963,7 @@ test("a cached venv whose check runs out of time twice is named and left in plac
     const venvDir = path.dirname(path.dirname(venvBin));
     assert.throws(
       () => provisionFixture019Python({ XDG_CACHE_HOME: xdgDir, PATH: pathDir }),
-      (error) => error.message.includes(`${venvDir} ran out of time`),
+      (error) => error.message.includes(`${venvDir} ran out of time`) && error.message.includes("(ETIMEDOUT)"),
     );
     assert.equal(await readFile(venvBin, "utf8"), slowStub);
     assert.deepEqual(await readdir(path.dirname(venvDir)), [cachedVenvName(lock)]);
@@ -1003,7 +1003,7 @@ for (const failure of ["SIGHUP", "SIGINT", "SIGQUIT", "SIGKILL", "SIGTERM", "EAG
       ].join("\n"));
       const result = await provisionInChild(preloadPath, { XDG_CACHE_HOME: xdgDir, PATH: pathDir }, "a", "b", t.signal);
       assert.equal(result.code, 1);
-      assert.ok(result.stderr.includes(`${venvDir} ran out of time, was stopped from outside or could not start`), result.stderr);
+      assert.ok(result.stderr.includes(`${venvDir} ran out of time, was stopped from outside or could not start (${failure === "EPIPE" ? "SIGKILL" : failure})`), result.stderr);
       assert.equal(await readFile(venvBin, "utf8"), kept);
       assert.deepEqual(await readdir(path.dirname(venvDir)), [cachedVenvName(lock)]);
     });
@@ -1036,6 +1036,35 @@ for (const [failure, breakVenv] of [
     });
   });
 }
+
+test("a cached venv whose check fails before it reads its input is replaced", { ...posixStubOnly, timeout: 30_000 }, async (t) => {
+  const lock = await readLock();
+  await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
+    await writeBaseProvisionStub(root, pathDir, versionedName(lock), {
+      baseVersion: lock.python_version,
+      stagedRecord: lockedRecord(lock),
+    });
+    const venvBin = await writeCachedVenvStub(xdgDir, lock, lockedRecord(lock));
+    await writeFile(venvBin, "#!/bin/sh\nexit 1 # broken\n", { mode: 0o755 });
+    // Whether the write meets a closed pipe depends on timing, so the preload plants that error.
+    const preloadPath = path.join(root, "unread-input.mjs");
+    await writeFile(preloadPath, [
+      "import childProcess from 'node:child_process';",
+      "import { syncBuiltinESMExports } from 'node:module';",
+      "const { spawnSync } = childProcess;",
+      "childProcess.spawnSync = (command, ...rest) => {",
+      "  const result = spawnSync(command, ...rest);",
+      `  if (command !== ${JSON.stringify(venvBin)} || result.status !== 1) return result;`,
+      "  return { ...result, error: Object.assign(new Error('EPIPE'), { code: 'EPIPE' }) };",
+      "};",
+      "syncBuiltinESMExports();",
+      "",
+    ].join("\n"));
+    const result = await provisionInChild(preloadPath, { XDG_CACHE_HOME: xdgDir, PATH: pathDir }, "a", "b", t.signal);
+    assert.equal(result.code, 0, result.stderr);
+    assert.doesNotMatch(await readFile(venvBin, "utf8"), /broken/u);
+  });
+});
 
 test("a cached venv whose check crashes is replaced", posixStubOnly, async () => {
   const lock = await readLock();
