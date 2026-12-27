@@ -121,17 +121,19 @@ function cachedVenvDir(cacheRoot, lock) {
   return path.join(cacheRoot, `venv-${lock.python_version}-numpy-${lock.packages.numpy}`);
 }
 
-// unfinishedProbeCodes are the spawnSync errors of a probe that the host stopped or could not
-// start. They say nothing about the probed runtime.
-const unfinishedProbeCodes = new Set(["ETIMEDOUT", "EAGAIN", "ENOMEM", "EMFILE", "ENFILE"]);
+// brokenRuntimeCodes are the only spawnSync errors that show a broken runtime: its interpreter
+// is missing or its path leads nowhere, or it printed more than spawnSync accepts. Any other
+// error, such as ETIMEDOUT, EAGAIN, EIO or EACCES, says nothing about the probed runtime.
+const brokenRuntimeCodes = new Set(["ENOENT", "ENOTDIR", "ELOOP", "ENOBUFS"]);
 
 // stopSignals end a probe on request from outside, for example when memory ran out or the
 // host shuts down. A crash of the runtime itself has another signal, such as SIGSEGV.
 const stopSignals = new Set(["SIGHUP", "SIGINT", "SIGQUIT", "SIGKILL", "SIGTERM"]);
 
-// isUnfinishedProbe reports a probe that ended before it could judge the runtime.
+// isUnfinishedProbe reports a probe that ended before it could judge the runtime. EPIPE means
+// only that the runtime ended without reading its input, so its signal decides.
 function isUnfinishedProbe(probe) {
-  if (probe.error) return unfinishedProbeCodes.has(probe.error.code);
+  if (probe.error && probe.error.code !== "EPIPE") return !brokenRuntimeCodes.has(probe.error.code);
   return stopSignals.has(probe.signal);
 }
 
@@ -353,7 +355,7 @@ function acquirePublicationLock(lockDir, timeoutMs) {
 function assertReplaceable(venvDir, identityBefore, outcome) {
   if (outcome === "unfinished") {
     throw new Error(
-      `The locked runtime check of the Fixture 019 venv ${venvDir} ran out of time or was stopped by the host, so the venv was left in place. `
+      `The locked runtime check of the Fixture 019 venv ${venvDir} ran out of time, was stopped from outside or could not start, so the venv was left in place. `
       + "Run the command again when the host is less busy. "
       + "If the check never ends, remove that directory when no other process uses it.",
     );

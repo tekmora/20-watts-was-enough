@@ -243,8 +243,8 @@ the exact diff; this file records why the project changed.
   Two processes that prepare the Python environment at once now share one copy,
   and the cache keeps one environment for each locked Python and NumPy version.
   Before a cached environment is replaced, it is checked again under a lock.
-  When that check runs out of time, is stopped from outside or cannot start for
-  lack of memory, processes or open files, or when the directory of the
+  When that check runs out of time, is stopped from outside or cannot start
+  although the interpreter is there, or when the directory of the
   environment or the cache cannot be read, the environment is kept and the
   command stops with an error. The identity of a run now also covers
   `execution-receipt.mjs`; a run started before this change can be resumed,

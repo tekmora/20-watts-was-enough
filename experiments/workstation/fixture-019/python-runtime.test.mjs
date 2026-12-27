@@ -970,7 +970,7 @@ test("a cached venv whose check runs out of time twice is named and left in plac
   });
 });
 
-for (const failure of ["SIGHUP", "SIGINT", "SIGQUIT", "SIGKILL", "SIGTERM", "EAGAIN", "ENOMEM", "EMFILE", "ENFILE"]) {
+for (const failure of ["SIGHUP", "SIGINT", "SIGQUIT", "SIGKILL", "SIGTERM", "EAGAIN", "ENOMEM", "EMFILE", "ENFILE", "EIO", "EACCES", "EPIPE"]) {
   test(`a cached venv whose check the host stops with ${failure} is left in place`, { ...posixStubOnly, timeout: 30_000 }, async (t) => {
     const lock = await readLock();
     await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
@@ -994,16 +994,45 @@ for (const failure of ["SIGHUP", "SIGINT", "SIGQUIT", "SIGKILL", "SIGTERM", "EAG
         "  if (failure.startsWith('SIG')) {",
         "    return spawnSync('/bin/sh', ['-c', 'ulimit -c 0; exec \"$0\" -e \"$1\" \"$2\"', process.execPath, stop, failure], { encoding: 'utf8' });",
         "  }",
-        "  return { error: Object.assign(new Error(failure), { code: failure }), status: null, signal: null, stdout: null };",
+        // A runtime that is killed before it reads its input gives EPIPE together with the signal.
+        "  const signal = failure === 'EPIPE' ? 'SIGKILL' : null;",
+        "  return { error: Object.assign(new Error(failure), { code: failure }), status: null, signal, stdout: null };",
         "};",
         "syncBuiltinESMExports();",
         "",
       ].join("\n"));
       const result = await provisionInChild(preloadPath, { XDG_CACHE_HOME: xdgDir, PATH: pathDir }, "a", "b", t.signal);
       assert.equal(result.code, 1);
-      assert.ok(result.stderr.includes(`${venvDir} ran out of time or was stopped by the host`), result.stderr);
+      assert.ok(result.stderr.includes(`${venvDir} ran out of time, was stopped from outside or could not start`), result.stderr);
       assert.equal(await readFile(venvBin, "utf8"), kept);
       assert.deepEqual(await readdir(path.dirname(venvDir)), [cachedVenvName(lock)]);
+    });
+  });
+}
+
+for (const [failure, breakVenv] of [
+  ["ENOENT", async (venvBin) => rm(venvBin)],
+  ["ELOOP", async (venvBin) => {
+    await rm(venvBin);
+    await symlink(path.basename(venvBin), venvBin, "file");
+  }],
+  ["ENOTDIR", async (venvBin) => {
+    await rm(path.dirname(venvBin), { recursive: true });
+    await writeFile(path.dirname(venvBin), "not a directory\n");
+  }],
+]) {
+  test(`a cached venv whose interpreter cannot be found (${failure}) is replaced`, posixStubOnly, async () => {
+    const lock = await readLock();
+    await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
+      await writeBaseProvisionStub(root, pathDir, versionedName(lock), {
+        baseVersion: lock.python_version,
+        stagedRecord: lockedRecord(lock),
+      });
+      const venvBin = await writeCachedVenvStub(xdgDir, lock, lockedRecord(lock));
+      await breakVenv(venvBin);
+      assert.equal(spawnSync(venvBin).error?.code, failure);
+      assert.equal(provisionFixture019Python({ XDG_CACHE_HOME: xdgDir, PATH: pathDir }), venvBin);
+      assert.equal(spawnSync(venvBin).error, undefined);
     });
   });
 }
