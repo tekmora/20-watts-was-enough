@@ -98,11 +98,11 @@ The runner and the fixture tests use a matching cached environment first, then
 a matching `python<major>.<minor>` of the locked version on `PATH`, then
 `python` on `PATH`. When neither of the first two matches, the tests build the
 cached environment from a command of either name that has the locked CPython
-version, and stop when there is none; the runner builds nothing. Set `TWENTYW_FIXTURE_019_PYTHON` to an
-absolute interpreter path to use another one; a relative path is refused. The
-bounded workstation suite behind `npm test` passes this variable to its jobs.
-The chosen interpreter must report
-the CPython, NumPy and bit-generator versions in
+version, and stop when there is none; the runner builds nothing. Set
+`TWENTYW_FIXTURE_019_PYTHON` to an absolute interpreter path to use another
+one; a relative path is refused. The bounded workstation suite behind
+`npm test` passes this variable to its jobs. The chosen interpreter must
+report the CPython, NumPy and bit-generator versions in
 `python-environment.lock.json`, or the runner and the tests stop and name
 what it reported and what the lock pins. A virtual environment on that
 CPython version with `pip install --require-hashes -r requirements-ci.txt`

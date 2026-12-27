@@ -348,14 +348,15 @@ function acquirePublicationLock(lockDir, timeoutMs) {
   }
   throw new Error(
     `Fixture 019 venv publication lock ${lockDir} was still held after ${timeoutMs} ms. `
+    + "It may be left over from a process that was killed or could not read its lock again. "
     + "Remove that directory if no other process is preparing the environment.",
   );
 }
 
 // assertReplaceable throws when the venv at venvDir has to stay in place: the check with the
 // given outcome did not finish, so workers may be using a valid venv, or the entry is not the
-// one named by identityBefore, so another process published it. An entry that cannot be read
-// also throws.
+// one named by identityBefore, because another process published it or the first read failed.
+// An entry that cannot be read now also throws.
 function assertReplaceable(venvDir, identityBefore, outcome) {
   if (outcome !== "mismatch") {
     throw new Error(
@@ -367,7 +368,9 @@ function assertReplaceable(venvDir, identityBefore, outcome) {
   const current = strictEntryIdentity(venvDir);
   if (current !== null && current !== identityBefore) {
     throw new Error(
-      `Fixture 019 venv ${venvDir} was published by another process and failed the locked runtime check.`,
+      `Fixture 019 venv ${venvDir} failed the locked runtime check and was left in place, because it is not known to be the one from before the build. `
+      + "Another process published it in the meantime, or the first read of the directory failed. "
+      + "If the same error returns, remove that directory when no other process uses it.",
     );
   }
 }

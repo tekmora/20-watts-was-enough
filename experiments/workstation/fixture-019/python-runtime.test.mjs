@@ -943,7 +943,7 @@ for (const [event, sameInode] of [["", false], [", also when it got the inode of
       ].join("\n"));
       const result = await provisionInChild(inodePath, { XDG_CACHE_HOME: xdgDir, PATH: pathDir }, "a", "b", t.signal);
       assert.equal(result.code, 1);
-      assert.ok(result.stderr.includes(`${venvDir} was published by another process`), result.stderr);
+      assert.ok(result.stderr.includes(`${venvDir} failed the locked runtime check and was left in place`), result.stderr);
       assert.match(await readFile(outdatedBin, "utf8"), /0\.0\.0/u);
       assert.deepEqual(await readdir(cacheRoot), [cachedVenvName(lock)]);
     });
@@ -1094,12 +1094,13 @@ test("a cached venv whose check prints too much is replaced", posixStubOnly, asy
   });
 });
 
-for (const [read, entry, bigint] of [
-  ["the identity read of the venv", "venv", true],
-  ["the ownership read of the venv", "venv", false],
-  ["the ownership read of the cache root", "cache root", false],
+for (const [failure, entry, bigint, locked, message] of [
+  ["the identity read of the venv fails under the lock", "venv", true, true, /EIO: planted/u],
+  ["the ownership read of the venv fails under the lock", "venv", false, true, /EIO: planted/u],
+  ["the ownership read of the cache root fails under the lock", "cache root", false, true, /EIO: planted/u],
+  ["the identity read of the venv fails before the build", "venv", true, false, /or the first read of the directory failed/u],
 ]) {
-  test(`a cached venv is not replaced when ${read} fails under the lock`, { ...posixStubOnly, timeout: 30_000 }, async (t) => {
+  test(`a cached venv is not replaced when ${failure}`, { ...posixStubOnly, timeout: 30_000 }, async (t) => {
     const lock = await readLock();
     await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
       await writeBaseProvisionStub(root, pathDir, versionedName(lock), {
@@ -1108,7 +1109,7 @@ for (const [read, entry, bigint] of [
       });
       const venvBin = await writeCachedVenvStub(xdgDir, lock, { ...lockedRecord(lock), numpy_version: "0.0.0" });
       const venvDir = path.dirname(path.dirname(venvBin));
-      // Only the identity read asks for bigint values. The planted read fails while the publication lock exists.
+      // Only the identity read asks for bigint values. The planted read fails only while the publication lock exists, or only before.
       const unreadablePath = path.join(root, "unreadable-venv.mjs");
       await writeFile(unreadablePath, [
         "import fs from 'node:fs';",
@@ -1117,7 +1118,7 @@ for (const [read, entry, bigint] of [
         `const unreadable = ${JSON.stringify(entry === "venv" ? venvDir : path.dirname(venvDir))};`,
         `const lockDir = ${JSON.stringify(`${venvDir}.lock`)};`,
         "fs.lstatSync = (target, options) => {",
-        `  const planted = target === unreadable && Boolean(options?.bigint) === ${bigint} && existsSync(lockDir);`,
+        `  const planted = target === unreadable && Boolean(options?.bigint) === ${bigint} && existsSync(lockDir) === ${locked};`,
         "  if (!planted) return lstatSync(target, options);",
         "  throw Object.assign(new Error('EIO: planted'), { code: 'EIO' });",
         "};",
@@ -1126,7 +1127,7 @@ for (const [read, entry, bigint] of [
       ].join("\n"));
       const result = await provisionInChild(unreadablePath, { XDG_CACHE_HOME: xdgDir, PATH: pathDir }, "a", "b", t.signal);
       assert.equal(result.code, 1);
-      assert.match(result.stderr, /EIO: planted/u);
+      assert.match(result.stderr, message);
       assert.match(await readFile(venvBin, "utf8"), /0\.0\.0/u);
       assert.deepEqual(await readdir(path.dirname(venvDir)), [cachedVenvName(lock)]);
     });
@@ -1323,7 +1324,8 @@ test("a publication lock that stays held is named after the bound and left in pl
     });
     assert.throws(
       () => provisionFixture019Python({ XDG_CACHE_HOME: xdgDir, PATH: pathDir }, { lockTimeoutMs: 100 }),
-      (error) => error.message.includes(path.join(cacheRoot, lockName)) && error.message.includes("after 100 ms"),
+      (error) => error.message.includes(path.join(cacheRoot, lockName)) && error.message.includes("after 100 ms")
+        && error.message.includes("left over from a process that was killed or could not read its lock again"),
     );
     assert.deepEqual(await readdir(cacheRoot), [lockName]);
   });
