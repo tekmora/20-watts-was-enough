@@ -191,3 +191,46 @@ tester.run("check-then-use", fsSafety.rules["check-then-use"], {
     "function read(file) { stat(file); file++; readFile(file); }",
   ].map((code) => ({ code, errors: [{ messageId: "reassigned" }] }))),
 });
+
+tester.run("explicit-symlink-type", fsSafety.rules["explicit-symlink-type"], {
+  valid: [
+    'async function link(target, dest) { await symlink(target, dest, "file"); }',
+    'async function link(target, dest) { await fs.symlink(target, dest, "dir"); }',
+    'function link(target, dest) { symlinkSync(target, dest, "junction"); }',
+    'function link(target, dest) { fs.symlinkSync(target, dest, "file"); }',
+    "async function link(target, dest) { await symlink(target, dest, `file`); }",
+    'function link(target, dest, done) { fs.symlink(target, dest, "junction", (error) => done(error)); }',
+    'async function link(target, dest, type) { await symlink(target, dest, type); }',
+    "async function link(target, dest, kind) { await symlink(target, dest, `${kind}`); }",
+    'async function link(source, dest, entry) { await symlink(source, dest, entry.isDirectory() ? "junction" : "file"); }',
+    "function link(...args) { return symlink(...args); }",
+    "function link(target, ...rest) { return symlinkSync(target, ...rest); }",
+    "function link(target, dest, ...rest) { return fs.symlink(target, dest, ...rest); }",
+    "async function link(target, dest) { await createSymlink(target, dest); await fs.link(target, dest); }",
+    "function link(api, method, target, dest) { return api[method](target, dest); }",
+  ],
+  invalid: [
+    {
+      // Planted review finding: a directory link without a type lets Windows guess "dir" and fail without privilege.
+      code: `async function stage(repositoryRoot) {
+        await mkdir(path.join(repositoryRoot, "app"));
+        await symlink(path.join(repositoryRoot, "app"), path.join(repositoryRoot, "tmp"));
+      }`,
+      errors: [{ messageId: "type", line: 3 }],
+    },
+    ...[
+      "await fs.symlink(target, dest);",
+      "symlinkSync(target, dest);",
+      "fs.symlinkSync(target, dest);",
+      'await symlink(target, dest, "directory");',
+      'symlinkSync(target, dest, "");',
+      "fs.symlinkSync(target, dest, null);",
+      "symlinkSync(target, dest, 1);",
+      "await symlink(target, dest, `directory`);",
+      "await symlink(target, dest, undefined);",
+      "fs.symlinkSync(target, dest, undefined);",
+      "fs.symlink(target, dest, (error) => { if (error) throw error; });",
+      "symlink(target, dest, function (error) { return error; });",
+    ].map((body) => ({ code: `async function link(target, dest) { ${body} }`, errors: [{ messageId: "type" }] })),
+  ],
+});

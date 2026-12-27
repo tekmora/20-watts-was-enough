@@ -16,6 +16,7 @@ import { withStableOpenedFileSync } from "./opened-file.mjs";
 import { parseStrictJson } from "./strict-json.mjs";
 
 const FIGURE_BUILD_REASON = "figure build script that the Praetor engine writes and its audit locks byte for byte";
+const MARKDOWN_GATE_REASON = "Markdown gate script that the Praetor engine writes and its audit locks byte for byte (MEL category A, shared end day)";
 const VENDOR_REASON = "interfig source that the Praetor engine vendors byte for byte from upstream";
 const CALENDAR_DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/u;
 const PATTERN_CHARACTERS = /[*?[\]{}()|!\\]|\/$|^\.{0,2}\//u;
@@ -128,6 +129,12 @@ export const LINT_EXCEPTIONS = Object.freeze([
     path: "tools/figures/build.mjs",
     reason: FIGURE_BUILD_REASON,
     rules: Object.freeze(["fs-safety/check-then-use"]),
+  }),
+  Object.freeze({
+    expires: ENGINE_FILE_LAST_DAY,
+    path: "tools/markdownlint/verify.mjs",
+    reason: MARKDOWN_GATE_REASON,
+    rules: Object.freeze(["fs-safety/explicit-symlink-type"]),
   }),
 ]);
 

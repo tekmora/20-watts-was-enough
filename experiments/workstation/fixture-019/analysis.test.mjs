@@ -504,7 +504,7 @@ test(
       await mkdir(noFchmodDir);
       await writeFile(externalTarget, "external-sentinel", "utf8");
       await chmod(externalTarget, 0o600);
-      await symlink(externalTarget, path.join(symlinkDir, "primary-sign-vectors.i8"));
+      await symlink(externalTarget, path.join(symlinkDir, "primary-sign-vectors.i8"), "file");
 
       const outcome = runUmaskFallbackAndNoFchmodProbes(fallbackDir, symlinkDir, noFchmodDir);
       assert.equal(outcome.umask_calls, 2);
@@ -533,7 +533,7 @@ test(
     const directoryPath = path.join(fixture.parent, "subdir");
     try {
       await writeFile(targetPath, "payload", "utf8");
-      await symlink(targetPath, linkPath);
+      await symlink(targetPath, linkPath, "file");
       await mkdir(directoryPath);
       await assert.rejects(() => readFileModeAndBytes(linkPath), { code: "ELOOP" });
       await assert.rejects(() => readFileModeAndBytes(directoryPath), /is not a regular file/);

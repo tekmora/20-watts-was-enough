@@ -186,7 +186,44 @@ const checkThenUse = {
   },
 };
 
+const symlinkNames = new Set(["symlink", "symlinkSync"]);
+const symlinkTypes = new Set(["file", "dir", "junction"]);
+const inlineCallbacks = new Set(["ArrowFunctionExpression", "FunctionExpression"]);
+
+function isValidSymlinkType(type) {
+  if (!type || inlineCallbacks.has(type.type)) return false;
+  if (type.type === "Identifier") return type.name !== "undefined";
+  if (type.type === "Literal") return symlinkTypes.has(type.value);
+  if (type.type === "TemplateLiteral" && type.expressions.length === 0) {
+    return symlinkTypes.has(type.quasis[0].value.cooked);
+  }
+  return true;
+}
+
+const explicitSymlinkType = {
+  meta: {
+    type: "problem",
+    schema: [],
+    messages: {
+      type: 'Pass "file", "dir", or "junction" as the symlink type so Windows does not guess a directory link that needs elevated privileges.',
+    },
+  },
+  create(context) {
+    return {
+      CallExpression(node) {
+        if (!symlinkNames.has(callName(node))) return;
+        if (node.arguments.slice(0, 3).some((argument) => argument.type === "SpreadElement")) return;
+        if (!isValidSymlinkType(node.arguments[2])) context.report({ node, messageId: "type" });
+      },
+    };
+  },
+};
+
 export default {
   meta: { name: "fs-safety" },
-  rules: { "temporary-cleanup": temporaryCleanup, "check-then-use": checkThenUse },
+  rules: {
+    "temporary-cleanup": temporaryCleanup,
+    "check-then-use": checkThenUse,
+    "explicit-symlink-type": explicitSymlinkType,
+  },
 };

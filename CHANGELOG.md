@@ -7,6 +7,14 @@ the exact diff; this file records why the project changed.
 
 ### Added
 
+- Lint symbolic links for an explicit type with
+  `fs-safety/explicit-symlink-type`. Without a type, Windows can create a
+  directory link that needs extra rights, and the test then fails before it
+  checks anything. The 27 calls without a type in this repository's own files
+  now pass `"file"`, `"dir"` or `"junction"`. Four calls remain in
+  `tools/markdownlint/verify.mjs`, which the Praetor engine writes; a lint
+  exception covers them until 2027-01-09.
+
 - Lint file handling with two local ESLint rules in
   `scripts/eslint-rules/fs-safety.mjs`. `fs-safety/check-then-use`
   refuses a check of a path followed by a read, write, open, rename or

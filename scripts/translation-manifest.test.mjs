@@ -62,7 +62,7 @@ async function fixture(t) {
 async function replaceWithSymlink(file) {
   const regular = `${file}.regular`;
   await rename(file, regular);
-  await symlink(regular, file);
+  await symlink(regular, file, "file");
 }
 
 test("reviewed translations are tied to an exact mirrored source", async (t) => {
@@ -267,7 +267,7 @@ test("symbolic-link ancestors of translation inputs are rejected", async (t) => 
     const directory = path.join(root, ...relativeDirectory.split("/"));
     const regular = `${directory}.regular`;
     await rename(directory, regular);
-    await symlink(regular, directory);
+    await symlink(regular, directory, "junction");
     assert.throws(
       () => validateTranslationManifest(root),
       /containment root is linked or not a directory/,

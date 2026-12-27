@@ -341,7 +341,7 @@ test("capture plan reuses a bounded opened-file reader", async (t) => {
   await writeFile(file, JSON.stringify(plan));
   assert.deepEqual(await readCapturePlan(file), plan);
   const link = path.join(directory, "linked.json");
-  await symlink(file, link);
+  await symlink(file, link, "file");
   await assert.rejects(readCapturePlan(link), /linked/u);
   await writeFile(file, " ".repeat(128 * 1024 + 1));
   await assert.rejects(readCapturePlan(file), /limit/u);

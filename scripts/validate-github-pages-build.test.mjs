@@ -26,7 +26,7 @@ async function withBuiltArtifactCopy(callback) {
     for (const entry of await readdir(projectRoot)) {
       if (entry === ".git") continue;
       const source = path.join(projectRoot, entry);
-      if (linkedEntries.has(entry)) await symlink(source, path.join(root, entry));
+      if (linkedEntries.has(entry)) await symlink(source, path.join(root, entry), "junction");
       else await cp(source, path.join(root, entry), { recursive: true, verbatimSymlinks: true });
     }
     await callback(root, path.join(root, outputName));
@@ -79,7 +79,7 @@ test("Pages build validator accepts the built artifact and refuses planted defec
         page,
         async () => {
           await rm(page);
-          await symlink(path.join(output, "index.html"), page);
+          await symlink(path.join(output, "index.html"), page, "file");
         },
         () => assertRefused(runValidator(root), /help\/index\.html must be a regular file/u),
       );

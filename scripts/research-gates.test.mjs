@@ -26,7 +26,7 @@ async function withSandbox(copied, callback) {
       if (entry.name === ".git" || copiedTops.has(entry.name)) continue;
       const source = path.join(projectRoot, entry.name);
       if (entry.isFile()) await cp(source, path.join(root, entry.name));
-      else await symlink(source, path.join(root, entry.name));
+      else await symlink(source, path.join(root, entry.name), entry.isDirectory() ? "junction" : "file");
     }
     await callback(root);
   } finally {
