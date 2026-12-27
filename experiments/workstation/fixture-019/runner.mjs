@@ -285,13 +285,19 @@ function entryIdentity(target) {
 
 // acquirePublicationLock creates lockDir, which only one process can do, and returns its
 // identity. It waits up to timeoutMs while another process holds the lock and never removes a
-// lock it did not create.
+// lock it did not create. A lock whose identity cannot be read could not be released later, so
+// that case throws before anything is published.
 function acquirePublicationLock(lockDir, timeoutMs) {
   const deadline = performance.now() + timeoutMs;
   while (performance.now() < deadline) {
     try {
       mkdirSync(lockDir, { mode: 0o700 });
-      return entryIdentity(lockDir);
+      const identity = entryIdentity(lockDir);
+      if (identity !== null) return identity;
+      throw new Error(
+        `Fixture 019 venv publication lock ${lockDir} was created but could not be read. `
+        + "Remove that directory if it is still there and no other process is preparing the environment.",
+      );
     } catch (error) {
       if (error.code !== "EEXIST") throw error;
     }
@@ -324,7 +330,7 @@ function publishUnlessUsable(staging, venvDir, identityBefore, lockTimeoutMs, is
     return true;
   } finally {
     // Someone may have removed the lock by hand, and another process may have taken a new one.
-    if (ownLock !== null && entryIdentity(lockDir) === ownLock) rmSync(lockDir, { recursive: true, force: true });
+    if (entryIdentity(lockDir) === ownLock) rmSync(lockDir, { recursive: true, force: true });
   }
 }
 

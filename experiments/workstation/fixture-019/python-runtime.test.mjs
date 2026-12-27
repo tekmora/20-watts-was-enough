@@ -992,6 +992,36 @@ test("a publication lock that stays held is named after the bound and left in pl
   });
 });
 
+test("a publication lock that cannot be read after its creation stops the publication and is named", { ...posixStubOnly, timeout: 30_000 }, async (t) => {
+  const lock = await readLock();
+  await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
+    const cacheRoot = path.join(xdgDir, "fixture-019-python");
+    const lockName = `${cachedVenvName(lock)}.lock`;
+    await writeBaseProvisionStub(root, pathDir, versionedName(lock), {
+      baseVersion: lock.python_version,
+      stagedRecord: lockedRecord(lock),
+    });
+    const unreadablePath = path.join(root, "unreadable.mjs");
+    await writeFile(unreadablePath, [
+      "import fs from 'node:fs';",
+      "import { syncBuiltinESMExports } from 'node:module';",
+      "const { lstatSync } = fs;",
+      "let failed = false;",
+      "fs.lstatSync = (target, options) => {",
+      "  if (failed || !String(target).endsWith('.lock')) return lstatSync(target, options);",
+      "  failed = true;",
+      "  throw Object.assign(new Error('EIO'), { code: 'EIO' });",
+      "};",
+      "syncBuiltinESMExports();",
+      "",
+    ].join("\n"));
+    const result = await provisionInChild(unreadablePath, { XDG_CACHE_HOME: xdgDir, PATH: pathDir }, "a", "b", t.signal);
+    assert.equal(result.code, 1);
+    assert.ok(result.stderr.includes(`${path.join(cacheRoot, lockName)} was created but could not be read`), result.stderr);
+    assert.deepEqual(await readdir(cacheRoot), [lockName]);
+  });
+});
+
 test("processHasExited treats an unreaped zombie as exited and a live process as running", { ...posixStubOnly, timeout: 15_000 }, async () => {
   const shBin = resolveSystemBin("sh");
   // A shell reaps a child that ends before exec replaces the shell. The child therefore waits
