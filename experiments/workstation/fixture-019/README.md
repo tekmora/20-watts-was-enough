@@ -94,10 +94,13 @@ run directory, so it needs write access to the run's parent. When that parent is
 read-only (`EACCES`, `EPERM`, or `EROFS`), `validate` fails and names
 `--scratch <dir>`; pass another existing non-symlink directory outside the run.
 
-The runner and the fixture tests spawn `python` from `PATH`. Set
-`TWENTYW_FIXTURE_019_PYTHON` to an absolute interpreter path to use another
-one; a relative path is refused. The bounded workstation suite behind
-`npm test` passes this variable to its jobs. Either interpreter must report
+The runner and the fixture tests use a matching cached environment first, then
+a matching `python<major>.<minor>` of the locked version on `PATH`, then
+`python` on `PATH`. The tests build the cached environment when no matching
+runtime exists; the runner does not. Set `TWENTYW_FIXTURE_019_PYTHON` to an
+absolute interpreter path to use another one; a relative path is refused. The
+bounded workstation suite behind `npm test` passes this variable to its jobs.
+The chosen interpreter must report
 the CPython, NumPy and bit-generator versions in
 `python-environment.lock.json`, or the runner and the tests stop and name
 what it reported and what the lock pins. A virtual environment on that

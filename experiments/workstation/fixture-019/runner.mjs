@@ -374,6 +374,8 @@ function publishUnlessUsable(staging, venvDir, identityBefore, lockTimeoutMs, pr
     return true;
   } finally {
     // Someone may have removed the lock by hand, and another process may have taken a new one.
+    // The check and the removal are two steps, so a lock taken exactly between them is still
+    // removed. Decision 0142 records this limit; a lock file would have it too.
     if (entryIdentity(lockDir) === ownLock) rmSync(lockDir, { recursive: true, force: true });
   }
 }
