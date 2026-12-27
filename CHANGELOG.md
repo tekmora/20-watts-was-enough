@@ -241,7 +241,11 @@ the exact diff; this file records why the project changed.
   checks cover the twelve allowlisted shard scripts and the Fixture 019
   manifest inventory, including `python-runtime.test.mjs`.
   Two processes that prepare the Python environment at once now share one copy,
-  and the cache keeps one environment for each locked Python and NumPy version
+  and the cache keeps one environment for each locked Python and NumPy version.
+  A cached environment whose check does not finish is kept, and the command
+  stops with an error. The identity of a run now also covers
+  `execution-receipt.mjs`; a run started before this change can be resumed,
+  analysed or validated only from its own revision
   ([decision 0142](decisions/0142-split-fixture-019-into-two-shards.md)).
 
 - The update bot now moves approved action commits with the workflows, and the

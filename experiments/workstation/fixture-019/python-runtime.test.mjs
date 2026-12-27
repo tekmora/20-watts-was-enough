@@ -14,6 +14,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   FIXTURE_019_PYTHON_VARIABLE,
   assertFixture019Runtime,
+  coreSources,
   fixture019PythonCommand,
   killProvisionProcessGroup,
   parsePythonEnvironmentLock,
@@ -947,6 +948,122 @@ for (const [event, sameInode] of [["", false], [", also when it got the inode of
     });
   });
 }
+
+test("a cached venv whose check runs out of time twice is named and left in place", { ...posixStubOnly, timeout: 60_000 }, async () => {
+  const lock = await readLock();
+  await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
+    await writeBaseProvisionStub(root, pathDir, versionedName(lock), {
+      baseVersion: lock.python_version,
+      stagedRecord: lockedRecord(lock),
+    });
+    const venvBin = await writeCachedVenvStub(xdgDir, lock, lockedRecord(lock));
+    const slowStub = `#!/bin/sh\nexec "${resolveSystemBin("sleep")}" 30\n`;
+    await writeFile(venvBin, slowStub);
+    const venvDir = path.dirname(path.dirname(venvBin));
+    assert.throws(
+      () => provisionFixture019Python({ XDG_CACHE_HOME: xdgDir, PATH: pathDir }),
+      (error) => error.message.includes(`${venvDir} ran out of time`),
+    );
+    assert.equal(await readFile(venvBin, "utf8"), slowStub);
+    assert.deepEqual(await readdir(path.dirname(venvDir)), [cachedVenvName(lock)]);
+  });
+});
+
+for (const failure of ["SIGKILL", "EAGAIN", "ENOMEM"]) {
+  test(`a cached venv whose check the host stops with ${failure} is left in place`, { ...posixStubOnly, timeout: 30_000 }, async (t) => {
+    const lock = await readLock();
+    await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
+      await writeBaseProvisionStub(root, pathDir, versionedName(lock), {
+        baseVersion: lock.python_version,
+        stagedRecord: lockedRecord(lock),
+      });
+      const venvBin = await writeCachedVenvStub(xdgDir, lock, lockedRecord(lock));
+      const venvDir = path.dirname(path.dirname(venvBin));
+      const kept = await readFile(venvBin, "utf8");
+      const preloadPath = path.join(root, "stopped-probe.mjs");
+      await writeFile(preloadPath, [
+        "import childProcess from 'node:child_process';",
+        "import { syncBuiltinESMExports } from 'node:module';",
+        "const { spawnSync } = childProcess;",
+        `const failure = ${JSON.stringify(failure)};`,
+        "childProcess.spawnSync = (command, ...rest) => {",
+        `  if (command !== ${JSON.stringify(venvBin)}) return spawnSync(command, ...rest);`,
+        "  if (failure === 'SIGKILL') return spawnSync('/bin/sh', ['-c', 'kill -KILL $$'], { encoding: 'utf8' });",
+        "  return { error: Object.assign(new Error(failure), { code: failure }), status: null, signal: null, stdout: null };",
+        "};",
+        "syncBuiltinESMExports();",
+        "",
+      ].join("\n"));
+      const result = await provisionInChild(preloadPath, { XDG_CACHE_HOME: xdgDir, PATH: pathDir }, "a", "b", t.signal);
+      assert.equal(result.code, 1);
+      assert.ok(result.stderr.includes(`${venvDir} ran out of time or was stopped by the host`), result.stderr);
+      assert.equal(await readFile(venvBin, "utf8"), kept);
+      assert.deepEqual(await readdir(path.dirname(venvDir)), [cachedVenvName(lock)]);
+    });
+  });
+}
+
+test("a cached venv that cannot be read under the lock is not replaced", { ...posixStubOnly, timeout: 30_000 }, async (t) => {
+  const lock = await readLock();
+  await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
+    await writeBaseProvisionStub(root, pathDir, versionedName(lock), {
+      baseVersion: lock.python_version,
+      stagedRecord: lockedRecord(lock),
+    });
+    const venvBin = await writeCachedVenvStub(xdgDir, lock, { ...lockedRecord(lock), numpy_version: "0.0.0" });
+    const venvDir = path.dirname(path.dirname(venvBin));
+    // Only the identity read asks for bigint values; it fails while the publication lock exists.
+    const unreadablePath = path.join(root, "unreadable-venv.mjs");
+    await writeFile(unreadablePath, [
+      "import fs from 'node:fs';",
+      "import { syncBuiltinESMExports } from 'node:module';",
+      "const { existsSync, lstatSync } = fs;",
+      `const venvDir = ${JSON.stringify(venvDir)};`,
+      "fs.lstatSync = (target, options) => {",
+      "  if (target !== venvDir || !options?.bigint || !existsSync(`${venvDir}.lock`)) return lstatSync(target, options);",
+      "  throw Object.assign(new Error('EIO: planted'), { code: 'EIO' });",
+      "};",
+      "syncBuiltinESMExports();",
+      "",
+    ].join("\n"));
+    const result = await provisionInChild(unreadablePath, { XDG_CACHE_HOME: xdgDir, PATH: pathDir }, "a", "b", t.signal);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /EIO: planted/u);
+    assert.match(await readFile(venvBin, "utf8"), /0\.0\.0/u);
+    assert.deepEqual(await readdir(path.dirname(venvDir)), [cachedVenvName(lock)]);
+  });
+});
+
+// repositoryImports returns the files of this repository that file names in its import
+// statements, for JavaScript modules and for Python modules beside it.
+async function repositoryImports(file) {
+  const text = await readFile(file, "utf8");
+  const directory = path.dirname(file);
+  if (file.endsWith(".mjs")) {
+    return [...text.matchAll(/(?:from|import)\s*\(?\s*["'](\.{1,2}\/[^"']+)["']/gu)]
+      .map((match) => path.join(directory, match[1]));
+  }
+  if (!file.endsWith(".py")) return [];
+  const siblings = new Set(await readdir(directory));
+  return [...text.matchAll(/^\s*(?:from|import)\s+(\w+)/gmu)]
+    .map((match) => `${match[1]}.py`)
+    .filter((name) => siblings.has(name))
+    .map((name) => path.join(directory, name));
+}
+
+test("the run identity covers every repository file that the runner and its worker load", async () => {
+  const listed = new Set(coreSources.map((name) => path.join(fixtureRoot, name)));
+  const loaded = new Set(["runner.mjs", "worker.py"].map((name) => path.join(fixtureRoot, name)));
+  // A Set yields the entries added during its iteration, so this walks the whole import graph.
+  for (const file of loaded) {
+    for (const imported of await repositoryImports(file)) loaded.add(imported);
+  }
+  assert.deepEqual([...loaded].filter((file) => !listed.has(file)), []);
+  assert.deepEqual(
+    [...listed].filter((file) => !loaded.has(file)).map((file) => path.basename(file)).sort(),
+    ["output.schema.json", "python-environment.lock.json", "tracks.mjs"],
+  );
+});
 
 test("a Python lock without a Python or NumPy version is refused", async () => {
   const lock = await readLock();
