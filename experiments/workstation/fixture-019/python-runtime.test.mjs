@@ -10,6 +10,7 @@ import { createInterface } from "node:readline";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { init, parse } from "es-module-lexer";
 
 import {
   FIXTURE_019_PYTHON_VARIABLE,
@@ -99,7 +100,7 @@ function cachedVenvName(lock) {
   return `venv-${lock.python_version}-numpy-${lock.packages.numpy}`;
 }
 
-// writeCachedVenvStub creates <xdgDir>/fixture-019-python/venv-<version>/bin/python
+// writeCachedVenvStub creates <xdgDir>/fixture-019-python/<cachedVenvName>/bin/python
 // answering the worker environment action with record, and returns that interpreter path.
 async function writeCachedVenvStub(xdgDir, lock, record) {
   const binDir = path.join(xdgDir, "fixture-019-python", cachedVenvName(lock), "bin");
@@ -969,7 +970,7 @@ test("a cached venv whose check runs out of time twice is named and left in plac
   });
 });
 
-for (const failure of ["SIGKILL", "EAGAIN", "ENOMEM"]) {
+for (const failure of ["SIGHUP", "SIGINT", "SIGQUIT", "SIGKILL", "SIGTERM", "EAGAIN", "ENOMEM"]) {
   test(`a cached venv whose check the host stops with ${failure} is left in place`, { ...posixStubOnly, timeout: 30_000 }, async (t) => {
     const lock = await readLock();
     await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
@@ -988,7 +989,11 @@ for (const failure of ["SIGKILL", "EAGAIN", "ENOMEM"]) {
         `const failure = ${JSON.stringify(failure)};`,
         "childProcess.spawnSync = (command, ...rest) => {",
         `  if (command !== ${JSON.stringify(venvBin)}) return spawnSync(command, ...rest);`,
-        "  if (failure === 'SIGKILL') return spawnSync('/bin/sh', ['-c', 'kill -KILL $$'], { encoding: 'utf8' });",
+        // Node sends the signal, because bash ignores SIGQUIT.
+        "  const stop = 'process.kill(process.pid, process.argv[1]); setTimeout(() => {}, 10_000);';",
+        "  if (failure.startsWith('SIG')) {",
+        "    return spawnSync('/bin/sh', ['-c', 'ulimit -c 0; exec \"$0\" -e \"$1\" \"$2\"', process.execPath, stop, failure], { encoding: 'utf8' });",
+        "  }",
         "  return { error: Object.assign(new Error(failure), { code: failure }), status: null, signal: null, stdout: null };",
         "};",
         "syncBuiltinESMExports();",
@@ -1002,6 +1007,34 @@ for (const failure of ["SIGKILL", "EAGAIN", "ENOMEM"]) {
     });
   });
 }
+
+test("a cached venv whose check crashes is replaced", posixStubOnly, async () => {
+  const lock = await readLock();
+  await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
+    await writeBaseProvisionStub(root, pathDir, versionedName(lock), {
+      baseVersion: lock.python_version,
+      stagedRecord: lockedRecord(lock),
+    });
+    const venvBin = await writeCachedVenvStub(xdgDir, lock, lockedRecord(lock));
+    await writeFile(venvBin, "#!/bin/sh\nulimit -c 0\nkill -SEGV $$\n", { mode: 0o755 });
+    assert.equal(provisionFixture019Python({ XDG_CACHE_HOME: xdgDir, PATH: pathDir }), venvBin);
+    assert.doesNotMatch(await readFile(venvBin, "utf8"), /SEGV/u);
+  });
+});
+
+test("a cached venv whose check prints too much is replaced", posixStubOnly, async () => {
+  const lock = await readLock();
+  await withIsolatedEnvironment(async ({ root, xdgDir, pathDir }) => {
+    await writeBaseProvisionStub(root, pathDir, versionedName(lock), {
+      baseVersion: lock.python_version,
+      stagedRecord: lockedRecord(lock),
+    });
+    const venvBin = await writeCachedVenvStub(xdgDir, lock, lockedRecord(lock));
+    await writeFile(venvBin, "#!/bin/sh\nwhile :; do echo too-much-output-too-much-output; done\n", { mode: 0o755 });
+    assert.equal(provisionFixture019Python({ XDG_CACHE_HOME: xdgDir, PATH: pathDir }), venvBin);
+    assert.doesNotMatch(await readFile(venvBin, "utf8"), /too-much-output/u);
+  });
+});
 
 test("a cached venv that cannot be read under the lock is not replaced", { ...posixStubOnly, timeout: 30_000 }, async (t) => {
   const lock = await readLock();
@@ -1019,8 +1052,9 @@ test("a cached venv that cannot be read under the lock is not replaced", { ...po
       "import { syncBuiltinESMExports } from 'node:module';",
       "const { existsSync, lstatSync } = fs;",
       `const venvDir = ${JSON.stringify(venvDir)};`,
+      `const lockDir = ${JSON.stringify(`${venvDir}.lock`)};`,
       "fs.lstatSync = (target, options) => {",
-      "  if (target !== venvDir || !options?.bigint || !existsSync(`${venvDir}.lock`)) return lstatSync(target, options);",
+      "  if (target !== venvDir || !options?.bigint || !existsSync(lockDir)) return lstatSync(target, options);",
       "  throw Object.assign(new Error('EIO: planted'), { code: 'EIO' });",
       "};",
       "syncBuiltinESMExports();",
@@ -1034,35 +1068,118 @@ test("a cached venv that cannot be read under the lock is not replaced", { ...po
   });
 });
 
-// repositoryImports returns the files of this repository that file names in its import
-// statements, for JavaScript modules and for Python modules beside it.
-async function repositoryImports(file) {
-  const text = await readFile(file, "utf8");
-  const directory = path.dirname(file);
-  if (file.endsWith(".mjs")) {
-    return [...text.matchAll(/(?:from|import)\s*\(?\s*["'](\.{1,2}\/[^"']+)["']/gu)]
-      .map((match) => path.join(directory, match[1]));
-  }
-  if (!file.endsWith(".py")) return [];
-  const siblings = new Set(await readdir(directory));
-  return [...text.matchAll(/^\s*(?:from|import)\s+(\w+)/gmu)]
-    .map((match) => `${match[1]}.py`)
-    .filter((name) => siblings.has(name))
-    .map((name) => path.join(directory, name));
+// pythonImportScript prints the module paths that a Python file may import, as directory
+// levels up from the file and path parts. It fails on an import whose name is only known at
+// run time.
+const pythonImportScript = `
+import ast, json, sys
+found = []
+for node in ast.walk(ast.parse(sys.stdin.buffer.read())):
+    if isinstance(node, ast.Import):
+        found += [[0, alias.name.split(".")] for alias in node.names]
+    elif isinstance(node, ast.ImportFrom):
+        base = node.module.split(".") if node.module else []
+        found += [[max(node.level - 1, 0), base + [alias.name]] for alias in node.names]
+    elif isinstance(node, ast.Name) and node.id == "__import__":
+        sys.exit("an import by __import__ cannot be read")
+if any(parts[0] in ("importlib", "runpy") for _, parts in found):
+    sys.exit("an import by importlib or runpy cannot be read")
+print(json.dumps(found))
+`;
+
+function pythonImports(text, directory) {
+  const output = execFileSync(verifiedFixture019Python(), ["-I", "-c", pythonImportScript], {
+    input: text,
+    encoding: "utf8",
+    timeout: 10_000,
+  });
+  return JSON.parse(output).flatMap(([levels, parts]) => {
+    const base = path.join(directory, ...Array(levels).fill(".."));
+    return parts.flatMap((_, index) => {
+      const target = path.join(base, ...parts.slice(0, index + 1));
+      return [`${target}.py`, path.join(target, "__init__.py")];
+    });
+  }).filter((file) => existsSync(file));
 }
 
-test("the run identity covers every repository file that the runner and its worker load", async () => {
-  const listed = new Set(coreSources.map((name) => path.join(fixtureRoot, name)));
-  const loaded = new Set(["runner.mjs", "worker.py"].map((name) => path.join(fixtureRoot, name)));
+async function javaScriptImports(text, directory) {
+  await init;
+  const names = parse(text)[0]
+    .filter((entry) => entry.type !== "import-meta")
+    .map((entry) => (entry.glob ? null : entry.specifier));
+  assert.ok(names.every((name) => typeof name === "string"), "an import whose name is only known at run time cannot be read");
+  assert.ok(!names.includes("node:module"), "an import by createRequire cannot be read");
+  return names.filter((name) => name.startsWith(".")).map((name) => path.join(directory, name));
+}
+
+// repositoryImports returns the files of this repository that a JavaScript or Python file
+// imports, and throws when it cannot read an import.
+async function repositoryImports(file) {
+  const text = await readFile(file, "utf8");
+  if (file.endsWith(".mjs")) return javaScriptImports(text, path.dirname(file));
+  return file.endsWith(".py") ? pythonImports(text, path.dirname(file)) : [];
+}
+
+// loadedFiles returns entries and every repository file they import, directly or not.
+async function loadedFiles(entries) {
+  const loaded = new Set(entries);
   // A Set yields the entries added during its iteration, so this walks the whole import graph.
   for (const file of loaded) {
     for (const imported of await repositoryImports(file)) loaded.add(imported);
   }
+  return loaded;
+}
+
+test("the run identity covers every repository file that the runner and its worker load", async () => {
+  const listed = new Set(coreSources.map((name) => path.join(fixtureRoot, name)));
+  const loaded = await loadedFiles(["runner.mjs", "worker.py"].map((name) => path.join(fixtureRoot, name)));
   assert.deepEqual([...loaded].filter((file) => !listed.has(file)), []);
   assert.deepEqual(
     [...listed].filter((file) => !loaded.has(file)).map((file) => path.basename(file)).sort(),
     ["output.schema.json", "python-environment.lock.json", "tracks.mjs"],
   );
+});
+
+test("the import search finds a helper in every import form and refuses one it cannot read", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "fixture-019-imports-"));
+  try {
+    await mkdir(path.join(root, "pkg"));
+    for (const name of ["helper.mjs", "helper.py", "other.py", "pkg/__init__.py", "pkg/mod.py"]) {
+      await writeFile(path.join(root, name), "");
+    }
+    const found = async (name, text) => {
+      await writeFile(path.join(root, name), text);
+      const files = await loadedFiles([path.join(root, name)]);
+      return [...files].slice(1).map((file) => path.relative(root, file).replaceAll(path.sep, "/")).sort();
+    };
+    for (const text of [
+      'import "./helper.mjs";',
+      'import { a } from "./helper.mjs";',
+      'export * from "./helper.mjs";',
+      'await import("./helper.mjs");',
+      'await import(/* note */ "./helper.mjs");',
+      "await import(`./helper.mjs`);",
+    ]) assert.deepEqual(await found("entry.mjs", text), ["helper.mjs"], text);
+    assert.deepEqual(await found("entry.mjs", '// import "./helper.mjs";\nimport.meta.url;'), []);
+    for (const text of ["await import(`./${unknownHelper}.mjs`);", "await import(name);", 'import { createRequire } from "node:module";']) {
+      await assert.rejects(found("entry.mjs", text), /cannot be read/u, text);
+    }
+    for (const [text, expected] of [
+      ["import helper, other", ["helper.py", "other.py"]],
+      ["import json; import helper as h", ["helper.py"]],
+      ["from helper import (\n    a,\n)", ["helper.py"]],
+      ["from . import helper", ["helper.py"]],
+      ["from .helper import a", ["helper.py"]],
+      ["import pkg.mod", ["pkg/__init__.py", "pkg/mod.py"]],
+      ["from pkg import mod", ["pkg/__init__.py", "pkg/mod.py"]],
+      ['"""\nimport helper\n"""', []],
+    ]) assert.deepEqual(await found("entry.py", text), expected, text);
+    for (const text of ["import importlib", "from runpy import run_path", '__import__("helper")']) {
+      await assert.rejects(found("entry.py", text), /cannot be read/u, text);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("a Python lock without a Python or NumPy version is refused", async () => {

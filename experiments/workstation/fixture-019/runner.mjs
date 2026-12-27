@@ -125,10 +125,14 @@ function cachedVenvDir(cacheRoot, lock) {
 // start. They say nothing about the probed runtime.
 const unfinishedProbeCodes = new Set(["ETIMEDOUT", "EAGAIN", "ENOMEM"]);
 
-// isUnfinishedProbe also covers a SIGKILL from outside, for example when memory ran out.
+// stopSignals end a probe on request from outside, for example when memory ran out or the
+// host shuts down. A crash of the runtime itself has another signal, such as SIGSEGV.
+const stopSignals = new Set(["SIGHUP", "SIGINT", "SIGQUIT", "SIGKILL", "SIGTERM"]);
+
+// isUnfinishedProbe reports a probe that ended before it could judge the runtime.
 function isUnfinishedProbe(probe) {
   if (probe.error) return unfinishedProbeCodes.has(probe.error.code);
-  return probe.signal === "SIGKILL";
+  return stopSignals.has(probe.signal);
 }
 
 // probeLockedRuntime probes command via worker.py's environment action under environment with a
