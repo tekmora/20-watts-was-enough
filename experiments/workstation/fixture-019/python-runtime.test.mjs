@@ -1030,7 +1030,7 @@ test("a cached venv whose check prints too much is replaced", posixStubOnly, asy
       stagedRecord: lockedRecord(lock),
     });
     const venvBin = await writeCachedVenvStub(xdgDir, lock, lockedRecord(lock));
-    await writeFile(venvBin, "#!/bin/sh\nwhile :; do echo too-much-output-too-much-output; done\n", { mode: 0o755 });
+    await writeFile(venvBin, "#!/bin/sh\nline=$(printf 'too-much-output%01024d' 0)\nwhile :; do echo \"$line\"; done\n", { mode: 0o755 });
     assert.equal(provisionFixture019Python({ XDG_CACHE_HOME: xdgDir, PATH: pathDir }), venvBin);
     assert.doesNotMatch(await readFile(venvBin, "utf8"), /too-much-output/u);
   });
@@ -1080,8 +1080,12 @@ for node in ast.walk(ast.parse(sys.stdin.buffer.read())):
     elif isinstance(node, ast.ImportFrom):
         base = node.module.split(".") if node.module else []
         found += [[max(node.level - 1, 0), base + [alias.name]] for alias in node.names]
-    elif isinstance(node, ast.Name) and node.id == "__import__":
+        if node.level:
+            found.append([node.level - 1, ["__init__"]])
+    elif "__import__" in (getattr(node, "id", None), getattr(node, "attr", None)):
         sys.exit("an import by __import__ cannot be read")
+    elif isinstance(node, ast.Attribute) and ast.unparse(node) == "sys.path":
+        sys.exit("an import after a use of sys.path cannot be read")
 if any(parts[0] in ("importlib", "runpy") for _, parts in found):
     sys.exit("an import by importlib or runpy cannot be read")
 print(json.dumps(found))
@@ -1108,7 +1112,12 @@ async function javaScriptImports(text, directory) {
     .filter((entry) => entry.type !== "import-meta")
     .map((entry) => (entry.glob ? null : entry.specifier));
   assert.ok(names.every((name) => typeof name === "string"), "an import whose name is only known at run time cannot be read");
-  assert.ok(!names.includes("node:module"), "an import by createRequire cannot be read");
+  assert.ok(!/\bgetBuiltinModule\b/u.test(text), "an import by getBuiltinModule cannot be read");
+  for (const name of names) {
+    assert.ok(!["module", "node:module"].includes(name), "an import by createRequire cannot be read");
+    assert.ok(!name.startsWith("#"), `the package import ${name} cannot be read`);
+    assert.ok(!name.startsWith(".") || name.endsWith(".mjs"), `the imports of ${name} cannot be read`);
+  }
   return names.filter((name) => name.startsWith(".")).map((name) => path.join(directory, name));
 }
 
@@ -1161,7 +1170,15 @@ test("the import search finds a helper in every import form and refuses one it c
       "await import(`./helper.mjs`);",
     ]) assert.deepEqual(await found("entry.mjs", text), ["helper.mjs"], text);
     assert.deepEqual(await found("entry.mjs", '// import "./helper.mjs";\nimport.meta.url;'), []);
-    for (const text of ["await import(`./${unknownHelper}.mjs`);", "await import(name);", 'import { createRequire } from "node:module";']) {
+    for (const text of [
+      'await import("./" + name + ".mjs");',
+      "await import(name);",
+      'import { createRequire } from "node:module";',
+      'import { createRequire } from "module";',
+      'process.getBuiltinModule("node:module");',
+      'import "#helper";',
+      'import "./helper.cjs";',
+    ]) {
       await assert.rejects(found("entry.mjs", text), /cannot be read/u, text);
     }
     for (const [text, expected] of [
@@ -1174,8 +1191,17 @@ test("the import search finds a helper in every import form and refuses one it c
       ["from pkg import mod", ["pkg/__init__.py", "pkg/mod.py"]],
       ['"""\nimport helper\n"""', []],
     ]) assert.deepEqual(await found("entry.py", text), expected, text);
-    for (const text of ["import importlib", "from runpy import run_path", '__import__("helper")']) {
-      await assert.rejects(found("entry.py", text), /cannot be read/u, text);
+    assert.deepEqual(await found("pkg/entry.py", "from . import mod"), ["pkg/__init__.py", "pkg/mod.py"]);
+    assert.deepEqual(await found("pkg/entry.py", "from .. import helper"), ["helper.py"]);
+    for (const text of [
+      "import importlib",
+      "from runpy import run_path",
+      '__import__("helper")',
+      'import builtins; builtins.__import__("helper")',
+      'import sys; sys.path.insert(0, "elsewhere")',
+    ]) {
+      // The message of the error quotes the whole script, so only stderr shows the refusal.
+      await assert.rejects(found("entry.py", text), (error) => /cannot be read/u.test(error.stderr), text);
     }
   } finally {
     await rm(root, { recursive: true, force: true });
