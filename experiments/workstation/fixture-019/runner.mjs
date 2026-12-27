@@ -98,10 +98,14 @@ function configuredFixture019Python(environment) {
   return configured;
 }
 
-// readPythonEnvironmentLock loads python-environment.lock.json and requires python_version
-// and the NumPy version, which name the cached venv.
 function readPythonEnvironmentLock() {
-  const lock = JSON.parse(readFileSync(lockFilePath, "utf8"));
+  return parsePythonEnvironmentLock(readFileSync(lockFilePath, "utf8"));
+}
+
+// parsePythonEnvironmentLock requires python_version and the NumPy version, which name the
+// cached venv.
+export function parsePythonEnvironmentLock(text) {
+  const lock = JSON.parse(text);
   if (typeof lock.python_version !== "string" || lock.python_version === "") {
     throw new Error("python-environment.lock.json has no python_version.");
   }

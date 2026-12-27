@@ -69,9 +69,10 @@ Confirm that no fixture-019 runner or worker is still active for this run.
 Only then delete the lock file. Resume an
 unfinished run with `--resume true`, then rerun `analyze` followed by `validate`.
 
-A run is bound to the source files, the Python lock and the environment that
-produced it. After a change to one of them, in either direction, `run`,
-`analyze` and `validate` refuse the older run and leave its files unchanged.
+A run is bound to the source files and the Python lock that produced it. After
+a change to one of them, in either direction, `run`, `analyze` and `validate`
+refuse the older run and leave its files unchanged. A completed run is also
+bound to its recorded execution environment.
 Use a checkout of the revision that started the run to finish or verify it.
 
 If `SIGKILL` interrupts a ledger append, the last record in `raw-events.jsonl`

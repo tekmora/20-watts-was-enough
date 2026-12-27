@@ -16,6 +16,7 @@ import {
   assertFixture019Runtime,
   fixture019PythonCommand,
   killProvisionProcessGroup,
+  parsePythonEnvironmentLock,
   prepareFixture019,
   provisionFixture019Python,
 } from "./runner.mjs";
@@ -946,6 +947,17 @@ for (const [event, sameInode] of [["", false], [", also when it got the inode of
     });
   });
 }
+
+test("a Python lock without a Python or NumPy version is refused", async () => {
+  const lock = await readLock();
+  const parse = (changes) => parsePythonEnvironmentLock(JSON.stringify({ ...lock, ...changes }));
+  assert.deepEqual(parse({}), lock);
+  for (const version of ["", undefined, 3]) {
+    assert.throws(() => parse({ python_version: version }), /has no python_version/u);
+    assert.throws(() => parse({ packages: { ...lock.packages, numpy: version } }), /has no NumPy version/u);
+  }
+  assert.throws(() => parse({ packages: undefined }), /has no NumPy version/u);
+});
 
 test("a venv for another locked NumPy version stays in the shared cache", posixStubOnly, async () => {
   const lock = await readLock();
