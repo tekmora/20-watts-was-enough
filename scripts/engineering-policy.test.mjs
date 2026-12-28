@@ -5157,6 +5157,17 @@ test("no update group of the bot carries a workflow tool version", () => {
   ]);
 });
 
+test("the API comparison must retain the merge group base", () => {
+  const relativePath = ".github/workflows/praetor-api.yml";
+  const workflow = parse(readFileSync(new URL(`../${relativePath}`, import.meta.url), "utf8"));
+  const step = workflow.jobs["api-compatibility"].steps.at(-1);
+  assert.equal(step.env.MERGE_GROUP_BASE, "${{ github.event.merge_group.base_sha }}");
+  delete step.env.MERGE_GROUP_BASE;
+  const findings = validateEngineManagedWorkflowObject(workflow, relativePath);
+  assert.equal(findings.length, 1);
+  assert.match(findings[0], /must keep its reviewed steps/u);
+});
+
 test("engine-managed workflows keep pins, read-only permissions, runner and timeout", () => {
   assert.deepEqual([...engineManagedWorkflowPaths], [
     ".github/workflows/praetor-api.yml",
