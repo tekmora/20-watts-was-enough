@@ -256,12 +256,22 @@ the exact diff; this file records why the project changed.
   arm binaries are built again. The update bot no longer proposes single pins
   of the Semgrep lock, which semgrep's own version limits refuse.
 
-- Start the Fixture 019 workstation job second instead of twelfth. Its rank
-  dated from a 37-second run
-  ([decision 0066](decisions/0066-create-longer-workstation-matrix-jobs-first.md));
-  that job now takes 360 to 375 seconds on hosted CI. The local suite runs
-  four jobs at a time in this order and waited for it alone at the end.
-  Hosted full plans pack it with the short fixtures, so that job moves too.
+- Split the Fixture 019 workstation test job into two whole-file shards at
+  creation ranks 2 and 3, and remove it from the packed `short-fixtures` job.
+  The locked Python and NumPy runtime in CI follows both shards, and policy
+  checks cover the twelve allowlisted shard scripts and the Fixture 019
+  manifest inventory, including `python-runtime.test.mjs`.
+  Two processes that prepare the Python environment at once now share one copy,
+  and the cache keeps one environment for each locked Python and NumPy version.
+  Before a cached environment is replaced, it is checked again under a lock.
+  When that check runs out of time, is stopped from outside or cannot start
+  although the interpreter is there, or when the directory of the
+  environment or the cache cannot be read, the environment is kept and the
+  command stops with an error. The identity of a run now also covers
+  `execution-receipt.mjs`; a run started before this change can be resumed,
+  analysed or validated only from its own revision
+  ([decision 0142](decisions/0142-split-fixture-019-into-two-shards.md)).
+
 - The update bot now moves approved action commits with the workflows, and the
   Trivy version with its checksum, in one pull request each.
   Buildx, Node and Python releases get update pull requests of their own
