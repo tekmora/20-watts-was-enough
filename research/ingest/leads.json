@@ -53,7 +53,7 @@
           ],
           "milestone_title": "Ongoing — Upstream and rebases",
           "created_at": "2026-10-08T18:19:25Z",
-          "updated_at": "2026-10-15T20:41:03Z",
+          "updated_at": "2026-12-27T09:16:36Z",
           "closed_at": null,
           "author_type": "User",
           "tier": "untiered",
@@ -66,9 +66,9 @@
             "arxiv_ids": [],
             "release_tags": []
           },
-          "content_hash": "a7cd975c347533c4aa72492f174b6c61b7424815d6fc47b110dff9e026b37325",
-          "fetched_at": "2026-10-17T02:07:01.951Z",
-          "watermark": ""
+          "content_hash": "2e840f7d4aa26dab0c3d54ece66698fede918cb6b887a208d7634cd4957f199e",
+          "fetched_at": "2026-12-28T02:01:53.639Z",
+          "watermark": "2026-11-19T02:13:29.052Z"
         }
       ],
       "private_origin_count": 0,
@@ -278,7 +278,7 @@
             "release_tags": []
           },
           "content_hash": "4c0703345df8a244b2b877b3f2973513779723cf423cc0499ae067ffe0e77fed",
-          "fetched_at": "2026-12-27T02:03:16.374Z",
+          "fetched_at": "2026-12-28T02:01:53.639Z",
           "watermark": "2026-11-19T02:13:29.052Z"
         }
       ],
@@ -439,7 +439,7 @@
           ],
           "milestone_title": "Ongoing — Research and upstream watch",
           "created_at": "2026-10-10T15:50:39Z",
-          "updated_at": "2026-10-19T04:56:56Z",
+          "updated_at": "2026-12-27T09:41:19Z",
           "closed_at": null,
           "author_type": "User",
           "tier": "untiered",
@@ -449,9 +449,9 @@
             "arxiv_ids": [],
             "release_tags": []
           },
-          "content_hash": "e2d86651a41ff12f74cf77d5421ba3681ac2ab035427b7e6009f490572ab8563",
-          "fetched_at": "2026-10-23T04:37:44.418Z",
-          "watermark": "2026-10-19T02:06:16.979Z"
+          "content_hash": "15faec3c1dfe83b5c3d324af96fe04cd3df58eeb76c797395300b3373e05ce1c",
+          "fetched_at": "2026-12-28T02:01:53.639Z",
+          "watermark": "2026-11-19T02:13:29.052Z"
         }
       ],
       "private_origin_count": 0,
@@ -727,7 +727,7 @@
           ],
           "milestone_title": "Ongoing — Research and upstream watch",
           "created_at": "2026-10-12T16:48:44Z",
-          "updated_at": "2026-10-15T20:37:40Z",
+          "updated_at": "2026-12-27T09:40:28Z",
           "closed_at": null,
           "author_type": "User",
           "tier": "untiered",
@@ -737,9 +737,9 @@
             "arxiv_ids": [],
             "release_tags": []
           },
-          "content_hash": "24a2a89131c44f73275d23fe88335dd4865e219bbee2e5f1e340ac659de46f5b",
-          "fetched_at": "2026-10-17T02:07:01.951Z",
-          "watermark": ""
+          "content_hash": "cc7319ee0eba6b748da461dc80e52f35795a34437ea55f9b05d2c675609c40e5",
+          "fetched_at": "2026-12-28T02:01:53.639Z",
+          "watermark": "2026-11-19T02:13:29.052Z"
         }
       ],
       "private_origin_count": 0,
@@ -753,7 +753,7 @@
           "node_id": "I_kwDOTuoNes8AAAABXhgX8w",
           "title": "research: define how the hub ingests research-watch issues from every fleet repository",
           "url": "https://github.com/tekmora/20-watts-was-enough/issues/267",
-          "state": "open",
+          "state": "closed",
           "visibility": "public",
           "labels": [
             "area:research",
@@ -763,8 +763,8 @@
           ],
           "milestone_title": "Ongoing — Research and upstream watch",
           "created_at": "2026-10-15T20:42:19Z",
-          "updated_at": "2026-10-15T20:46:08Z",
-          "closed_at": null,
+          "updated_at": "2026-12-27T09:18:02Z",
+          "closed_at": "2026-12-27T09:18:01Z",
           "author_type": "User",
           "tier": "untiered",
           "source_links": {
@@ -774,8 +774,8 @@
             "release_tags": []
           },
           "content_hash": "3db949e3781e48b6ecea03ea9441d3ea8bab1ed7e4e82a7503322bbb3926502a",
-          "fetched_at": "2026-10-17T02:07:01.951Z",
-          "watermark": ""
+          "fetched_at": "2026-12-28T02:01:53.639Z",
+          "watermark": "2026-11-19T02:13:29.052Z"
         }
       ],
       "private_origin_count": 0,
@@ -879,7 +879,7 @@
             "release_tags": []
           },
           "content_hash": "9efe89e7b24a225495a00a99f6140ca58d2cd71786c985caa796bba200948325",
-          "fetched_at": "2026-12-27T02:03:16.374Z",
+          "fetched_at": "2026-12-28T02:01:53.639Z",
           "watermark": "2026-11-19T02:13:29.052Z"
         }
       ],
@@ -935,7 +935,7 @@
           ],
           "milestone_title": "Ongoing — Research and upstream watch",
           "created_at": "2026-10-11T02:10:59Z",
-          "updated_at": "2026-12-24T20:27:23Z",
+          "updated_at": "2026-12-27T11:06:43Z",
           "closed_at": null,
           "author_type": "User",
           "tier": "untiered",
@@ -945,8 +945,8 @@
             "arxiv_ids": [],
             "release_tags": []
           },
-          "content_hash": "f952d65436bf4270e045b55c0d9ef90a6ace654c19121cf9d4005fa1bea56396",
-          "fetched_at": "2026-12-27T02:03:16.374Z",
+          "content_hash": "718e80f461ddee3c871006e439e8e54608a6865f9564e9a49d71d3a8e089464f",
+          "fetched_at": "2026-12-28T02:01:53.639Z",
           "watermark": "2026-11-19T02:13:29.052Z"
         }
       ],
@@ -1146,7 +1146,7 @@
             "release_tags": []
           },
           "content_hash": "cddd1b282ccd70e3e6761ca90b9f4fcbba3c2c066fe2beb2096a8a75b5c05015",
-          "fetched_at": "2026-12-27T02:03:16.374Z",
+          "fetched_at": "2026-12-28T02:01:53.639Z",
           "watermark": "2026-11-19T02:13:29.052Z"
         }
       ],
@@ -1509,7 +1509,7 @@
             "release_tags": []
           },
           "content_hash": "c5538175f7d74d8c32d4f9b42e1d3c89a7fb6c26677a6dd46fde74ebecadafe4",
-          "fetched_at": "2026-12-27T02:03:16.374Z",
+          "fetched_at": "2026-12-28T02:01:53.639Z",
           "watermark": "2026-11-19T02:13:29.052Z"
         }
       ],
