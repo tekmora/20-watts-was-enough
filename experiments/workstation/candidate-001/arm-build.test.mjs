@@ -5,7 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { join, basename } from 'node:path';
-import { buildArms, checkBuildInfo, parseArgs, verifyArmBinaries } from './arm-build.mjs';
+import { ARM_BUILD_DIRECTORY, buildArms, checkBuildInfo, parseArgs, verifyArmBinaries } from './arm-build.mjs';
 import { loadConfig } from './config.mjs';
 import { readBounded, sha256, deadline } from './io.mjs';
 
@@ -33,20 +33,22 @@ async function fixture(t, { differ = false, settings = '' } = {}) {
     } } };
 }
 
-const refreshCommand = 'node experiments/workstation/candidate-001/arm-build.mjs --out .workingdir/c001-refresh --write-config';
+const refreshCommand = 'node experiments/workstation/candidate-001/arm-build.mjs --out .workingdir/c001-arm-build --write-config';
 
 test('R38 arm-build: Renovate and the lock failure give the same runnable command', async () => {
   const path = fileURLToPath(new URL('../../../renovate.json', import.meta.url));
   const rules = JSON.parse(await readBounded(path, 1048576)).packageRules;
   const rule = rules.find((r) => r.matchFileNames?.includes('experiments/workstation/candidate-001/arms/go.mod'));
   assert.ok(rule.description.includes(refreshCommand));
-  assert.equal(parseArgs(refreshCommand.split(' ').slice(2)).writeConfig, true);
+  const args = parseArgs(refreshCommand.split(' ').slice(2));
+  assert.equal(args.writeConfig, true);
+  assert.equal(args.out, ARM_BUILD_DIRECTORY);
   assert.throws(() => parseArgs(['--write-config']), /--out/);
 });
 
 test('R38 arm-build: the recorded go.sum hash matches the tracked module lock', async () => {
   const goSum = await readBounded(fileURLToPath(new URL('./arms/go.sum', import.meta.url)), 1048576);
-  assert.equal(base.arm_build.go_sum, sha256(goSum), `arms/go.sum changed: run ${refreshCommand} with a fresh output directory`);
+  assert.equal(base.arm_build.go_sum, sha256(goSum), `arms/go.sum changed: move any existing .workingdir/c001-arm-build aside, then run ${refreshCommand} from the repository root`);
 });
 
 test('R38 arm-build: equal builds write exclusive record with complete build arguments', async (t) => {
