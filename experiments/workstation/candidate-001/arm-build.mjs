@@ -85,7 +85,7 @@ export async function verifyArmBinaries(config, directory = ARM_BUILD_DIRECTORY,
   } catch (cause) { throw new HarnessError('arm_binary_mismatch', 'arm binary preflight failed', { cause }); }
 }
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   if (![2, 3].includes(argv.length) || argv[0] !== '--out' || !argv[1]
     || (argv.length === 3 && argv[2] !== '--write-config')) throw new HarnessError('cli', '--out <dir> [--write-config]');
   return { out: resolve(argv[1]), writeConfig: argv.length === 3 };

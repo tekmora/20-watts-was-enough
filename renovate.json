@@ -200,7 +200,7 @@
       "allowedVersions": "<10"
     },
     {
-      "description": "Hold the Candidate 001 arms on the client-go minor of the cluster they run against (v1.36). A patch update must re-record the arm binaries with arm-build.mjs --write-config; arm-build.test.mjs refuses a go.sum they do not record.",
+      "description": "Hold the Candidate 001 arms on the client-go minor of the cluster they run against (v1.36). A patch update must re-record the arm binaries with node experiments/workstation/candidate-001/arm-build.mjs --out .workingdir/c001-refresh --write-config using a fresh output directory; arm-build.test.mjs refuses a go.sum they do not record.",
       "matchManagers": ["gomod"],
       "matchFileNames": ["experiments/workstation/candidate-001/arms/go.mod"],
       "matchPackageNames": ["k8s.io/api", "k8s.io/apimachinery", "k8s.io/client-go"],
