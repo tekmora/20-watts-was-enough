@@ -748,6 +748,9 @@ func loadGeneratorWheelhouseContracts(root string) (GeneratorLockInput, Generato
 	if err != nil {
 		return GeneratorLockInput{}, GeneratorImageContract{}, err
 	}
+	if err := checkGeneratorBuilderAuthority(root, imageContract.Builder); err != nil {
+		return GeneratorLockInput{}, GeneratorImageContract{}, err
+	}
 	return input, imageContract, nil
 }
 

@@ -31,6 +31,8 @@ func TestProjectEmitsClosedFullSemanticsAndEveryWorkstationJob(t *testing.T) {
 	}
 	wantJobs := []workstationMatrixEntry{
 		{Artifact: "fixture-026-shard-6", Scripts: "test:workstation:fixture-026:shard-6"},
+		{Artifact: "fixture-019-shard-1", Scripts: "test:workstation:fixture-019:shard-1"},
+		{Artifact: "fixture-019-shard-2", Scripts: "test:workstation:fixture-019:shard-2"},
 		{Artifact: "fixture-026-shard-2", Scripts: "test:workstation:fixture-026:shard-2"},
 		{Artifact: "fixture-026-shard-4", Scripts: "test:workstation:fixture-026:shard-4"},
 		{Artifact: "fixture-026-shard-1", Scripts: "test:workstation:fixture-026:shard-1"},
@@ -43,7 +45,7 @@ func TestProjectEmitsClosedFullSemanticsAndEveryWorkstationJob(t *testing.T) {
 		{Artifact: "fixture-026-shard-7", Scripts: "test:workstation:fixture-026:shard-7"},
 		{
 			Artifact: "short-fixtures",
-			Scripts:  "test:workstation:fixture-019 test:workstation:fixture-024 test:workstation:fixture-012 test:workstation:fixture-022 test:workstation:fixture-027 test:workstation:fixture-023 test:workstation:fixture-007 test:workstation:fixture-025 test:workstation:fixture-020 test:workstation:fixture-009",
+			Scripts:  "test:workstation:fixture-024 test:workstation:fixture-012 test:workstation:fixture-022 test:workstation:fixture-027 test:workstation:fixture-023 test:workstation:fixture-007 test:workstation:fixture-025 test:workstation:fixture-020 test:workstation:fixture-009",
 		},
 		{Artifact: "candidate-001", Scripts: "test:workstation:candidate-001"},
 	}
@@ -120,6 +122,33 @@ func TestProjectExpandsOnlySelectedShardedArtifacts(t *testing.T) {
 	}
 }
 
+func TestProjectExpandsFixture019ImpactToTwoShards(t *testing.T) {
+	t.Parallel()
+	projection, err := Project(Plan{
+		Schema:       planSchema,
+		Mode:         "impact",
+		Reason:       "mapped-change-set",
+		BaseRevision: testBaseRevision,
+		HeadRevision: testHeadRevision,
+		ChangedPaths: []string{"experiments/workstation/fixture-019/runner.mjs"},
+		Lanes:        []string{"workstation-fixture-019"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var jobs []workstationMatrixEntry
+	if err := json.Unmarshal([]byte(projection.WorkstationMatrix), &jobs); err != nil {
+		t.Fatal(err)
+	}
+	want := []workstationMatrixEntry{
+		{Artifact: "fixture-019-shard-1", Scripts: "test:workstation:fixture-019:shard-1"},
+		{Artifact: "fixture-019-shard-2", Scripts: "test:workstation:fixture-019:shard-2"},
+	}
+	if !projection.WorkstationAny || !reflect.DeepEqual(jobs, want) {
+		t.Fatalf("fixture-019 impact projection = %#v / %v, want %v", projection, jobs, want)
+	}
+}
+
 func TestWorkstationJavaScriptChangeActivatesTheCodeQLSelector(t *testing.T) {
 	t.Parallel()
 	root := filepath.Clean(filepath.Join("..", "..", ".."))
@@ -158,8 +187,9 @@ func TestProjectDerivesOnlyFixedAllowlistedOutputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(artifacts, []workstationMatrixEntry{
+		{Artifact: "fixture-019-shard-1", Scripts: "test:workstation:fixture-019:shard-1"},
+		{Artifact: "fixture-019-shard-2", Scripts: "test:workstation:fixture-019:shard-2"},
 		{Artifact: "candidate-010", Scripts: "test:workstation:candidate-010"},
-		{Artifact: "fixture-019", Scripts: "test:workstation:fixture-019"},
 	}) {
 		t.Fatalf("matrix = %v, want allowlisted artifacts", artifacts)
 	}
@@ -170,7 +200,7 @@ func TestProjectDerivesOnlyFixedAllowlistedOutputs(t *testing.T) {
 	}
 	want := "mode=impact\nreason=mapped-change-set\ncontainer=true\ndependency=true\ngo=false\n" +
 		"release=false\nrenderer=true\nrenderer_proof=image-build\nresearch=true\nsite=true\nworkstation_any=true\n" +
-		"workstation_matrix=[{\"artifact\":\"candidate-010\",\"scripts\":\"test:workstation:candidate-010\"},{\"artifact\":\"fixture-019\",\"scripts\":\"test:workstation:fixture-019\"}]\n"
+		"workstation_matrix=[{\"artifact\":\"fixture-019-shard-1\",\"scripts\":\"test:workstation:fixture-019:shard-1\"},{\"artifact\":\"fixture-019-shard-2\",\"scripts\":\"test:workstation:fixture-019:shard-2\"},{\"artifact\":\"candidate-010\",\"scripts\":\"test:workstation:candidate-010\"}]\n"
 	if output.String() != want {
 		t.Fatalf("GitHub outputs = %q, want %q", output.String(), want)
 	}
@@ -226,7 +256,7 @@ func TestWorkstationJobsReturnsAnIsolatedCompleteCatalogue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(first) != 22 || coreScript != "test:workstation:core" || !reflect.DeepEqual(first, catalogueJobs) {
+	if len(first) != 23 || coreScript != "test:workstation:core" || !reflect.DeepEqual(first, catalogueJobs) {
 		t.Fatalf("workstation catalogue has %d artifacts and core %q", len(first), coreScript)
 	}
 	for index, job := range first {
@@ -289,20 +319,19 @@ func TestProjectWorkstationJobsRejectsInvalidMatrices(t *testing.T) {
 
 func TestProjectWorkstationJobsPacksShortFixtures(t *testing.T) {
 	t.Parallel()
-	// Positive: all 10 packed jobs in rank order -> one entry "short-fixtures"
-	allTen := []WorkstationJob{
-		{Artifact: "fixture-019", Script: "test:workstation:fixture-019", CreationRank: 12, Pack: "short"},
-		{Artifact: "fixture-024", Script: "test:workstation:fixture-024", CreationRank: 13, Pack: "short"},
-		{Artifact: "fixture-012", Script: "test:workstation:fixture-012", CreationRank: 14, Pack: "short"},
-		{Artifact: "fixture-022", Script: "test:workstation:fixture-022", CreationRank: 15, Pack: "short"},
-		{Artifact: "fixture-027", Script: "test:workstation:fixture-027", CreationRank: 16, Pack: "short"},
-		{Artifact: "fixture-023", Script: "test:workstation:fixture-023", CreationRank: 17, Pack: "short"},
-		{Artifact: "fixture-007", Script: "test:workstation:fixture-007", CreationRank: 18, Pack: "short"},
-		{Artifact: "fixture-025", Script: "test:workstation:fixture-025", CreationRank: 19, Pack: "short"},
-		{Artifact: "fixture-020", Script: "test:workstation:fixture-020", CreationRank: 20, Pack: "short"},
-		{Artifact: "fixture-009", Script: "test:workstation:fixture-009", CreationRank: 21, Pack: "short"},
+	// Positive: all 9 packed jobs in rank order -> one entry "short-fixtures" without fixture-019
+	allNine := []WorkstationJob{
+		{Artifact: "fixture-024", Script: "test:workstation:fixture-024", CreationRank: 14, Pack: "short"},
+		{Artifact: "fixture-012", Script: "test:workstation:fixture-012", CreationRank: 15, Pack: "short"},
+		{Artifact: "fixture-022", Script: "test:workstation:fixture-022", CreationRank: 16, Pack: "short"},
+		{Artifact: "fixture-027", Script: "test:workstation:fixture-027", CreationRank: 17, Pack: "short"},
+		{Artifact: "fixture-023", Script: "test:workstation:fixture-023", CreationRank: 18, Pack: "short"},
+		{Artifact: "fixture-007", Script: "test:workstation:fixture-007", CreationRank: 19, Pack: "short"},
+		{Artifact: "fixture-025", Script: "test:workstation:fixture-025", CreationRank: 20, Pack: "short"},
+		{Artifact: "fixture-020", Script: "test:workstation:fixture-020", CreationRank: 21, Pack: "short"},
+		{Artifact: "fixture-009", Script: "test:workstation:fixture-009", CreationRank: 22, Pack: "short"},
 	}
-	proj, err := projectWorkstationJobs(Projection{}, allTen)
+	proj, err := projectWorkstationJobs(Projection{}, allNine)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,16 +342,16 @@ func TestProjectWorkstationJobsPacksShortFixtures(t *testing.T) {
 	want := []workstationMatrixEntry{
 		{
 			Artifact: "short-fixtures",
-			Scripts:  "test:workstation:fixture-019 test:workstation:fixture-024 test:workstation:fixture-012 test:workstation:fixture-022 test:workstation:fixture-027 test:workstation:fixture-023 test:workstation:fixture-007 test:workstation:fixture-025 test:workstation:fixture-020 test:workstation:fixture-009",
+			Scripts:  "test:workstation:fixture-024 test:workstation:fixture-012 test:workstation:fixture-022 test:workstation:fixture-027 test:workstation:fixture-023 test:workstation:fixture-007 test:workstation:fixture-025 test:workstation:fixture-020 test:workstation:fixture-009",
 		},
 	}
 	if !reflect.DeepEqual(entries, want) {
-		t.Fatalf("all 10 packed = %v, want %v", entries, want)
+		t.Fatalf("all 9 packed = %v, want %v", entries, want)
 	}
 
 	// Boundary: exactly 1 selected -> own entry
 	single := []WorkstationJob{
-		{Artifact: "fixture-019", Script: "test:workstation:fixture-019", CreationRank: 12, Pack: "short"},
+		{Artifact: "fixture-024", Script: "test:workstation:fixture-024", CreationRank: 14, Pack: "short"},
 	}
 	projSingle, err := projectWorkstationJobs(Projection{}, single)
 	if err != nil {
@@ -333,7 +362,7 @@ func TestProjectWorkstationJobsPacksShortFixtures(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantSingle := []workstationMatrixEntry{
-		{Artifact: "fixture-019", Scripts: "test:workstation:fixture-019"},
+		{Artifact: "fixture-024", Scripts: "test:workstation:fixture-024"},
 	}
 	if !reflect.DeepEqual(singleEntries, wantSingle) {
 		t.Fatalf("single packed = %v, want %v", singleEntries, wantSingle)
@@ -341,7 +370,7 @@ func TestProjectWorkstationJobsPacksShortFixtures(t *testing.T) {
 
 	// Negative: unknown pack value refused
 	invalidPack := []WorkstationJob{
-		{Artifact: "fixture-019", Script: "test:workstation:fixture-019", CreationRank: 12, Pack: "custom"},
+		{Artifact: "fixture-024", Script: "test:workstation:fixture-024", CreationRank: 14, Pack: "custom"},
 	}
 	if _, err := projectWorkstationJobs(Projection{}, invalidPack); err == nil {
 		t.Fatal("projectWorkstationJobs accepted unknown pack value")

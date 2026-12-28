@@ -63,7 +63,7 @@
     {
       "role": "parameterized-runner-release-closure",
       "path": "configs/rsd-t02-parameterized-runner-release.json",
-      "sha256_exact_bytes": "0bc78e629f72b8420d571e1ca4ef7398b8ef79d71361fcd7bef416baf0e73596"
+      "sha256_exact_bytes": "c1851d0c7c5410ac66e4ac32b6ebb91073281979467705b182dbbbd1b0bae513"
     }
   ],
   "maturity_ladder": [

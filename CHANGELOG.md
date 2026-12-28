@@ -7,6 +7,15 @@ the exact diff; this file records why the project changed.
 
 ### Added
 
+- Run every required check on merge groups, so `main` can use a merge queue.
+  `ci.yml` and `codeql.yml` check the merge-group commit; `pr-title.yml` and
+  `labeler.yml` report that the pull request decided their check.
+  `npm run validate:policy` refuses a required check whose workflow lacks the
+  trigger, or whose job can be skipped or replaces its shell. The CI job
+  `merge-group-api` compares the Go API with the merge-group base. The
+  queue itself is not switched on by this change
+  ([decision 0141](decisions/0141-run-required-checks-on-merge-groups.md)).
+
 - Lint file handling with two local ESLint rules in
   `scripts/eslint-rules/fs-safety.mjs`. `fs-safety/check-then-use`
   refuses a check of a path followed by a read, write, open, rename or
@@ -234,6 +243,47 @@ the exact diff; this file records why the project changed.
 - Add a scheduled bounded soak for workstation runner and book renderer resource growth.
 
 ### Changed
+
+- Move the locked runtime and build pins to Node.js 26.15.1, npm 12.2.3,
+  CPython 3.15.3, NumPy 2.5.5, Goldmark v2.2.1, Docker Buildx 0.39.1 and
+  cosign v3.1.7, and refresh the Semgrep 1.190.0 and auxiliary Go module locks.
+  Every bound copy in the runtime locks, workflows, experiment manifests and
+  container definitions, release metadata, policy checks and contributor guide
+  moves with them.
+
+- Hold the Candidate 001 arms on client-go v0.36, the minor release of the
+  cluster they run against. Check that the recorded `go.sum` digest matches
+  the module lock and document how to rebuild both arms after a patch update.
+  The update bot no longer proposes single pins of the Semgrep lock, which
+  Semgrep's own version limits refuse.
+
+- Split the Fixture 019 workstation test job into two whole-file shards at
+  creation ranks 2 and 3, and remove it from the packed `short-fixtures` job.
+  The locked Python and NumPy runtime in CI follows both shards, and policy
+  checks cover the twelve allowlisted shard scripts and the Fixture 019
+  manifest inventory, including `python-runtime.test.mjs`.
+  Two processes that prepare the Python environment at once now share one copy,
+  and the cache keeps one environment for each locked Python and NumPy version.
+  Before a cached environment is replaced, it is checked again under a lock.
+  When that check runs out of time, is stopped from outside or cannot start
+  although the interpreter is there, or when the directory of the
+  environment or the cache cannot be read, the environment is kept and the
+  command stops with an error. The identity of a run now also covers
+  `execution-receipt.mjs`; a run started before this change can be resumed,
+  analysed or validated only from its own revision
+  ([decision 0142](decisions/0142-split-fixture-019-into-two-shards.md)).
+
+- The update bot now moves approved action commits with the workflows, and the
+  Trivy version with its checksum, in one pull request each.
+  Buildx, Node and Python releases get update pull requests of their own
+  ([Decision 0140](decisions/0140-let-the-update-bot-move-every-copy-of-a-pin.md)).
+
+- The CLRS context packager now refuses a `pyproject.toml` that differs from the
+  hash in the image contract.
+
+- The labeler, the CI planner and the Go analysis build without a cache, and the
+  job that runs Trivy no longer writes the shared Go cache. That job can run a
+  scanner release that nobody has reviewed yet.
 
 - The checks now read approved action commits from
   `scripts/approved-action-pins.yml`, and the Buildx and BuildKit values

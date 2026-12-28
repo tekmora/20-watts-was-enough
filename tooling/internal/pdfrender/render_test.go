@@ -387,7 +387,11 @@ func (executor *recordingExecutor) run(_ context.Context, request commandRequest
 	if slices.Equal(request.arguments, []string{"buildx", "version"}) {
 		output := executor.buildxOutput
 		if output == "" {
-			output = "github.com/docker/buildx 0.39.0 360040a78d6113dc84e5d4dcdf0f438e1be7a41f"
+			locked, err := trackedBuildxVersionLine()
+			if err != nil {
+				return nil, err
+			}
+			output = locked
 		}
 		return []byte(output + "\n"), nil
 	}

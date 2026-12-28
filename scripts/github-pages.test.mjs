@@ -1192,14 +1192,14 @@ test("third-party notices include bundler runtimes and accept the project portal
   assert.match(notices, /Copyright \(c\) 2019-present, VoidZero Inc\. and Vite contributors/);
 });
 
-test("third-party notices require a LICENSING.md source offer for each EPL package", async (t) => {
+async function checkEplSourceOffer(t, license) {
   const root = await mkdtemp(path.join(os.tmpdir(), "notices-source-offer-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const packagePath = path.join(root, "node_modules", "epl-fixture");
   await mkdir(packagePath, { recursive: true });
   await writeFile(
     path.join(packagePath, "package.json"),
-    JSON.stringify({ name: "epl-fixture", version: "1.2.3", license: "EPL-2.0" }),
+    JSON.stringify({ name: "epl-fixture", version: "1.2.3", license }),
   );
   await writeFile(path.join(packagePath, "LICENSE.md"), "Eclipse Public License - v 2.0\n");
   await mkdir(path.join(root, "LICENSES"));
@@ -1209,14 +1209,18 @@ test("third-party notices require a LICENSING.md source offer for each EPL packa
   await writeFile(path.join(root, "LICENSING.md"), "Source of `epl-fixture@1.2.2` is upstream.\n");
   assert.throws(
     () => renderThirdPartyNotices({ moduleIds, repositoryRoot: root }),
-    /LICENSING\.md lacks the EPL-2\.0 source offer for epl-fixture@1\.2\.3/,
+    { message: `LICENSING.md lacks the ${license} source offer for epl-fixture@1.2.3` },
   );
 
   await writeFile(path.join(root, "LICENSING.md"), "Source of `epl-fixture@1.2.3` is upstream.\n");
-  assert.match(
-    renderThirdPartyNotices({ moduleIds, repositoryRoot: root }),
-    /- epl-fixture@1\.2\.3 — EPL-2\.0/,
-  );
+  const notices = renderThirdPartyNotices({ moduleIds, repositoryRoot: root });
+  assert.ok(notices.includes(`- epl-fixture@1.2.3 — ${license}`));
+}
+
+test("third-party notices require a LICENSING.md source offer for each EPL package", async (t) => {
+  await checkEplSourceOffer(t, "EPL-2.0");
+  await checkEplSourceOffer(t, "EPL-2.0 OR GPL-3.0-or-later");
+  await checkEplSourceOffer(t, "(MIT OR EPL-2.0)");
 });
 
 test("third-party notices take the bundler identity from package-lock.json", async (t) => {

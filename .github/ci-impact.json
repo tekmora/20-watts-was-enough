@@ -183,6 +183,7 @@
         "scripts/approved-action-pins.yml",
         "scripts/lib/approved-action-pins.mjs",
         "scripts/lib/pin-authority.mjs",
+        "scripts/lib/renovate-lockstep.mjs",
         "scripts/pin-lockstep.test.mjs"
       ],
       "lanes": [

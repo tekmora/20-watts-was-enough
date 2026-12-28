@@ -14,9 +14,9 @@
   },
   "builder": {
     "authority_path": "tooling/pdf-renderer/lock.json",
-    "authority_subset_sha256": "37625b21e2272af151f64d8fe93cb4ab09dab1f431f709cef7cadc3bdc15fea5",
-    "buildx_version": "0.39.0",
-    "buildx_revision": "360040a78d6113dc84e5d4dcdf0f438e1be7a41f",
+    "authority_subset_sha256": "e2b833b03adc3814c11e19c482e29852b845b4066cef642748e6f527af21c809",
+    "buildx_version": "0.39.1",
+    "buildx_revision": "334b63fe2bb0f0e89a8fd067704a0d113f57ec25",
     "buildkit_version": "0.32.2",
     "buildkit_image": "moby/buildkit:v0.32.2@sha256:28a898719c18a33f4e8000685287fa36fd0dd9560c6440227d3a732d79bb41d8",
     "rewrite_timestamp": true,

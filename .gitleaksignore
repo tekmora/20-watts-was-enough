@@ -9,3 +9,5 @@
 89d8f82b6e4660a72c0b67f46ec3b66705b6bd6b:experiments/workstation/fixture-026/rsd-t02-system-family-registry.schema.json:generic-api-key:57
 # Prose: the word after "access," at a line break of a research audit.
 dd434a0c98050f1e2d27bfd611f6c7590a5d70e6:research/audits/2026-08-05-social-choice-institutions.md:generic-api-key:674
+# SHA-256 of the public praetor-api.yml job steps with action versions removed.
+f61730fd793f592fddf4b508ca1ae2c61119f36e:scripts/validate-engineering-policy.mjs:generic-api-key:5747
