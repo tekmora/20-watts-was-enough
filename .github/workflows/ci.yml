@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+    branches: [main]
+    types: [checks_requested]
   workflow_dispatch:
 
 permissions: {}
@@ -63,7 +66,7 @@ jobs:
           GOPROXY: "off"
           GOSUMDB: "off"
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          BEFORE_SHA: ${{ github.event.before }}
+          BEFORE_SHA: ${{ github.event.merge_group.base_sha || github.event.before }}
           CURRENT_SHA: ${{ github.sha }}
           EVENT_NAME: ${{ github.event_name }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -74,7 +77,7 @@ jobs:
             go -C tooling run ./cmd/ci-plan plan --root .. \
               --base "$BASE_SHA" --head "$HEAD_SHA" --json \
               > build/ci-impact-plan.json
-          elif [[ "$EVENT_NAME" == "push" ]]; then
+          elif [[ "$EVENT_NAME" == "push" || "$EVENT_NAME" == "merge_group" ]]; then
             zero_sha=0000000000000000000000000000000000000000
             valid_commit() {
               local sha="$1"
@@ -88,7 +91,7 @@ jobs:
                 --base "$BEFORE_SHA" --head "$CURRENT_SHA" --json \
                 > build/ci-impact-plan.json
             else
-              echo "::notice::Main-push comparison is unavailable; running the fail-closed full plan."
+              echo "::notice::Comparison with the previous commit is unavailable; running the fail-closed full plan."
               go -C tooling run ./cmd/ci-plan plan --root .. --full --json \
                 > build/ci-impact-plan.json
             fi
@@ -110,7 +113,7 @@ jobs:
           GOFLAGS: "-mod=readonly"
           GOPROXY: "off"
           GOSUMDB: "off"
-          BEFORE_SHA: ${{ github.event.before }}
+          BEFORE_SHA: ${{ github.event.merge_group.base_sha || github.event.before }}
           CURRENT_SHA: ${{ github.sha }}
           EVENT_NAME: ${{ github.event_name }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -127,7 +130,7 @@ jobs:
             fi
             go -C tooling run ./cmd/ci-plan messages --root .. \
               --base "$base_tip" --head "$HEAD_SHA"
-          elif [[ "$EVENT_NAME" == "push" && "$BEFORE_SHA" != "$zero_sha" ]] \
+          elif [[ ( "$EVENT_NAME" == "push" || "$EVENT_NAME" == "merge_group" ) && "$BEFORE_SHA" != "$zero_sha" ]] \
             && git merge-base --is-ancestor "$BEFORE_SHA" "$CURRENT_SHA"; then
             go -C tooling run ./cmd/ci-plan messages --root .. \
               --base "$BEFORE_SHA" --head "$CURRENT_SHA"
@@ -166,7 +169,7 @@ jobs:
       - name: Reject a code-shape baseline reset
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
@@ -918,6 +921,33 @@ jobs:
         working-directory: tooling/tools
         run: go tool gitleaks git --no-banner --redact --ignore-gitleaks-allow --timeout 300 --exit-code 1 --log-opts=HEAD ../..
 
+  # The engine-written Go API workflow reads no merge-group base and falls
+  # back to the newest release tag, so CI compares with that base here.
+  merge-group-api:
+    name: Merge-group Go API
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5 # floor 5: hosted runner setup and checkout jitter
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Use Go 1.27
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: tooling/go.mod
+          cache: false
+      - name: Compare the Go API with the merge-group base
+        env:
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          GOTOOLCHAIN: auto
+          TMPDIR: ${{ runner.temp }}
+        run: go run tools/apicompat/gate/main.go -base="${BASE_SHA:?the merge group names no base commit}"
+
   ci-success:
     name: CI success
     if: always()
@@ -939,6 +969,7 @@ jobs:
       - container-smoke
       - dependency-review
       - secret-scan
+      - merge-group-api
     runs-on: ubuntu-26.04
     timeout-minutes: 5 # floor 5: hosted runner setup and checkout jitter
     steps:
@@ -971,6 +1002,7 @@ jobs:
           RESULT_CONTAINER: ${{ needs.container-smoke.result }}
           RESULT_DEPENDENCY_REVIEW: ${{ needs.dependency-review.result }}
           RESULT_SECRET_SCAN: ${{ needs.secret-scan.result }}
+          RESULT_MERGE_GROUP_API: ${{ needs.merge-group-api.result }}
         run: |
           set -euo pipefail
 
@@ -997,6 +1029,11 @@ jobs:
 
           require_state impact-plan "$RESULT_PLAN" success
           require_state secret-scan "$RESULT_SECRET_SCAN" success
+          if [[ "$EVENT_NAME" == "merge_group" ]]; then
+            require_state merge-group-api "$RESULT_MERGE_GROUP_API" success
+          else
+            require_state merge-group-api "$RESULT_MERGE_GROUP_API" skipped
+          fi
 
           case "$MODE" in
             full)
@@ -1032,8 +1069,8 @@ jobs:
               fi
               ;;
             impact)
-              if [[ "$EVENT_NAME" != "pull_request" && "$EVENT_NAME" != "push" ]]; then
-                echo "::error::impact mode is allowed only for pull requests and pushes"
+              if [[ "$EVENT_NAME" != "pull_request" && "$EVENT_NAME" != "push" && "$EVENT_NAME" != "merge_group" ]]; then
+                echo "::error::impact mode is allowed only for pull requests, pushes, and merge groups"
                 exit 1
               fi
               require_state quality-full "$RESULT_QUALITY_FULL" skipped

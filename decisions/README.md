@@ -142,4 +142,5 @@ than silently changing its outcome.
 | [0138](0138-drop-the-declared-verify-skip.md) | Drop the declared-verify skip | accepted |
 | [0139](0139-read-approved-action-buildx-and-buildkit-pins-from-one-file.md) | Read approved action, Buildx and BuildKit pins from one file | accepted |
 | [0140](0140-let-the-update-bot-move-every-copy-of-a-pin.md) | Let the update bot move every copy of a pin | accepted |
+| [0141](0141-run-required-checks-on-merge-groups.md) | Run every required check on merge groups | accepted |
 | [0142](0142-split-fixture-019-into-two-shards.md) | Split Fixture 019 into two shards | accepted |
