@@ -10,6 +10,8 @@ import { readBounded, writeExclusive, sha256, deadline, HarnessError } from './i
 const HERE = dirname(fileURLToPath(import.meta.url));
 // ARM_BUILD_DIRECTORY is the default host-side state location, shared by build and VM preflight.
 export const ARM_BUILD_DIRECTORY = resolve(HERE, '../../../.workingdir/c001-arm-build');
+export const ARM_DOWNLOAD = 'go -C experiments/workstation/candidate-001/arms mod download';
+export const ARM_REFRESH = 'node experiments/workstation/candidate-001/arm-build.mjs --out .workingdir/c001-arm-build --write-config';
 export const ARM_BINARY_NAMES = Object.freeze(['c001-replica', 'c001-agent', 'c001-aggregator']);
 const io = (operation) => deadline(operation, 30000, 'arm build filesystem');
 
@@ -85,7 +87,7 @@ export async function verifyArmBinaries(config, directory = ARM_BUILD_DIRECTORY,
   } catch (cause) { throw new HarnessError('arm_binary_mismatch', 'arm binary preflight failed', { cause }); }
 }
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   if (![2, 3].includes(argv.length) || argv[0] !== '--out' || !argv[1]
     || (argv.length === 3 && argv[2] !== '--write-config')) throw new HarnessError('cli', '--out <dir> [--write-config]');
   return { out: resolve(argv[1]), writeConfig: argv.length === 3 };

@@ -158,10 +158,10 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
-      - name: Install locked npm 12.2.2
+      - name: Install locked npm 12.2.3
         run: node scripts/install-locked-npm.mjs
-      - name: Verify locked npm 12.2.2
-        run: test "$(npm --version)" = "12.2.2"
+      - name: Verify locked npm 12.2.3
+        run: test "$(npm --version)" = "12.2.3"
       - name: Install locked dependencies
         run: npm ci --no-audit
       - name: Reject high-severity dependency advisories
@@ -195,10 +195,10 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
-      - name: Install locked npm 12.2.2
+      - name: Install locked npm 12.2.3
         run: node scripts/install-locked-npm.mjs
-      - name: Verify locked npm 12.2.2
-        run: test "$(npm --version)" = "12.2.2"
+      - name: Verify locked npm 12.2.3
+        run: test "$(npm --version)" = "12.2.3"
       - name: Install locked dependencies
         run: npm ci --no-audit
       - name: Run common impact checks
@@ -225,7 +225,7 @@ jobs:
       - name: Use the locked Python runtime
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.15.2'
+          python-version: '3.15.3'
       - name: Install the pinned Go read guard
         run: |
           python -m venv "$RUNNER_TEMP/semgrep"
@@ -338,10 +338,10 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
-      - name: Install locked npm 12.2.2
+      - name: Install locked npm 12.2.3
         run: node scripts/install-locked-npm.mjs
-      - name: Verify locked npm 12.2.2
-        run: test "$(npm --version)" = "12.2.2"
+      - name: Verify locked npm 12.2.3
+        run: test "$(npm --version)" = "12.2.3"
       - name: Install locked dependencies
         run: npm ci --no-audit
       - name: Run release checks
@@ -370,16 +370,16 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
-      - name: Install locked npm 12.2.2
+      - name: Install locked npm 12.2.3
         run: node scripts/install-locked-npm.mjs
-      - name: Verify locked npm 12.2.2
-        run: test "$(npm --version)" = "12.2.2"
+      - name: Verify locked npm 12.2.3
+        run: test "$(npm --version)" = "12.2.3"
       - name: Install locked dependencies
         run: npm ci --no-audit
       - name: Set up the locked PDF Docker Buildx client
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          version: v0.39.0
+          version: v0.39.1
           driver-opts: image=moby/buildkit:v0.32.2@sha256:28a898719c18a33f4e8000685287fa36fd0dd9560c6440227d3a732d79bb41d8
       - name: Download locked Go modules
         run: go -C tooling mod download
@@ -426,16 +426,16 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
-      - name: Install locked npm 12.2.2
+      - name: Install locked npm 12.2.3
         run: node scripts/install-locked-npm.mjs
-      - name: Verify locked npm 12.2.2
-        run: test "$(npm --version)" = "12.2.2"
+      - name: Verify locked npm 12.2.3
+        run: test "$(npm --version)" = "12.2.3"
       - name: Install locked dependencies
         run: npm ci --no-audit
       - name: Set up the locked PDF Docker Buildx client
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          version: v0.39.0
+          version: v0.39.1
           driver-opts: image=moby/buildkit:v0.32.2@sha256:28a898719c18a33f4e8000685287fa36fd0dd9560c6440227d3a732d79bb41d8
       - name: Restore the PDF renderer build cache
         id: pdf-renderer-cache
@@ -520,16 +520,16 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
-      - name: Install locked npm 12.2.2
+      - name: Install locked npm 12.2.3
         run: node scripts/install-locked-npm.mjs
-      - name: Verify locked npm 12.2.2
-        run: test "$(npm --version)" = "12.2.2"
+      - name: Verify locked npm 12.2.3
+        run: test "$(npm --version)" = "12.2.3"
       - name: Install locked dependencies
         run: npm ci --no-audit
       - name: Use the locked Python runtime
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.15.2'
+          python-version: '3.15.3'
       - name: Run research checks
         run: npm run check:lane-research
 
@@ -552,10 +552,10 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
-      - name: Install locked npm 12.2.2
+      - name: Install locked npm 12.2.3
         run: node scripts/install-locked-npm.mjs
-      - name: Verify locked npm 12.2.2
-        run: test "$(npm --version)" = "12.2.2"
+      - name: Verify locked npm 12.2.3
+        run: test "$(npm --version)" = "12.2.3"
       - name: Install locked dependencies
         run: npm ci --no-audit
       - name: Run site checks
@@ -580,10 +580,10 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
-      - name: Install locked npm 12.2.2
+      - name: Install locked npm 12.2.3
         run: node scripts/install-locked-npm.mjs
-      - name: Verify locked npm 12.2.2
-        run: test "$(npm --version)" = "12.2.2"
+      - name: Verify locked npm 12.2.3
+        run: test "$(npm --version)" = "12.2.3"
       - name: Install locked dependencies
         run: npm ci --no-audit
       - name: Run site browser checks
@@ -607,10 +607,10 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
-      - name: Install locked npm 12.2.2
+      - name: Install locked npm 12.2.3
         run: node scripts/install-locked-npm.mjs
-      - name: Verify locked npm 12.2.2
-        run: test "$(npm --version)" = "12.2.2"
+      - name: Verify locked npm 12.2.3
+        run: test "$(npm --version)" = "12.2.3"
       - name: Install locked dependencies
         run: npm ci --no-audit
       - name: Validate the workstation inventory and core
@@ -639,7 +639,7 @@ jobs:
         if: contains(format(' {0}', matrix.scripts), ' test:workstation:fixture-019:shard-')
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.15.2'
+          python-version: '3.15.3'
       - name: Install the locked scientific runtime for Fixture 019
         if: contains(format(' {0}', matrix.scripts), ' test:workstation:fixture-019:shard-')
         run: python -m pip install --disable-pip-version-check --no-deps --require-hashes -r requirements-ci.txt
@@ -648,10 +648,10 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
-      - name: Install locked npm 12.2.2
+      - name: Install locked npm 12.2.3
         run: node scripts/install-locked-npm.mjs
-      - name: Verify locked npm 12.2.2
-        run: test "$(npm --version)" = "12.2.2"
+      - name: Verify locked npm 12.2.3
+        run: test "$(npm --version)" = "12.2.3"
       - name: Install locked dependencies
         run: npm ci --no-audit
       - name: Run the allowlisted artifact test script
@@ -689,7 +689,7 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          version: v0.39.0
+          version: v0.39.1
           driver-opts: image=moby/buildkit:v0.32.2@sha256:28a898719c18a33f4e8000685287fa36fd0dd9560c6440227d3a732d79bb41d8
       - name: Build the static 20w image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -784,8 +784,8 @@ jobs:
           node_version="$(docker run --rm --pull never --network none --read-only \
             --cap-drop ALL --security-opt no-new-privileges \
             --entrypoint node 20w-fixture-007:test --version)"
-          if [[ "$node_version" != "v26.15.0" ]]; then
-            echo "::error::Fixture 007 Node.js runtime is $node_version, want v26.15.0"
+          if [[ "$node_version" != "v26.15.1" ]]; then
+            echo "::error::Fixture 007 Node.js runtime is $node_version, want v26.15.1"
             exit 1
           fi
           volume="20w-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-fixture-007"
@@ -825,7 +825,7 @@ jobs:
           docker run --rm --pull never --network none --read-only \
             --cap-drop ALL --security-opt no-new-privileges \
             --entrypoint sh 20w-fixture-019:test -c \
-            'test "$(node --version)" = "v26.15.0" && test "$(python --version)" = "Python 3.15.2" && python -c "import numpy; assert numpy.__version__ == \"2.5.4\""'
+            'test "$(node --version)" = "v26.15.1" && test "$(python --version)" = "Python 3.15.3" && python -c "import numpy; assert numpy.__version__ == \"2.5.5\""'
           docker run --rm --pull never --network none --read-only \
             --cap-drop ALL --security-opt no-new-privileges \
             20w-fixture-019:test prepare --profile smoke

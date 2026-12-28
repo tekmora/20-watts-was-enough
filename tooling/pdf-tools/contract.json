@@ -107,7 +107,7 @@
   "notice_layer": {
     "assembly": "deterministic-final-layer",
     "buildkit_lock": "../pdf-renderer/lock.json",
-    "buildkit_authority_sha256": "37625b21e2272af151f64d8fe93cb4ab09dab1f431f709cef7cadc3bdc15fea5",
+    "buildkit_authority_sha256": "e2b833b03adc3814c11e19c482e29852b845b4066cef642748e6f527af21c809",
     "entries": [
       {
         "source": "notices/AUTHORS",
