@@ -21,6 +21,12 @@ import { ESLint } from "eslint";
 import ts from "typescript";
 import { parse } from "yaml";
 
+import {
+  ARM_BUILD_DIRECTORY,
+  ARM_DOWNLOAD,
+  ARM_REFRESH,
+  parseArgs as parseArmBuildArgs,
+} from "../experiments/workstation/candidate-001/arm-build.mjs";
 import { createEslintConfig } from "../eslint.config.mjs";
 import {
   activeExceptions,
@@ -5058,6 +5064,24 @@ test("release pins the SBOM generator for every published container", () => {
 
 // pin-lockstep.test.mjs plants the cases that need the approved actions.
 const validateRenovateConfigObject = (config) => validateRenovateConfigWithActions(config, { actionNames: [] });
+
+test("Renovate keeps Candidate 001 on the cluster minor and documents the offline refresh", () => {
+  const config = JSON.parse(readFileSync(new URL("../renovate.json", import.meta.url), "utf8"));
+  const file = "experiments/workstation/candidate-001/arms/go.mod";
+  const rules = config.packageRules.filter((rule) => rule.matchFileNames?.includes(file));
+  assert.equal(rules.length, 1);
+  const [rule] = rules;
+  assert.deepEqual(rule.matchManagers, ["gomod"]);
+  assert.deepEqual(rule.matchFileNames, [file]);
+  assert.deepEqual([...rule.matchPackageNames].sort(), ["k8s.io/api", "k8s.io/apimachinery", "k8s.io/client-go"]);
+  assert.equal(rule.allowedVersions, "<0.37");
+  const download = rule.description.indexOf(ARM_DOWNLOAD);
+  assert.ok(download >= 0 && download < rule.description.indexOf(ARM_REFRESH));
+  const args = parseArmBuildArgs(ARM_REFRESH.split(" ").slice(2));
+  assert.equal(args.writeConfig, true);
+  assert.equal(args.out, ARM_BUILD_DIRECTORY);
+  assert.throws(() => parseArmBuildArgs(["--write-config"]), /--out/u);
+});
 
 test("the update bot leaves the CLRS generator folder alone and keeps the preset ignore list", () => {
   const config = JSON.parse(readFileSync(new URL("../renovate.json", import.meta.url), "utf8"));

@@ -252,9 +252,10 @@ the exact diff; this file records why the project changed.
   moves with them.
 
 - Hold the Candidate 001 arms on client-go v0.36, the minor release of the
-  cluster they run against, and refuse a changed `go.sum` until the recorded
-  arm binaries are built again. The update bot no longer proposes single pins
-  of the Semgrep lock, which semgrep's own version limits refuse.
+  cluster they run against. Check that the recorded `go.sum` digest matches
+  the module lock and document how to rebuild both arms after a patch update.
+  The update bot no longer proposes single pins of the Semgrep lock, which
+  Semgrep's own version limits refuse.
 
 - Split the Fixture 019 workstation test job into two whole-file shards at
   creation ranks 2 and 3, and remove it from the packed `short-fixtures` job.

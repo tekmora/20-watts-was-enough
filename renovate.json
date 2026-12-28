@@ -200,7 +200,7 @@
       "allowedVersions": "<10"
     },
     {
-      "description": "Hold the Candidate 001 arms on the client-go minor of the cluster they run against (v1.36). Before a patch refresh, move any existing .workingdir/c001-arm-build aside. From the repository root, run node experiments/workstation/candidate-001/arm-build.mjs --out .workingdir/c001-arm-build --write-config to record both builds where VM preflight reads them. arm-build.test.mjs checks the recorded go.sum.",
+      "description": "Hold the Candidate 001 arms on the client-go minor of the cluster they run against (v1.36). After a patch update, run go -C experiments/workstation/candidate-001/arms mod download from the repository root to fill the module cache for the offline build. Move any existing .workingdir/c001-arm-build aside, then run node experiments/workstation/candidate-001/arm-build.mjs --out .workingdir/c001-arm-build --write-config to record both builds where VM preflight reads them. arm-build.test.mjs checks the recorded go.sum.",
       "matchManagers": ["gomod"],
       "matchFileNames": ["experiments/workstation/candidate-001/arms/go.mod"],
       "matchPackageNames": ["k8s.io/api", "k8s.io/apimachinery", "k8s.io/client-go"],

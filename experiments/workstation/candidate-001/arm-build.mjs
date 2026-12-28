@@ -10,6 +10,8 @@ import { readBounded, writeExclusive, sha256, deadline, HarnessError } from './i
 const HERE = dirname(fileURLToPath(import.meta.url));
 // ARM_BUILD_DIRECTORY is the default host-side state location, shared by build and VM preflight.
 export const ARM_BUILD_DIRECTORY = resolve(HERE, '../../../.workingdir/c001-arm-build');
+export const ARM_DOWNLOAD = 'go -C experiments/workstation/candidate-001/arms mod download';
+export const ARM_REFRESH = 'node experiments/workstation/candidate-001/arm-build.mjs --out .workingdir/c001-arm-build --write-config';
 export const ARM_BINARY_NAMES = Object.freeze(['c001-replica', 'c001-agent', 'c001-aggregator']);
 const io = (operation) => deadline(operation, 30000, 'arm build filesystem');
 
