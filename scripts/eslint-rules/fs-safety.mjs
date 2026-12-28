@@ -12,13 +12,18 @@ function callName({ callee }) {
 }
 
 // Scope references exclude property keys and distinguish shadowed bindings.
-function pathReferences(sourceCode, path) {
+function resolvedVariable(sourceCode, identifier) {
   let reference;
   // The scope of a switch covers its condition, but the condition's references belong to the scope around it.
-  for (let scope = sourceCode.getScope(path); scope && !reference; scope = scope.upper) {
-    reference = scope.references.find((entry) => entry.identifier === path);
+  for (let scope = sourceCode.getScope(identifier); scope && !reference; scope = scope.upper) {
+    reference = scope.references.find((entry) => entry.identifier === identifier);
   }
-  if (reference?.resolved) return reference.resolved.references;
+  return reference?.resolved;
+}
+
+function pathReferences(sourceCode, path) {
+  const variable = resolvedVariable(sourceCode, path);
+  if (variable) return variable.references;
   // Undeclared globals have no Variable object. Match only other unresolved uses.
   return sourceCode.scopeManager.globalScope.through.filter((entry) => entry.identifier.name === path.name);
 }
@@ -188,6 +193,7 @@ const checkThenUse = {
 
 const symlinkNames = new Set(["symlink", "symlinkSync"]);
 const symlinkTypes = new Set(["file", "dir", "junction"]);
+const callbackModules = new Set(["fs", "node:fs"]);
 const inlineCallbacks = new Set(["ArrowFunctionExpression", "FunctionExpression"]);
 
 function isValidSymlinkType(type) {
@@ -200,10 +206,25 @@ function isValidSymlinkType(type) {
   return true;
 }
 
-// As a statement of its own, symlink(target, path, name) drops a promise or passes a callback, not a type.
-function isNamedCallback(node) {
+// The symlink of node:fs takes a callback last; the one of node:fs/promises and of fs.promises does not.
+function isCallbackApi(sourceCode, { callee }) {
+  const binding = callee.type === "Identifier" ? callee : callee.object;
+  if (binding.type !== "Identifier") return false;
+  const definition = resolvedVariable(sourceCode, binding)?.defs[0];
+  return definition?.type === "ImportBinding" && callbackModules.has(definition.parent.source.value)
+    && definition.node.imported?.name !== "promises";
+}
+
+function isFunctionBinding(sourceCode, argument) {
+  if (argument.type !== "Identifier") return false;
+  const definition = resolvedVariable(sourceCode, argument)?.defs[0];
+  return definition?.type === "FunctionName" || inlineCallbacks.has(definition?.node.init?.type);
+}
+
+// With three arguments, the last one is the callback and the type is missing.
+function endsInCallback(sourceCode, node) {
   return callName(node) === "symlink" && node.arguments.length === 3
-    && node.arguments[2].type === "Identifier" && node.parent.type === "ExpressionStatement";
+    && (isCallbackApi(sourceCode, node) || isFunctionBinding(sourceCode, node.arguments[2]));
 }
 
 const explicitSymlinkType = {
@@ -219,7 +240,9 @@ const explicitSymlinkType = {
       CallExpression(node) {
         if (!symlinkNames.has(callName(node))) return;
         if (node.arguments.slice(0, 3).some((argument) => argument.type === "SpreadElement")) return;
-        if (!isValidSymlinkType(node.arguments[2]) || isNamedCallback(node)) context.report({ node, messageId: "type" });
+        if (!isValidSymlinkType(node.arguments[2]) || endsInCallback(context.sourceCode, node)) {
+          context.report({ node, messageId: "type" });
+        }
       },
     };
   },

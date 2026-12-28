@@ -12,6 +12,17 @@ import { fileURLToPath } from "node:url";
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const gateTimeoutMs = 120_000;
 
+// stat follows a root entry that is itself a link, such as a shared node_modules.
+// A link whose target is missing has no directory to point at, so it stays a file link.
+async function linkType(source) {
+  try {
+    return (await stat(source)).isDirectory() ? "junction" : "file";
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    return "file";
+  }
+}
+
 async function withSandbox(copied, callback) {
   const root = await mkdtemp(path.join(os.tmpdir(), "research-gates-"));
   try {
@@ -27,9 +38,7 @@ async function withSandbox(copied, callback) {
       const source = path.join(projectRoot, entry.name);
       if (entry.isFile()) await cp(source, path.join(root, entry.name));
       else {
-        // stat follows a root entry that is itself a link, such as a shared node_modules.
-        const type = (await stat(source)).isDirectory() ? "junction" : "file";
-        await symlink(source, path.join(root, entry.name), type);
+        await symlink(source, path.join(root, entry.name), await linkType(source));
       }
     }
     await callback(root);
@@ -73,6 +82,22 @@ function assertRefused(run, pattern) {
   assert.notEqual(run.status, 0, `gate accepted a planted defect:\n${run.output}`);
   assert.match(run.output, pattern);
 }
+
+test("a dangling root link does not stop the sandbox", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "research-gates-link-"));
+  try {
+    await symlink(path.join(root, "missing"), path.join(root, "dangling"), "file");
+    await symlink(root, path.join(root, "directory"), "junction");
+    await symlink(path.join(root, "loop"), path.join(root, "loop"), "file");
+    await writeFile(path.join(root, "plain"), "");
+    assert.equal(await linkType(path.join(root, "dangling")), "file");
+    assert.equal(await linkType(path.join(root, "directory")), "junction");
+    assert.equal(await linkType(path.join(root, "plain")), "file");
+    await assert.rejects(linkType(path.join(root, "loop")), { code: "ELOOP" });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("science taxonomy validator accepts the tree and refuses planted taxonomy defects", async (t) => {
   await withSandbox(
