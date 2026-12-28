@@ -5766,8 +5766,9 @@ function permissionsGrantWrite(permissions) {
 // The reviewed steps of each engine-written job without the action versions, which the
 // update bot moves. After an engine update, review the new steps and set the digest that
 // the finding names.
+const compatibilityStepsDigest = "30e9e4dedb0efb5c381a3e785f5a68acc9cede92a002e653fb6542d3e6020e3e";
 const engineManagedStepDigests = Object.freeze({
-  ".github/workflows/praetor-api.yml": "30e9e4dedb0efb5c381a3e785f5a68acc9cede92a002e653fb6542d3e6020e3e",
+  ".github/workflows/praetor-api.yml": compatibilityStepsDigest,
   ".github/workflows/praetor-docs.yml": "c5adee44a5032d88b1c22e313bde4733c224299dadeb75081cd0283437fbae4a",
 });
 
