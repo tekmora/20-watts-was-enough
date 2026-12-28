@@ -124,11 +124,38 @@ function BookDocumentArticle({
   );
 }
 
+function collectBookContents() {
+  const conceptDocuments = documents.filter(
+    (document) =>
+      document.kind === "markdown" &&
+      (document.path === "README.md" ||
+        (document.path.startsWith("concept/") &&
+          document.path !== "concept/README.md")),
+  );
+  const appendixDocuments = appendixPaths
+    .map((path) => documents.find((document) => document.path === path))
+    .filter((document): document is ResearchDocument => document !== undefined);
+  const mathDocuments = documents.filter(
+    (document) =>
+      document.kind === "markdown" &&
+      document.path.startsWith("math/") &&
+      document.path !== "math/README.md",
+  );
+  const bookDocuments = [...conceptDocuments, ...mathDocuments, ...appendixDocuments];
+  const totalWords = bookDocuments.reduce(
+    (sum, document) => sum + document.words,
+    0,
+  );
+  return { conceptDocuments, mathDocuments, appendixDocuments, bookDocuments, totalWords };
+}
+
+type BookContents = ReturnType<typeof collectBookContents>;
+type BookIdentity = ReturnType<typeof bookEditionIdentity>;
+type SurfaceDocumentHref = ReturnType<typeof repositoryDocumentHrefFor>;
+
 function documentNumber(
   path: string,
-  conceptDocuments: ResearchDocument[],
-  mathDocuments: ResearchDocument[],
-  appendixDocuments: ResearchDocument[],
+  { conceptDocuments, mathDocuments, appendixDocuments }: BookContents,
 ) {
   const appendixIndex = appendixDocuments.findIndex((document) => document.path === path);
   if (appendixIndex >= 0) return `A${appendixIndex + 1}`;
@@ -162,7 +189,7 @@ function currentBookIdentity(
 }
 
 function editionSupport(
-  identity: ReturnType<typeof bookEditionIdentity>,
+  identity: BookIdentity,
   isPublicPdf: boolean,
   assetBasePath: string,
 ) {
@@ -182,41 +209,140 @@ function editionSupport(
   };
 }
 
-export function BookEdition({
-  surface = "github-pages",
-  assetBasePath = "/",
-  editionVersion, sourceRef, sourceRevision = null,
-}: BookEditionProps) {
-  const isGitHubPages = surface === "github-pages";
-  const isPublicPdf = surface === "public-pdf";
-  const identity = currentBookIdentity(surface, sourceRef, editionVersion, sourceRevision);
-  const surfaceDocumentHref = repositoryDocumentHrefFor(identity.repositoryLinkRef);
-  const support = editionSupport(identity, isPublicPdf, assetBasePath);
-  const conceptDocuments = documents.filter(
-    (document) =>
-      document.kind === "markdown" &&
-      (document.path === "README.md" ||
-        (document.path.startsWith("concept/") &&
-          document.path !== "concept/README.md")),
+function BookActions({
+  identity,
+  isPublicPdf,
+  assetBasePath,
+}: {
+  identity: BookIdentity;
+  isPublicPdf: boolean;
+  assetBasePath: string;
+}) {
+  return (
+    <nav className="book-actions" aria-label="Book actions">
+      <a href={repositoryTreeHref(identity.repositoryLinkRef)}>View source on GitHub</a>
+      <a
+        className="book-download-primary"
+        href={joinBasePath(
+          isPublicPdf ? canonicalPublicSite : assetBasePath,
+          publication.bookPdfPath,
+        )}
+        download
+      >
+        Download PDF
+      </a>
+      <button type="button" onClick={() => window.print()}>
+        Print this edition
+      </button>
+      {!isPublicPdf && <LanguageAccess basePath={assetBasePath} />}
+    </nav>
   );
-  const appendixDocuments = appendixPaths
-    .map((path) => documents.find((document) => document.path === path))
-    .filter((document): document is ResearchDocument => document !== undefined);
-  const mathDocuments = documents.filter(
-    (document) =>
-      document.kind === "markdown" &&
-      document.path.startsWith("math/") &&
-      document.path !== "math/README.md",
+}
+
+function BookCover({
+  identity,
+  contents,
+  support,
+}: {
+  identity: BookIdentity;
+  contents: BookContents;
+  support: ReturnType<typeof editionSupport>;
+}) {
+  const { conceptDocuments, mathDocuments, appendixDocuments, totalWords } = contents;
+  return (
+    <header className="book-cover">
+      <span className="book-kicker">Durable research concept</span>
+      <h1>20 Watts Was Enough</h1>
+      <p className="book-subtitle">
+        A biologically inspired R&amp;D blueprint for sparse, grounded,
+        continual, energy-efficient AI.
+      </p>
+      <div className="book-cover-rule" />
+      <dl>
+        <div>
+          <dt>Edition</dt>
+          <dd>{identity.edition}</dd>
+        </div>
+        <div>
+          <dt>Contents</dt>
+          <dd>
+            {conceptDocuments.length} concept documents + {mathDocuments.length} mathematical notes + {appendixDocuments.length} generated appendix
+          </dd>
+        </div>
+        <div>
+          <dt>Length</dt>
+          <dd>{totalWords.toLocaleString("en-US")} words</dd>
+        </div>
+        <div>
+          <dt>Source</dt>
+          <dd>
+            {identity.sourceLabel}
+            {identity.sourceRevision ? <> · commit <code>{identity.sourceRevision}</code></> : null}
+          </dd>
+        </div>
+      </dl>
+      <nav className="book-cover-support" aria-label="Edition support">
+        <span>Support for {identity.repositoryRef}</span>
+        <a href={support.helpHref}>How to help</a>
+        <a href={support.issueHref}>Report this edition</a>
+      </nav>
+    </header>
   );
-  const bookDocuments = [...conceptDocuments, ...mathDocuments, ...appendixDocuments];
+}
+
+function BookTableOfContents({ contents }: { contents: BookContents }) {
+  const sections = [
+    ["Concept", contents.conceptDocuments],
+    ["Mathematical notes", contents.mathDocuments],
+    ["Appendix", contents.appendixDocuments],
+  ] as const;
+
+  return (
+    <section className="book-toc" aria-labelledby="book-toc-heading">
+      <span className="book-kicker">Navigation</span>
+      <h2 id="book-toc-heading">Contents</h2>
+      <ol>
+        <li>
+          <a href="#book-research-readiness">
+            <span>00</span>
+            <strong>Research readiness</strong>
+            <code>generated front matter</code>
+          </a>
+        </li>
+        {sections.map(([label, sectionDocuments]) => (
+          <Fragment key={label}>
+            <li className="book-toc-section">{label}</li>
+            {sectionDocuments.map((document) => (
+              <li key={document.path}>
+                <a href={`#${bookDocumentId(document.path)}`}>
+                  <span>{documentNumber(document.path, contents)}</span>
+                  <strong>{document.title}</strong>
+                  <code>{document.path}</code>
+                </a>
+              </li>
+            ))}
+          </Fragment>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+function BookChapters({
+  contents,
+  surfaceDocumentHref,
+  isPublicPdf,
+  assetBasePath,
+}: {
+  contents: BookContents;
+  surfaceDocumentHref: SurfaceDocumentHref;
+  isPublicPdf: boolean;
+  assetBasePath: string;
+}) {
+  const { bookDocuments } = contents;
   const bookDocumentPaths = new Set(
     bookDocuments.map((document) => document.path),
   );
-  const totalWords = bookDocuments.reduce(
-    (sum, document) => sum + document.words,
-    0,
-  );
-  useBookFragmentRestoration();
   const navigate = (path: string, hash = "") =>
     navigateFromBook(path, hash, bookDocumentPaths, surfaceDocumentHref);
   const bookHref = (path: string, hash: string) => {
@@ -233,101 +359,94 @@ export function BookEdition({
   };
 
   return (
+    <>
+      {bookDocuments.map((document) => (
+        <section
+          className="book-document"
+          id={bookDocumentId(document.path)}
+          key={document.path}
+        >
+          <div className="book-document-meta">
+            <span>
+              {documentLabel(document.path)}{" "}
+              {documentNumber(document.path, contents)}
+            </span>
+            <code>{document.path}</code>
+            <span>{document.words.toLocaleString("en-US")} words</span>
+          </div>
+          <BookDocumentArticle
+            document={document}
+            navigate={navigate}
+            internalHref={bookHref}
+            imageLoading={isPublicPdf ? "eager" : "lazy"}
+            renderExternalImages={!isPublicPdf}
+            assetBasePath={assetBasePath}
+          />
+        </section>
+      ))}
+    </>
+  );
+}
+
+function BookLegal({
+  identity,
+  isGitHubPages,
+  assetBasePath,
+  surfaceDocumentHref,
+}: {
+  identity: BookIdentity;
+  isGitHubPages: boolean;
+  assetBasePath: string;
+  surfaceDocumentHref: SurfaceDocumentHref;
+}) {
+  return (
+    <footer className="book-legal" aria-label="Legal information">
+      <strong>Licences and notices</strong>
+      <span>
+        Source: {publication.repository.replace(/^https:\/\//, "")} @ {identity.repositoryRef}
+        {identity.sourceRevision ? ` · commit ${identity.sourceRevision}` : ""}
+      </span>
+      {[
+        ["EUPL 1.2", "LICENSE"],
+        ["CC BY-SA 4.0", "LICENSES/CC-BY-SA-4.0.txt"],
+        ["Licensing scope", "LICENSING.md"],
+        ["Third-party notices", "THIRD_PARTY_NOTICES.txt"],
+      ].map(([label, legalPath]) => (
+        <a
+          href={
+            isGitHubPages
+              ? joinBasePath(assetBasePath, legalPath)
+              : surfaceDocumentHref(legalPath)
+          }
+          key={legalPath}
+        >
+          {label}
+        </a>
+      ))}
+    </footer>
+  );
+}
+
+export function BookEdition({
+  surface = "github-pages",
+  assetBasePath = "/",
+  editionVersion, sourceRef, sourceRevision = null,
+}: BookEditionProps) {
+  const isGitHubPages = surface === "github-pages";
+  const isPublicPdf = surface === "public-pdf";
+  const identity = currentBookIdentity(surface, sourceRef, editionVersion, sourceRevision);
+  const surfaceDocumentHref = repositoryDocumentHrefFor(identity.repositoryLinkRef);
+  const support = editionSupport(identity, isPublicPdf, assetBasePath);
+  const contents = collectBookContents();
+  const { bookDocuments } = contents;
+  useBookFragmentRestoration();
+
+  return (
     <main className={`book-shell ${isGitHubPages ? "book-shell-web" : "book-shell-print"}`}>
       {isGitHubPages && bookDocuments[0] ? <BookSkipLink path={bookDocuments[0].path} /> : null}
-      <nav className="book-actions" aria-label="Book actions">
-        <a href={repositoryTreeHref(identity.repositoryLinkRef)}>View source on GitHub</a>
-        <a
-          className="book-download-primary"
-          href={joinBasePath(
-            isPublicPdf ? canonicalPublicSite : assetBasePath,
-            publication.bookPdfPath,
-          )}
-          download
-        >
-          Download PDF
-        </a>
-        <button type="button" onClick={() => window.print()}>
-          Print this edition
-        </button>{!isPublicPdf && <LanguageAccess basePath={assetBasePath} />}
-      </nav>
-
-      <header className="book-cover">
-        <span className="book-kicker">Durable research concept</span>
-        <h1>20 Watts Was Enough</h1>
-        <p className="book-subtitle">
-          A biologically inspired R&amp;D blueprint for sparse, grounded,
-          continual, energy-efficient AI.
-        </p>
-        <div className="book-cover-rule" />
-        <dl>
-          <div>
-            <dt>Edition</dt>
-            <dd>{identity.edition}</dd>
-          </div>
-          <div>
-            <dt>Contents</dt>
-            <dd>
-              {conceptDocuments.length} concept documents + {mathDocuments.length} mathematical notes + {appendixDocuments.length} generated appendix
-            </dd>
-          </div>
-          <div>
-            <dt>Length</dt>
-            <dd>{totalWords.toLocaleString("en-US")} words</dd>
-          </div>
-          <div>
-            <dt>Source</dt>
-            <dd>
-              {identity.sourceLabel}
-              {identity.sourceRevision ? <> · commit <code>{identity.sourceRevision}</code></> : null}
-            </dd>
-          </div>
-        </dl>
-        <nav className="book-cover-support" aria-label="Edition support">
-          <span>Support for {identity.repositoryRef}</span>
-          <a href={support.helpHref}>How to help</a>
-          <a href={support.issueHref}>Report this edition</a>
-        </nav>
-      </header>
-
-      <section className="book-toc" aria-labelledby="book-toc-heading">
-        <span className="book-kicker">Navigation</span>
-        <h2 id="book-toc-heading">Contents</h2>
-        <ol>
-          <li>
-            <a href="#book-research-readiness">
-              <span>00</span>
-              <strong>Research readiness</strong>
-              <code>generated front matter</code>
-            </a>
-          </li>
-          {[
-            ["Concept", conceptDocuments],
-            ["Mathematical notes", mathDocuments],
-            ["Appendix", appendixDocuments],
-          ].map(([label, sectionDocuments]) => (
-            <Fragment key={label as string}>
-              <li className="book-toc-section">{label as string}</li>
-              {(sectionDocuments as ResearchDocument[]).map((document) => (
-                <li key={document.path}>
-                  <a href={`#${bookDocumentId(document.path)}`}>
-                    <span>
-                      {documentNumber(
-                        document.path,
-                        conceptDocuments,
-                        mathDocuments,
-                        appendixDocuments,
-                      )}
-                    </span>
-                    <strong>{document.title}</strong>
-                    <code>{document.path}</code>
-                  </a>
-                </li>
-              ))}
-            </Fragment>
-          ))}
-        </ol>
-      </section>
+      <BookActions identity={identity} isPublicPdf={isPublicPdf} assetBasePath={assetBasePath} />
+      <BookCover identity={identity} contents={contents} support={support} />
+      <BookTableOfContents contents={contents} />
 
       <section
         className="book-document book-readiness-frontmatter"
@@ -344,59 +463,18 @@ export function BookEdition({
         />
       </section>
 
-      {bookDocuments.map((document) => (
-        <section
-          className="book-document"
-          id={bookDocumentId(document.path)}
-          key={document.path}
-        >
-          <div className="book-document-meta">
-            <span>
-              {documentLabel(document.path)}{" "}
-              {documentNumber(
-                document.path,
-                conceptDocuments,
-                mathDocuments,
-                appendixDocuments,
-              )}
-            </span>
-            <code>{document.path}</code>
-            <span>{document.words.toLocaleString("en-US")} words</span>
-          </div>
-          <BookDocumentArticle
-            document={document}
-            navigate={navigate}
-            internalHref={bookHref}
-            imageLoading={isPublicPdf ? "eager" : "lazy"}
-            renderExternalImages={!isPublicPdf}
-            assetBasePath={assetBasePath}
-          />
-        </section>
-      ))}
-      <footer className="book-legal" aria-label="Legal information">
-        <strong>Licences and notices</strong>
-        <span>
-          Source: github.com/cordanaLLM/20-watts-was-enough @ {identity.repositoryRef}
-          {identity.sourceRevision ? ` · commit ${identity.sourceRevision}` : ""}
-        </span>
-        {[
-          ["EUPL 1.2", "LICENSE"],
-          ["CC BY-SA 4.0", "LICENSES/CC-BY-SA-4.0.txt"],
-          ["Licensing scope", "LICENSING.md"],
-          ["Third-party notices", "THIRD_PARTY_NOTICES.txt"],
-        ].map(([label, legalPath]) => (
-          <a
-            href={
-              isGitHubPages
-                ? joinBasePath(assetBasePath, legalPath)
-                : surfaceDocumentHref(legalPath)
-            }
-            key={legalPath}
-          >
-            {label}
-          </a>
-        ))}
-      </footer>
+      <BookChapters
+        contents={contents}
+        surfaceDocumentHref={surfaceDocumentHref}
+        isPublicPdf={isPublicPdf}
+        assetBasePath={assetBasePath}
+      />
+      <BookLegal
+        identity={identity}
+        isGitHubPages={isGitHubPages}
+        assetBasePath={assetBasePath}
+        surfaceDocumentHref={surfaceDocumentHref}
+      />
     </main>
   );
 }

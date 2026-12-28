@@ -1,37 +1,32 @@
 # 20 Watts Was Enough
 
-[![CI](https://github.com/cordanaLLM/20-watts-was-enough/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/cordanaLLM/20-watts-was-enough/actions/workflows/ci.yml)
-[![GitHub Pages](https://github.com/cordanaLLM/20-watts-was-enough/actions/workflows/github-pages.yml/badge.svg?branch=main)](https://github.com/cordanaLLM/20-watts-was-enough/actions/workflows/github-pages.yml)
-[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/cordanaLLM/20-watts-was-enough/badge)](https://scorecard.dev/viewer/?uri=github.com/cordanaLLM/20-watts-was-enough)
-[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/15946/badge)](https://www.bestpractices.dev/projects/15946)
-[![Latest release](https://img.shields.io/github/v/release/cordanaLLM/20-watts-was-enough?sort=semver)](https://github.com/cordanaLLM/20-watts-was-enough/releases/latest)
-[![Code: EUPL 1.2](https://img.shields.io/badge/code-EUPL--1.2-315c9b.svg)](LICENSING.md)
-[![Original content: CC BY-SA 4.0](https://img.shields.io/badge/original%20content-CC%20BY--SA%204.0-b85c00.svg)](LICENSING.md)
-<p align="center">
-  <img src="public/og-v2.jpg" width="840" alt="Abstract botanical and computational network">
-</p>
+How can an AI system keep learning on a limited energy budget?
 
-> A biologically inspired R&D blueprint for sparse, grounded, continual,
-> energy-efficient AI.
+[![CI](https://github.com/tekmora/20-watts-was-enough/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/tekmora/20-watts-was-enough/actions/workflows/ci.yml)
+[![GitHub Pages](https://github.com/tekmora/20-watts-was-enough/actions/workflows/github-pages.yml/badge.svg?branch=main)](https://github.com/tekmora/20-watts-was-enough/actions/workflows/github-pages.yml)
+[![Latest release](https://img.shields.io/github/v/release/tekmora/20-watts-was-enough?sort=semver)](https://github.com/tekmora/20-watts-was-enough/releases/latest)
 
-The adult human brain operates within a whole-organ power budget of roughly
-17–20 watts ([C-001](research/claims.md#c-001)). That observation does not
-provide a fair brain-versus-silicon benchmark by itself; it establishes a
-serious engineering question: which computational constraints behind adaptive
-biological intelligence can be translated into measurable requirements for
-artificial systems? The [energy evaluation chapter](concept/80-energy-model.md)
-defines the boundary required for a comparison.
+<picture>
+  <source media="(max-width: 600px)" srcset="public/readme-phone.png">
+  <img src="public/readme.png" width="830" alt="A hand crank powers a branching tree under a glass dome">
+</picture>
 
-This repository turns that question into a traceable research programme:
-primary evidence becomes scoped claims, cross-domain mechanisms are
-deduplicated, and retained ideas face explicit null models and failure rules.
+[Start reading](https://www.cordana.dev/) · [Open the book](https://www.cordana.dev/book/) · [Find a task](https://www.cordana.dev/help/)
 
-**Current status:** the evidence framework, architecture and bounded experiment
-machinery exist. An integrated AI system and claim-eligible workstation result
-do not. Development smoke checks remain `NO_RESULT`. The generated
-[coverage report](experiments/test-coverage.md) and
-[readiness summary](experiments/test-readiness-summary.json) record the exact
-current boundary.
+The adult human brain uses roughly 17–20 watts across the whole organ
+([C-001](research/claims.md#c-001)). That observation gives the project its
+name, pronounced “twenty watts was enough”. To compare a brain with a computer, we first need to decide
+[what work to measure and where to measure power](concept/80-energy-model.md).
+
+The project turns observations from biology into testable proposals.
+Each proposal needs a [claim backed by evidence](research/claims.md),
+a comparison and a result that would rule it out.
+
+**What works today?** The repository contains the evidence framework,
+a proposed architecture and tools for bounded experiments. There is no
+integrated AI system or qualifying workstation result yet. Smoke checks
+remain `NO_RESULT`. See the [coverage report](experiments/test-coverage.md)
+and [readiness summary](experiments/test-readiness-summary.json).
 
 ## Read the project
 
@@ -83,7 +78,7 @@ dependency order. Its stages run from evidence and experiment contracts through
 isolated mechanisms, adaptation, grounding, structural maturation and substrate
 co-design. They are gates, not promised dates.
 
-[GitHub milestones](https://github.com/cordanaLLM/20-watts-was-enough/milestones)
+[GitHub milestones](https://github.com/tekmora/20-watts-was-enough/milestones)
 project those stages into issues and pull requests. They answer *what work is
 open and who is doing it*; they do not decide whether a scientific claim is
 established. The authorities remain separate:
@@ -91,7 +86,7 @@ established. The authorities remain separate:
 | Question | Authority |
 | --- | --- |
 | What should happen next? | [Research roadmap](concept/90-research-roadmap.md) |
-| Which bounded tasks are open or finished? | [GitHub milestones](https://github.com/cordanaLLM/20-watts-was-enough/milestones) projected from [the milestone manifest](.github/milestones.json) and [repository-bound issue map](.github/issue-milestones.json) |
+| Which bounded tasks are open or finished? | [GitHub milestones](https://github.com/tekmora/20-watts-was-enough/milestones) projected from [the milestone manifest](.github/milestones.json) and [repository-bound issue map](.github/issue-milestones.json) |
 | What does the evidence support? | [Claim ledger](research/claims.md) |
 | Which experiment paths are actually ready? | [Coverage report](experiments/test-coverage.md) and [readiness summary](experiments/test-readiness-summary.json) |
 
@@ -131,6 +126,9 @@ primary sources -> scoped claims -> deduplicated principles
   boundaries; imported discussions and summaries are leads, not evidence.
 
 ## Canonical source and editing
+
+<details>
+<summary>Preview the site, edit a chapter or run the checks</summary>
 
 Git `main` is the canonical source. The Pages portal, HTML book, and PDF are
 generated views of the same committed material; Google Docs and imported chats
@@ -199,7 +197,14 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the complete workflow and
 [`SUPPORT.md`](SUPPORT.md) for issue routing. The repository does not maintain
 a PowerShell, C# or host-specific execution lane.
 
+</details>
+
 ## Citation, support, and licence
+
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/tekmora/20-watts-was-enough/badge)](https://scorecard.dev/viewer/?uri=github.com/tekmora/20-watts-was-enough)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/15946/badge)](https://www.bestpractices.dev/projects/15946)
+[![Code: EUPL 1.2](https://img.shields.io/badge/code-EUPL--1.2-315c9b.svg)](LICENSING.md)
+[![Original content: CC BY-SA 4.0](https://img.shields.io/badge/original%20content-CC%20BY--SA%204.0-b85c00.svg)](LICENSING.md)
 
 Use [`CITATION.cff`](CITATION.cff) and identify the exact release or commit when
 citing the project. Scientific use should also cite the original sources that
@@ -216,15 +221,6 @@ Third-party and source material retains its own terms. Read
 [`LICENSING.md`](LICENSING.md) for the controlling boundary.
 
 ## Standards & Governance
-
-This repository conforms to High-Integrity Systems Standards (HISS-16)
-and modernized NASA JPL Power-of-10 rules.
-
-| Gate | Command | Description |
-| :--- | :--- | :--- |
-| **Verification** | `make verify-all` | Runs full audit, test suite, and context integrity check |
-| **HISS Audit** | `praetorctl audit` | Enforces zero technical debt regression against baseline |
-| **Context Sync** | `praetorctl compile-context` | Transpiles canonical `AGENTS.md` to all AI targets |
 
 <!-- praetor:readme-governance:start -->
 ![HISS Adopted][praetor-hiss-badge]
@@ -249,6 +245,6 @@ private scratch-link policy.
 495 recorded infractions; audit forbids growth.
 
 [praetor-hiss-badge]: https://img.shields.io/badge/Standards-HISS%20Adopted%20(495%20baselined)-yellow
-[praetor-docs-badge]: https://github.com/cordanaLLM/20-watts-was-enough/actions/workflows/praetor-docs.yml/badge.svg
-[praetor-docs-runs]: https://github.com/cordanaLLM/20-watts-was-enough/actions/workflows/praetor-docs.yml
+[praetor-docs-badge]: https://github.com/tekmora/20-watts-was-enough/actions/workflows/praetor-docs.yml/badge.svg
+[praetor-docs-runs]: https://github.com/tekmora/20-watts-was-enough/actions/workflows/praetor-docs.yml
 <!-- praetor:readme-governance:end -->

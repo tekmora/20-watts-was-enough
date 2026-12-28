@@ -11,3 +11,5 @@
 dd434a0c98050f1e2d27bfd611f6c7590a5d70e6:research/audits/2026-08-05-social-choice-institutions.md:generic-api-key:674
 # SHA-256 of the public praetor-api.yml job steps with action versions removed.
 f61730fd793f592fddf4b508ca1ae2c61119f36e:scripts/validate-engineering-policy.mjs:generic-api-key:5747
+# The identical public workflow digest moved to line 5770 in this commit.
+633dd64261ceccec9399c7fcab8f31eb8019d59d:scripts/validate-engineering-policy.mjs:generic-api-key:5770

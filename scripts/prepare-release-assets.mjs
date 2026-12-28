@@ -13,6 +13,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { parseDocument } from "yaml";
 
+import { publication } from "../app/lib/publication.mjs";
 import { assertBookManifestContract } from "./lib/book-manifest-contract.mjs";
 import { assertBookPdfBytesIntegrity } from "./lib/book-pdf-integrity.mjs";
 import {
@@ -468,7 +469,7 @@ export function buildSpdxDocument({ tag, version, packageLock, packageLockSha256
     dataLicense: "CC0-1.0",
     SPDXID: "SPDXRef-DOCUMENT",
     name: `${packageLock.name}-${version}`,
-    documentNamespace: `https://github.com/cordanaLLM/20-watts-was-enough/releases/download/${tag}/sbom.${packageLockSha256}.spdx.json`,
+    documentNamespace: `${publication.repository}/releases/download/${tag}/sbom.${packageLockSha256}.spdx.json`,
     creationInfo: {
       created: spdxTimestamp(releaseDate),
       creators: [
@@ -607,7 +608,7 @@ function releaseNotesWithDisclosureLink(releaseNotes, tag, disclosureAssetName) 
     "",
     "## Research-output disclosure",
     "",
-    `[Research-output disclosure for ${tag}](https://github.com/cordanaLLM/20-watts-was-enough/releases/download/${tag}/${disclosureAssetName})`,
+    `[Research-output disclosure for ${tag}](${publication.repository}/releases/download/${tag}/${disclosureAssetName})`,
     "",
   ].join("\n");
   assertMarkdownProseUnwrapped(notes, "Release notes");

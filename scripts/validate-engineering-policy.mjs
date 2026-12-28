@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import { parseDocument } from "yaml";
 
+import { publication } from "../app/lib/publication.mjs";
 import { REQUIRED_NODE_VERSION } from "../experiments/workstation/lib/node-runtime-policy.mjs";
 import {
   engineFileExceptionFindings,
@@ -4450,8 +4451,8 @@ export function validateIssueConfig(config, relativePath = ".github/ISSUE_TEMPLA
   }
 
   const requiredUrls = new Set([
-    "https://github.com/cordanaLLM/20-watts-was-enough/security/advisories/new",
-    "https://github.com/cordanaLLM/20-watts-was-enough/blob/main/SUPPORT.md",
+    `${publication.repository}/security/advisories/new`,
+    `${publication.repository}/blob/main/SUPPORT.md`,
   ]);
   const seenUrls = new Set();
   for (const [index, link] of links.entries()) {

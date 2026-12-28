@@ -13,6 +13,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { publication } from "../app/lib/publication.mjs";
+
 import { initialiseFixtureGitRepository } from "./lib/git-test-fixture.mjs";
 
 import {
@@ -117,10 +119,7 @@ test("a reviewed non-English manifest entry produces a static locale route", asy
   assert.match(html, />Help add or review a language<\/a>/u);
   assert.doesNotMatch(html, />Français<\/a>/u);
   assert.match(html, /href="#abschnitt"/u);
-  assert.match(
-    html,
-    /href="https:\/\/github\.com\/cordanaLLM\/20-watts-was-enough\/blob\/main\/README\.md"/u,
-  );
+  assert.ok(html.includes(`href="${publication.repository}/blob/main/README.md"`));
   assert.match(html, /src="\/plots\/example\.svg"/u);
   assert.doesNotMatch(html, /<script\b[^>]*\bsrc=/u);
 });

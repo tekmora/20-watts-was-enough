@@ -1,4 +1,4 @@
-# Paperclip Operating Rules (cordanaLLM/20-watts-was-enough)
+# Paperclip Operating Rules (tekmora/20-watts-was-enough)
 
 ## Operating Contract
 
