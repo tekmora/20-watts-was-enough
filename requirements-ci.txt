@@ -1,4 +1,4 @@
 # CPython 3.15 / Linux x86_64 scientific runtime used by GitHub-hosted jobs.
-# The artifact digest is published by PyPI for NumPy 2.5.4.
-numpy==2.5.4 \
-    --hash=sha256:56733449d2544178beaa4545cee357370440cf056c197f9c7bfb19dbfdd0e86d
+# The artifact digest is published by PyPI for NumPy 2.5.5.
+numpy==2.5.5 \
+    --hash=sha256:9c3e1ac3cd5d3329f4d38709ff4c21f0621bbe8779c094d6de8ec8347246fcdc

@@ -21,6 +21,12 @@ import { ESLint } from "eslint";
 import ts from "typescript";
 import { parse } from "yaml";
 
+import {
+  ARM_BUILD_DIRECTORY,
+  ARM_DOWNLOAD,
+  ARM_REFRESH,
+  parseArgs as parseArmBuildArgs,
+} from "../experiments/workstation/candidate-001/arm-build.mjs";
 import { createEslintConfig } from "../eslint.config.mjs";
 import {
   activeExceptions,
@@ -110,6 +116,7 @@ import {
   validateUnpinnedImageSourceLabels,
   validateWorkstationShardScriptsObject,
   validateWorkflowObject,
+  validateRequiredCheckMergeGroups,
   validateUncachedGoJobs,
   validateWorkflowTree,
 } from "./validate-engineering-policy.mjs";
@@ -526,6 +533,7 @@ function runCiSuccessGate(source, overrides = {}) {
     RESULT_CONTAINER: "success",
     RESULT_DEPENDENCY_REVIEW: "skipped",
     RESULT_SECRET_SCAN: "success",
+    RESULT_MERGE_GROUP_API: "skipped",
     ...overrides,
   };
   return spawnSync(BASH, ["-c", source], { encoding: "utf8", env: environment });
@@ -554,7 +562,7 @@ test("tooling validation runs all five offline authorities in order", () => {
 
 test("workstation shard scripts retain their exact disjoint inventories", () => {
   const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-  const workstationManifests = Object.fromEntries(["026", "029"].map((fixture) => [
+  const workstationManifests = Object.fromEntries(["019", "026", "029"].map((fixture) => [
     fixture,
     JSON.parse(readFileSync(
       new URL(`../experiments/workstation/manifests/fixture-${fixture}.json`, import.meta.url),
@@ -577,7 +585,7 @@ test("workstation shard scripts retain their exact disjoint inventories", () => 
   extraShard.scripts["test:workstation:fixture-029:shard-3"] =
     extraShard.scripts["test:workstation:fixture-029:shard-2"];
   assert.ok(validate(extraShard).includes(
-    "package.json: workstation shard script identities must be exactly the ten allowlisted names",
+    "package.json: workstation shard script identities must be exactly the twelve allowlisted names",
   ));
 
   const serialFullGate = structuredClone(manifest);
@@ -607,6 +615,46 @@ test("workstation shard scripts retain their exact disjoint inventories", () => 
   unshardedRegisteredTest["026"].implementation.full_tests.push(unshardedPath);
   assert.ok(validate(manifest, unshardedRegisteredTest).includes(
     "package.json: Fixture 026 tests and full_tests must match and every registered test must appear in exactly one shard",
+  ));
+});
+
+test("Fixture 019 shard scripts reject missing files, extra shards, and unsharded tests", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  const workstationManifests = Object.fromEntries(["019", "026", "029"].map((fixture) => [
+    fixture,
+    JSON.parse(readFileSync(
+      new URL(`../experiments/workstation/manifests/fixture-${fixture}.json`, import.meta.url),
+      "utf8",
+    )),
+  ]));
+
+  const missingFile = structuredClone(manifest);
+  missingFile.scripts["test:workstation:fixture-019:shard-1"] =
+    missingFile.scripts["test:workstation:fixture-019:shard-1"].replace(
+      " experiments/workstation/fixture-019/contract.test.mjs",
+      "",
+    );
+  const missingFindings = validateWorkstationShardScriptsObject(missingFile, workstationManifests);
+  assert.ok(missingFindings.includes(
+    "package.json: test:workstation:fixture-019:shard-1 must retain its exact bounded test inventory",
+  ));
+  assert.ok(missingFindings.includes(
+    "package.json: Fixture 019 tests and full_tests must match and every registered test must appear in exactly one shard",
+  ));
+
+  const extraShard = structuredClone(manifest);
+  extraShard.scripts["test:workstation:fixture-019:shard-3"] =
+    extraShard.scripts["test:workstation:fixture-019:shard-2"];
+  assert.ok(validateWorkstationShardScriptsObject(extraShard, workstationManifests).includes(
+    "package.json: workstation shard script identities must be exactly the twelve allowlisted names",
+  ));
+
+  const unsharded = structuredClone(workstationManifests);
+  const unshardedPath = "experiments/workstation/fixture-019/future-contract.test.mjs";
+  unsharded["019"].implementation.tests.push(unshardedPath);
+  unsharded["019"].implementation.full_tests.push(unshardedPath);
+  assert.ok(validateWorkstationShardScriptsObject(manifest, unsharded).includes(
+    "package.json: Fixture 019 tests and full_tests must match and every registered test must appear in exactly one shard",
   ));
 });
 
@@ -787,7 +835,7 @@ test("the taxonomy gate rebuilds the taxonomy JSON from its sources in every lan
 
   const ci = workflow("ci");
   assert.deepEqual(validateResearchLanePythonWorkflowObject(ci), []);
-  const laneFinding = "workflow.yml: job lane-research must use locked Python 3.15.2 before the research checks";
+  const laneFinding = "workflow.yml: job lane-research must use locked Python 3.15.3 before the research checks";
   const steps = ci.jobs["lane-research"].steps;
   const setup = steps.findIndex((step) => step.uses?.startsWith("actions/setup-python@"));
   const withoutPython = structuredClone(ci);
@@ -1377,9 +1425,9 @@ test("the Go lane installs Semgrep before both its race tests and its read guard
 });
 
 test("scientific workflows must provision the fixture-locked Python and NumPy runtime", () => {
-  const lock = { python_version: "3.15.2", packages: { numpy: "2.5.4" } };
+  const lock = { python_version: "3.15.3", packages: { numpy: "2.5.5" } };
   const validSteps = [
-    { uses: approved("actions/setup-python"), with: { "python-version": "3.15.2" } },
+    { uses: approved("actions/setup-python"), with: { "python-version": "3.15.3" } },
     { run: "python -m pip install --disable-pip-version-check --no-deps --require-hashes -r requirements-ci.txt" },
   ];
   assert.deepEqual(validateScientificRuntimeWorkflowObject(
@@ -1392,8 +1440,8 @@ test("scientific workflows must provision the fixture-locked Python and NumPy ru
     lock,
     "quality",
   ), [
-    "workflow.yml: job quality must use locked Python 3.15.2",
-    "workflow.yml: job quality must install hash-locked NumPy 2.5.4 without dependencies",
+    "workflow.yml: job quality must use locked Python 3.15.3",
+    "workflow.yml: job quality must install hash-locked NumPy 2.5.5 without dependencies",
   ]);
 });
 
@@ -1402,12 +1450,12 @@ test("the scientific runtime lock is the exact reviewed CPython and NumPy artifa
     schema: 1,
     artifact: "fixture-019",
     python_implementation: "CPython",
-    python_version: "3.15.2",
-    packages: { numpy: "2.5.4" },
+    python_version: "3.15.3",
+    packages: { numpy: "2.5.5" },
     package_artifacts: {
       numpy: {
-        filename: "numpy-2.5.4-cp315-cp315-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
-        sha256: "56733449d2544178beaa4545cee357370440cf056c197f9c7bfb19dbfdd0e86d",
+        filename: "numpy-2.5.5-cp315-cp315-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+        sha256: "9c3e1ac3cd5d3329f4d38709ff4c21f0621bbe8779c094d6de8ec8347246fcdc",
       },
     },
     bit_generator: "PCG64DXSM",
@@ -1417,14 +1465,14 @@ test("the scientific runtime lock is the exact reviewed CPython and NumPy artifa
 
   const tampered = structuredClone(valid);
   tampered.python_version = "3.15.1";
-  tampered.packages.numpy = "2.5.5";
+  tampered.packages.numpy = "2.5.6";
   tampered.package_artifacts.numpy.sha256 = "0".repeat(64);
   tampered.unreviewed_package_source = "https://example.invalid";
   assert.deepEqual(validateScientificRuntimeLock(tampered), [
-    "experiments/workstation/fixture-019/python-environment.lock.json: python_version must be \"3.15.2\"",
+    "experiments/workstation/fixture-019/python-environment.lock.json: python_version must be \"3.15.3\"",
     "experiments/workstation/fixture-019/python-environment.lock.json: scientific runtime lock contains an unknown or missing field",
-    "experiments/workstation/fixture-019/python-environment.lock.json: packages must contain only NumPy 2.5.4",
-    "experiments/workstation/fixture-019/python-environment.lock.json: NumPy 2.5.4 must use the approved CPython 3.15 Linux x86_64 wheel and SHA-256 digest",
+    "experiments/workstation/fixture-019/python-environment.lock.json: packages must contain only NumPy 2.5.5",
+    "experiments/workstation/fixture-019/python-environment.lock.json: NumPy 2.5.5 must use the approved CPython 3.15 Linux x86_64 wheel and SHA-256 digest",
   ]);
 });
 
@@ -1435,7 +1483,7 @@ test("JavaScript workflows use the exact Node and npm toolchain in order", () =>
       with: { "node-version-file": ".node-version", cache: "npm" },
     },
     { run: "node scripts/install-locked-npm.mjs" },
-    { run: "test \"$(npm --version)\" = \"12.2.2\"" },
+    { run: "test \"$(npm --version)\" = \"12.2.3\"" },
     { run: "npm ci --no-audit" },
   ];
   assert.deepEqual(validateJavaScriptRuntimeWorkflowObject(
@@ -1444,7 +1492,7 @@ test("JavaScript workflows use the exact Node and npm toolchain in order", () =>
   ), []);
 
   const tampered = structuredClone(validSteps);
-  tampered[0].with = { "node-version": "26.15.0", cache: "npm" };
+  tampered[0].with = { "node-version": "26.15.1", cache: "npm" };
   tampered[1].run = "npm install --global npm@latest";
   tampered[2].run = "test \"$(npm --version)\" = \"12.0.1\"";
   assert.deepEqual(validateJavaScriptRuntimeWorkflowObject(
@@ -1452,8 +1500,8 @@ test("JavaScript workflows use the exact Node and npm toolchain in order", () =>
     "quality",
   ), [
     "workflow.yml: job quality must read the Node version from .node-version with the npm cache",
-    "workflow.yml: job quality must install hash-locked npm 12.2.2 after Node setup",
-    "workflow.yml: job quality must verify locked npm 12.2.2 after installation",
+    "workflow.yml: job quality must install hash-locked npm 12.2.3 after Node setup",
+    "workflow.yml: job quality must verify locked npm 12.2.3 after installation",
     "workflow.yml: job quality must run npm ci --no-audit after verifying the locked npm version",
   ]);
 });
@@ -1501,8 +1549,8 @@ test("every job reads the Node version from the one version file", () => {
   assert.deepEqual(validateNodeSetupWorkflowObject({ jobs: {} }), []);
   assert.deepEqual(validateNodeSetupWorkflowObject(undefined), []);
   for (const inputs of [
-    { "node-version": "26.15.0" },
-    { "node-version-file": ".node-version", "node-version": "26.15.0" },
+    { "node-version": "26.15.1" },
+    { "node-version-file": ".node-version", "node-version": "26.15.1" },
     { "node-version-file": "package.json" },
     { "node-version-file": ".nvmrc" },
     {},
@@ -1518,14 +1566,14 @@ test("every job reads the Node version from the one version file", () => {
 });
 
 test("the Node version file names exactly the reviewed runtime", () => {
-  assert.deepEqual(validateNodeVersionFile("26.15.0\n"), []);
+  assert.deepEqual(validateNodeVersionFile("26.15.1\n"), []);
   assert.deepEqual(
     validateNodeVersionFile(readFileSync(new URL("../.node-version", import.meta.url), "utf8")),
     [],
   );
-  for (const text of ["26.8.0\n", "26.15.0", "v26.15.0\n", "26.15.0\n\n", "26\n", "26.15.0\r\n", ""]) {
+  for (const text of ["26.8.0\n", "26.15.1", "v26.15.1\n", "26.15.1\n\n", "26\n", "26.15.1\r\n", ""]) {
     assert.deepEqual(validateNodeVersionFile(text), [
-      ".node-version: must contain exactly 26.15.0 and a final newline",
+      ".node-version: must contain exactly 26.15.1 and a final newline",
     ]);
   }
 });
@@ -1566,7 +1614,7 @@ test("dependency installation suppresses audit fan-out and one full gate enforce
         with: { "node-version-file": ".node-version", cache: "npm" },
       },
       { run: "node scripts/install-locked-npm.mjs" },
-      { run: "test \"$(npm --version)\" = \"12.2.2\"" },
+      { run: "test \"$(npm --version)\" = \"12.2.3\"" },
       { run: "npm --silent ci" },
     ],
   };
@@ -1759,10 +1807,10 @@ test("one full gate enforces the only explicit dependency audit", () => {
 test("the npm runtime lock binds the exact reviewed registry archive", () => {
   const valid = {
     schema: 1,
-    version: "12.2.2",
-    url: "https://registry.npmjs.org/npm/-/npm-12.2.2.tgz",
-    size: 3_069_597,
-    sha256: "07fecbf753e2c3bc10ebeb3e9ed8738f6a0cc1292998b79e2e9f1dd2a5525e0c",
+    version: "12.2.3",
+    url: "https://registry.npmjs.org/npm/-/npm-12.2.3.tgz",
+    size: 3_072_353,
+    sha256: "fa0711dd513fa1386bbad3962a292cb813461cb57dedf07d6eb7efe76dffe897",
   };
   assert.deepEqual(validateNpmRuntimeLock(valid), []);
 
@@ -1771,8 +1819,8 @@ test("the npm runtime lock binds the exact reviewed registry archive", () => {
   tampered.extra = true;
   assert.deepEqual(validateNpmRuntimeLock(tampered), [
     "scripts/npm-runtime-lock.json: npm runtime lock contains an unknown or missing field",
-    "scripts/npm-runtime-lock.json: url must be \"https://registry.npmjs.org/npm/-/npm-12.2.2.tgz\"",
-    "scripts/npm-runtime-lock.json: size must be 3069597",
+    "scripts/npm-runtime-lock.json: url must be \"https://registry.npmjs.org/npm/-/npm-12.2.3.tgz\"",
+    "scripts/npm-runtime-lock.json: size must be 3072353",
   ]);
 });
 
@@ -2599,7 +2647,7 @@ test("CI impact selection is projected once and every job state fails closed", (
       (type) => type !== eventType,
     );
     assert.ok(validateCiImpactWorkflowObject(missingEvent).includes(
-      ".github/workflows/ci.yml: CI must run on main pushes, manual dispatches, pull-request code updates, and ready_for_review",
+      ".github/workflows/ci.yml: CI must run on main pushes, merge groups, manual dispatches, pull-request code updates, and ready_for_review",
     ));
   }
 
@@ -2612,7 +2660,7 @@ test("CI impact selection is projected once and every job state fails closed", (
   const titleOnlyTrigger = structuredClone(valid);
   titleOnlyTrigger.on.pull_request.types.push("edited");
   assert.ok(validateCiImpactWorkflowObject(titleOnlyTrigger).includes(
-    ".github/workflows/ci.yml: CI must run on main pushes, manual dispatches, pull-request code updates, and ready_for_review",
+    ".github/workflows/ci.yml: CI must run on main pushes, merge groups, manual dispatches, pull-request code updates, and ready_for_review",
   ));
 
   const unselectedDependencyReview = structuredClone(valid);
@@ -2739,7 +2787,7 @@ test("CI selected-lane aggregation and artifact dispatch fail closed", () => {
     step.name === "Require every expected gate state"
   ));
   pullRequestOnlySource.run = pullRequestOnlySource.run.replace(
-    'if [[ "$EVENT_NAME" != "pull_request" && "$EVENT_NAME" != "push" ]]; then',
+    'if [[ "$EVENT_NAME" != "pull_request" && "$EVENT_NAME" != "push" && "$EVENT_NAME" != "merge_group" ]]; then',
     'if [[ "$EVENT_NAME" != "pull_request" ]]; then',
   );
   assert.ok(validateCiImpactWorkflowObject(pullRequestOnlyImpact).includes(successFinding));
@@ -2808,6 +2856,30 @@ test("CI workstation artifact dispatch fails closed", () => {
   assert.ok(validateCiImpactWorkflowObject(legacyScriptDispatch).includes(
     ".github/workflows/ci.yml: workstation matrix execution must quote the Go-projected script without a second dispatch table",
   ));
+});
+
+test("CI workstation scientific runtime condition requires Fixture 019 shards", () => {
+  const valid = workflow("ci");
+  const finding = ".github/workflows/ci.yml: only Fixture 019 may provision the locked scientific runtime in the artifact matrix";
+  const legacyCondition = "contains(format(' {0} ', matrix.scripts), ' test:workstation:fixture-019 ')";
+  assert.deepEqual(validateCiImpactWorkflowObject(valid), []);
+
+  const pythonStepIndices = valid.jobs["workstation-artifacts"].steps.flatMap((step, index) => (
+    step.uses?.startsWith("actions/setup-python@") || String(step.run ?? "").includes("requirements-ci.txt")
+      ? [index]
+      : []
+  ));
+  assert.equal(pythonStepIndices.length, 2);
+  for (const index of pythonStepIndices) {
+    const singleLegacy = structuredClone(valid);
+    singleLegacy.jobs["workstation-artifacts"].steps[index].if = legacyCondition;
+    assert.ok(validateCiImpactWorkflowObject(singleLegacy).includes(finding));
+  }
+  const bothLegacy = structuredClone(valid);
+  for (const index of pythonStepIndices) {
+    bothLegacy.jobs["workstation-artifacts"].steps[index].if = legacyCondition;
+  }
+  assert.ok(validateCiImpactWorkflowObject(bothLegacy).includes(finding));
 });
 
 test("CI workstation and success authority cannot be conditionally skipped", () => {
@@ -3449,7 +3521,7 @@ test("the pull-request labeler builds without a cache", () => {
 test("pull-request metadata uses only trusted main and explicit bounded authority", () => {
   const relativePath = ".github/workflows/labeler.yml";
   const valid = workflow("labeler");
-  const triggerFinding = `${relativePath}: pull_request types for metadata must be opened, edited, synchronize, reopened, closed, and ready_for_review`;
+  const triggerFinding = `${relativePath}: pull_request types for metadata must be opened, edited, synchronize, reopened, closed, and ready_for_review, beside the main merge_group trigger`;
   const permissionFinding = `${relativePath}: pull-request metadata needs only contents:read, issues:write, and pull-requests:write at job scope`;
   const stepsFinding = `${relativePath}: pull-request metadata must skip path labeling on close, check out only trusted main, build without a cache, and run the exact bounded Go projection and lifecycle cleanup`;
   const boundaryFinding = `${relativePath}: pull-request metadata must keep its bounded hosted runner and maximum per-pull-request pending queue`;
@@ -3617,6 +3689,216 @@ test("the label manifest closes the accepted pull-request title types", () => {
   const workflowShellBypass = structuredClone(valid);
   workflowShellBypass.defaults = { run: { shell: "true {0}" } };
   assert.deepEqual(validatePullRequestTitleTypeAuthority(workflowShellBypass, manifest), [finding]);
+});
+
+test("every workflow with a required check runs on merge groups", () => {
+  const paths = ["ci", "codeql", "labeler", "pr-title", "praetor-api", "praetor-docs"];
+  const workflows = new Map(paths.map((name) => [`.github/workflows/${name}.yml`, workflow(name)]));
+  const ruleset = JSON.parse(readFileSync(new URL("../.github/rulesets/main.json", import.meta.url), "utf8"));
+  const required = ruleset.rules
+    .find((rule) => rule.type === "required_status_checks")
+    .parameters.required_status_checks.map((check) => check.context);
+  assert.equal(required.length, 9);
+  assert.deepEqual(validateRequiredCheckMergeGroups(workflows, required), []);
+
+  for (const [relativePath, source] of workflows) {
+    const planted = new Map(workflows);
+    const withoutTrigger = structuredClone(source);
+    delete withoutTrigger.on.merge_group;
+    planted.set(relativePath, withoutTrigger);
+    const findings = validateRequiredCheckMergeGroups(planted, required);
+    assert.ok(findings.length > 0, relativePath);
+    assert.ok(findings.every((finding) => finding.startsWith(`${relativePath}: required check `)));
+  }
+});
+
+test("a required check cannot be filtered or skipped on merge groups", () => {
+  const check = "Go analysis";
+  const findingsAfter = (mutate) => {
+    const planted = workflow("codeql");
+    mutate(planted);
+    return validateRequiredCheckMergeGroups(new Map([["codeql.yml", planted]]), [check]);
+  };
+  assert.deepEqual(findingsAfter((candidate) => { candidate.on.merge_group = null; }), []);
+  for (const filtered of [
+    { types: [] },
+    { branches: ["other"], types: ["checks_requested"] },
+    { branches: ["main"], types: ["checks_requested"], paths: ["docs/**"] },
+  ]) {
+    assert.deepEqual(findingsAfter((candidate) => { candidate.on.merge_group = filtered; }), [
+      `codeql.yml: required check ${check} needs a merge_group trigger, bare or with branches [main] and types [checks_requested]`,
+    ]);
+  }
+  for (const skippable of [
+    { if: "github.event_name != 'merge_group'" },
+    { needs: "analyze" },
+    { needs: ["analyze"], if: "success()" },
+  ]) {
+    assert.deepEqual(findingsAfter((candidate) => { Object.assign(candidate.jobs["analyze-go"], skippable); }), [
+      `codeql.yml: required check ${check} must not be skippable by a job condition or a needed job`,
+    ]);
+  }
+  assert.deepEqual(findingsAfter((candidate) => {
+    Object.assign(candidate.jobs["analyze-go"], { needs: ["analyze"], if: "always()" });
+  }), []);
+  for (const suppress of [
+    (candidate) => { candidate.jobs["analyze-go"]["continue-on-error"] = true; },
+    (candidate) => { candidate.jobs["analyze-go"].steps.at(-1)["continue-on-error"] = true; },
+  ]) {
+    assert.deepEqual(findingsAfter(suppress), [
+      `codeql.yml: required check ${check} must not continue on error`,
+    ]);
+  }
+  const shell = "bash -c true {0}";
+  for (const mutate of [
+    (candidate) => { candidate.defaults = { run: { shell } }; },
+    (candidate) => { candidate.jobs["analyze-go"].defaults = { run: { shell } }; },
+    (candidate) => { candidate.jobs["analyze-go"].container = "example"; },
+    (candidate) => { candidate.jobs["analyze-go"].steps.at(-1).shell = shell; },
+    (candidate) => { candidate.env = { BASH_ENV: "pass.sh" }; },
+    (candidate) => { candidate.jobs["analyze-go"].env = { BASH_ENV: "pass.sh" }; },
+    (candidate) => { candidate.jobs["analyze-go"].steps.at(-1).env = { BASH_ENV: "pass.sh" }; },
+  ]) {
+    assert.deepEqual(findingsAfter(mutate), [
+      `codeql.yml: required check ${check} must not replace the shell or run in a container`,
+    ]);
+  }
+});
+
+test("the code-shape reset check names a base on merge groups", () => {
+  const planted = workflow("ci");
+  const step = planted.jobs["quality-full"].steps
+    .find((candidate) => candidate.name === "Reject a code-shape baseline reset");
+  step.env.BASE_SHA = "${{ github.event.pull_request.base.sha || github.event.before }}";
+  assert.equal(validateCiCodeShapeResetWorkflowObject(planted).length, 1);
+});
+
+test("a required check needs exactly one job with its name", () => {
+  const source = workflow("pr-title");
+  const finding = (count) => [
+    `.github/workflows: required check PR title needs exactly one job with that name, found ${count}`,
+  ];
+  assert.deepEqual(validateRequiredCheckMergeGroups(new Map(), ["PR title"]), finding(0));
+
+  const twin = structuredClone(source);
+  twin.jobs["pr-title-merge-group"] = { ...twin.jobs["pr-title"], if: "github.event_name == 'merge_group'" };
+  assert.deepEqual(
+    validateRequiredCheckMergeGroups(new Map([["pr-title.yml", twin]]), ["PR title"]),
+    finding(2),
+  );
+  twin.jobs["pr-title-merge-group"].name = "${{ format('PR {0}', 'title') }}";
+  assert.deepEqual(validateRequiredCheckMergeGroups(new Map([["pr-title.yml", twin]]), ["PR title"]), finding(2));
+
+  for (const change of [
+    { name: "PR ti${{ 'tle-disabled' }}" },
+    { strategy: { matrix: { part: [1] } } },
+    { uses: "./.github/workflows/other.yml" },
+  ]) {
+    const renamed = structuredClone(source);
+    Object.assign(renamed.jobs["pr-title"], change);
+    assert.deepEqual(validateRequiredCheckMergeGroups(new Map([["pr-title.yml", renamed]]), ["PR title"]), [
+      "pr-title.yml: required check PR title needs a literal job name, no matrix and no called workflow",
+    ]);
+  }
+});
+
+test("merge groups cannot skip the title check on a pull request", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../.github/labels.json", import.meta.url), "utf8"));
+  const valid = workflow("pr-title");
+  for (const mutate of [
+    (candidate) => { delete candidate.on.merge_group; },
+    (candidate) => { candidate.on.merge_group.branches = ["other"]; },
+    (candidate) => { candidate.jobs["pr-title"].steps.shift(); },
+    (candidate) => { delete candidate.jobs["pr-title"].steps[0].if; },
+    (candidate) => { candidate.jobs["pr-title"].steps[0].run = "true"; },
+    (candidate) => { candidate.jobs["pr-title"].steps[1].if = "github.event_name == 'merge_group'"; },
+    (candidate) => { delete candidate.jobs["pr-title"].steps[1].if; },
+  ]) {
+    const planted = structuredClone(valid);
+    mutate(planted);
+    assert.equal(validatePullRequestTitleTypeAuthority(planted, manifest).length, 1, mutate.toString());
+  }
+});
+
+test("merge groups cannot skip the metadata steps on a pull request", () => {
+  const valid = workflow("labeler");
+  assert.deepEqual(validatePullRequestMetadataWorkflowObject(valid), []);
+  for (const mutate of [
+    (candidate) => { delete candidate.on.merge_group; },
+    (candidate) => { candidate.jobs.label.steps.shift(); },
+    (candidate) => { candidate.jobs.label.steps[0].if = "always()"; },
+    (candidate) => { candidate.jobs.label.steps[1].if = "github.event_name == 'merge_group'"; },
+    (candidate) => { candidate.jobs.label.steps[5].if = "github.event_name == 'merge_group'"; },
+    (candidate) => { candidate.concurrency.group = "${{ github.workflow }}-${{ github.event.pull_request.number }}"; },
+  ]) {
+    const planted = structuredClone(valid);
+    mutate(planted);
+    assert.ok(validatePullRequestMetadataWorkflowObject(planted).length > 0, mutate.toString());
+  }
+});
+
+test("CI compares a merge group with its base commit", () => {
+  const valid = workflow("ci");
+  const planStep = (candidate) => candidate.jobs["impact-plan"].steps.find((step) => step.id === "plan");
+  for (const mutate of [
+    (candidate) => { delete candidate.on.merge_group; },
+    (candidate) => { candidate.on.merge_group.types = []; },
+    (candidate) => { planStep(candidate).env.BEFORE_SHA = "${{ github.event.before }}"; },
+    (candidate) => { planStep(candidate).run = planStep(candidate).run.replace(' || "$EVENT_NAME" == "merge_group"', ""); },
+  ]) {
+    const planted = structuredClone(valid);
+    mutate(planted);
+    assert.ok(validateCiImpactWorkflowObject(planted).length > 0, mutate.toString());
+  }
+});
+
+test("CI compares the Go API of a merge group with its base commit", () => {
+  const valid = workflow("ci");
+  const finding = ".github/workflows/ci.yml: merge-group-api must compare the Go API of a merge group with its base commit";
+  assert.deepEqual(validateCiImpactWorkflowObject(valid), []);
+  for (const mutate of [
+    (jobs) => { delete jobs["merge-group-api"]; },
+    (jobs) => { jobs["merge-group-api"].if = "github.event_name == 'pull_request'"; },
+    (jobs) => { jobs["merge-group-api"].needs = "impact-plan"; },
+    (jobs) => { jobs["merge-group-api"].defaults = { run: { shell: "bash -c true {0}" } }; },
+    (jobs) => { jobs["merge-group-api"].name = "Go API"; },
+    (jobs) => { jobs["merge-group-api"].steps[2].env.GOFLAGS = "-overlay=x.json"; },
+    (jobs) => { jobs["merge-group-api"]["continue-on-error"] = true; },
+    (jobs) => { delete jobs["merge-group-api"].steps[0].with["fetch-depth"]; },
+    (jobs) => { jobs["merge-group-api"].steps[0].with.ref = "main"; },
+    (jobs) => { jobs["merge-group-api"].steps[0].with.repository = "example/other"; },
+    (jobs) => { jobs["merge-group-api"].steps[0].with.path = "copy"; },
+    (jobs) => { jobs["merge-group-api"].steps[2].if = "false"; },
+    (jobs) => { jobs["merge-group-api"].steps[2].env.BASE_SHA = "${{ github.event.pull_request.base.sha }}"; },
+    (jobs) => { jobs["merge-group-api"].steps[2].run = 'go run tools/apicompat/gate/main.go -base="$BASE_SHA"'; },
+    (jobs) => { jobs["merge-group-api"].steps[2].run += " || true"; },
+  ]) {
+    const planted = structuredClone(valid);
+    mutate(planted.jobs);
+    assert.ok(validateCiImpactWorkflowObject(planted).includes(finding), mutate.toString());
+  }
+});
+
+test("CI success requires the merge-group API result on merge groups only", () => {
+  const source = workflow("ci").jobs["ci-success"].steps.find((step) => (
+    step.name === "Require every expected gate state"
+  )).run;
+  for (const [event, wanted] of [["merge_group", "success"], ["pull_request", "skipped"], ["push", "skipped"]]) {
+    const vector = {
+      ...impactStateVector(),
+      EVENT_NAME: event,
+      RESULT_DEPENDENCY_REVIEW: event === "pull_request" ? "success" : "skipped",
+    };
+    for (const state of ["success", "skipped", "failure", "cancelled", ""]) {
+      const result = runCiSuccessGate(source, { ...vector, RESULT_MERGE_GROUP_API: state });
+      if (state === wanted) {
+        assert.equal(result.status, 0, `${event} ${state}: ${result.stdout}`);
+      } else {
+        assert.notEqual(result.status, 0, `${event} ${state} must fail`);
+        assert.match(result.stdout, /::error::merge-group-api state/);
+      }
+    }
+  }
 });
 
 test("retired ChatGPT Site paths remain forbidden", (t) => {
@@ -4480,9 +4762,9 @@ test("container policy withholds arm64 and enforces exact-digest runtime identit
   for (const [from, to] of [
     ['if [[ "$tooling_identity" != "$expected_tooling_identity" ]]; then', "if false; then"],
     ['"go_version":"go1.27.5"', '"go_version":"go1.28.0"'],
-    ['if [[ "$fixture_007_node" != "v26.15.0" ]]; then', "if false; then"],
-    ['"Python 3.15.2"', '"Python 3.15.1"'],
-    ['numpy.__version__ == \\"2.5.4\\"', 'numpy.__version__ == \\"2.5.5\\"'],
+    ['if [[ "$fixture_007_node" != "v26.15.1" ]]; then', "if false; then"],
+    ['"Python 3.15.3"', '"Python 3.15.1"'],
+    ['numpy.__version__ == \\"2.5.5\\"', 'numpy.__version__ == \\"2.5.6\\"'],
   ]) {
     assertWorkflowTamper(
       "release-build",
@@ -4580,7 +4862,7 @@ test("CI enforces the exact Fixture 007 Node runtime", () => {
     validateCiExperimentImageWorkflowObject,
     (subject) => {
       const step = ciImageStep(subject, "Execute the bounded Fixture 007 smoke path");
-      step.run = step.run.replaceAll("v26.15.0", "v26.8.2");
+      step.run = step.run.replaceAll("v26.15.1", "v26.8.2");
     },
     ".github/workflows/ci.yml: Fixture 007 must run smoke, analyze, and validate against one persistent result volume",
   );
@@ -4783,6 +5065,29 @@ test("release pins the SBOM generator for every published container", () => {
 // pin-lockstep.test.mjs plants the cases that need the approved actions.
 const validateRenovateConfigObject = (config) => validateRenovateConfigWithActions(config, { actionNames: [] });
 
+test("Renovate keeps Candidate 001 on the cluster minor and documents the offline refresh", () => {
+  const config = JSON.parse(readFileSync(new URL("../renovate.json", import.meta.url), "utf8"));
+  const file = "experiments/workstation/candidate-001/arms/go.mod";
+  const rules = config.packageRules.filter((rule) => rule.matchFileNames?.includes(file));
+  assert.equal(rules.length, 1);
+  const [rule] = rules;
+  assert.deepEqual(rule.matchManagers, ["gomod"]);
+  assert.deepEqual(rule.matchFileNames, [file]);
+  assert.deepEqual([...rule.matchPackageNames].sort(), ["k8s.io/api", "k8s.io/apimachinery", "k8s.io/client-go"]);
+  assert.equal(rule.allowedVersions, "<0.37");
+  const parts = rule.description.split("`");
+  assert.deepEqual(parts.filter((_, index) => index % 2 === 1), [ARM_DOWNLOAD, ARM_REFRESH]);
+  assert.ok(parts[0].includes("Pause new VM runs and wait for active runs to finish."));
+  assert.ok(parts[2].includes("Move any existing .workingdir/c001-arm-build aside"));
+  assert.ok(parts[4].includes("Resume VM runs only with matching configuration and binaries."));
+  const argv = parts[3].split(" ").slice(2);
+  const args = parseArmBuildArgs(argv);
+  assert.equal(args.writeConfig, true);
+  assert.equal(args.out, path.resolve(".workingdir/c001-arm-build"));
+  assert.equal(path.resolve(fileURLToPath(new URL("../", import.meta.url)), argv[1]), ARM_BUILD_DIRECTORY);
+  assert.throws(() => parseArmBuildArgs(["--write-config"]), /--out/u);
+});
+
 test("the update bot leaves the CLRS generator folder alone and keeps the preset ignore list", () => {
   const config = JSON.parse(readFileSync(new URL("../renovate.json", import.meta.url), "utf8"));
   assert.deepEqual(validateRenovateConfigObject(config), []);
@@ -4827,7 +5132,7 @@ test("the update bot updates lock files with the pinned Node and npm", () => {
   const [major, minor, patch] = node.split(".").map(Number);
   assert.deepEqual(withConstraints({ node: `${major}.${minor}.${patch + 1}`, npm }), [nodeFinding]);
   assert.deepEqual(withConstraints({ node: `^${node}`, npm }), [nodeFinding]);
-  assert.deepEqual(withConstraints({ node, npm: "12.2.2-pre" }), [npmFinding]);
+  assert.deepEqual(withConstraints({ node, npm: "12.2.3-pre" }), [npmFinding]);
   assert.deepEqual(withConstraints({ node: Number.parseInt(node, 10), npm }), [nodeFinding]);
 });
 
@@ -4881,6 +5186,17 @@ test("no update group of the bot carries a workflow tool version", () => {
   ]);
 });
 
+test("the API comparison must retain the merge group base", () => {
+  const relativePath = ".github/workflows/praetor-api.yml";
+  const workflow = parse(readFileSync(new URL(`../${relativePath}`, import.meta.url), "utf8"));
+  const step = workflow.jobs["api-compatibility"].steps.at(-1);
+  assert.equal(step.env.MERGE_GROUP_BASE, "${{ github.event.merge_group.base_sha }}");
+  delete step.env.MERGE_GROUP_BASE;
+  const findings = validateEngineManagedWorkflowObject(workflow, relativePath);
+  assert.equal(findings.length, 1);
+  assert.match(findings[0], /must keep its reviewed steps/u);
+});
+
 test("engine-managed workflows keep pins, read-only permissions, runner and timeout", () => {
   assert.deepEqual([...engineManagedWorkflowPaths], [
     ".github/workflows/praetor-api.yml",
@@ -4905,7 +5221,7 @@ test("engine-managed workflows keep pins, read-only permissions, runner and time
     const checkout = valid.jobs[jobName].steps.findIndex((step) => step.uses?.startsWith("actions/checkout@"));
     assert.ok(checkout >= 0, relativePath);
     for (const reference of ["actions/checkout@v7", "actions/checkout@main", "actions/checkout@3d3c42e5aac5", "docker://alpine:3"]) {
-      assert.deepEqual(mutated((_, job) => { job.steps[checkout].uses = reference; }), [
+      assert.deepEqual(mutated((_, job) => { job.steps[checkout].uses = reference; }).slice(-1), [
         `${relativePath}: root.jobs.${jobName}.steps[${checkout}].uses must pin an external action to a full commit SHA; got ${reference}`,
       ], reference);
     }
@@ -4935,6 +5251,26 @@ test("engine-managed workflows keep pins, read-only permissions, runner and time
       assert.deepEqual(mutated((_, job) => { job["runs-on"] = runner; }), [
         `${relativePath}: public-repository job ${jobName} must run on GitHub-hosted ubuntu-26.04`,
       ], String(runner));
+    }
+    assert.deepEqual(mutated((_, job) => { job.steps[checkout].uses = `actions/checkout@${"0".repeat(40)}`; }), []);
+    for (const mutate of [
+      (_, job) => { job.steps.at(-1).if = "github.event_name != 'merge_group'"; },
+      (_, job) => { job.steps.pop(); },
+      (_, job) => { job.steps.at(-1).run = "true"; },
+      (_, job) => { job.steps.at(-1).env = { GOFLAGS: "-overlay=x.json" }; },
+      (_, job) => { job.steps[checkout].with.ref = "main"; },
+      (_, job) => { job.steps[checkout].uses = `example/checkout@${"0".repeat(40)}`; },
+      (_, job) => { job.steps.shift(); },
+      (_, job) => { job.steps[0].run = `exit 0\n${job.steps[0].run}`; },
+      (_, job) => { job.steps[0].shell = "bash -c true {0}"; },
+      (_, job) => { job.steps[0].env.BASH_ENV = "skip.sh"; },
+      (_, job) => { job.steps.at(-1)["continue-on-error"] = true; },
+      (_, job) => { job.steps = {}; },
+      (_, job) => { job.steps = 1; },
+    ]) {
+      const findings = mutated(mutate);
+      assert.equal(findings.length, 1, mutate.toString());
+      assert.match(findings[0], /must keep its reviewed steps; their digest is now [0-9a-f]{64}$/u);
     }
     for (const timeout of [undefined, 0, -5, "10"]) {
       assert.deepEqual(mutated((_, job) => { job["timeout-minutes"] = timeout; }), [
@@ -4990,6 +5326,20 @@ test("no other workflow file can claim the engine-managed carve-out", (t) => {
   const tagged = about(validateWorkflowTree(root), "praetor-api.yml");
   assert.equal(tagged.length, 1, tagged.join(" | "));
   assert.match(tagged[0], /must pin an external action to a full commit SHA; got actions\/checkout@v7$/u);
+
+  // The required-check rules read the same jobs once a ruleset names them.
+  for (const name of claimants) rmSync(path.join(workflowDirectory, name));
+  const ruleset = ".github/rulesets/main.json";
+  mkdirSync(path.dirname(path.join(root, ruleset)));
+  writeFileSync(path.join(root, ruleset), source(ruleset));
+  for (const relativePath of engineManagedWorkflowPaths) {
+    for (const steps of [{}, 1, null]) {
+      const planted = parse(source(relativePath));
+      Object.values(planted.jobs)[0].steps = steps;
+      writeFileSync(path.join(root, relativePath), JSON.stringify(planted));
+      assert.ok(validateWorkflowTree(root).includes(`${relativePath}: the steps of a job must be a list`));
+    }
+  }
 });
 
 function hookFiles() {
