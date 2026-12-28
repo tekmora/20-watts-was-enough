@@ -83,7 +83,7 @@ function assertRefused(run, pattern) {
   assert.match(run.output, pattern);
 }
 
-test("a dangling root link does not stop the sandbox", async () => {
+test("a root entry link gets the type of its target, and a dangling one counts as a file", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "research-gates-link-"));
   try {
     await symlink(path.join(root, "missing"), path.join(root, "dangling"), "file");
