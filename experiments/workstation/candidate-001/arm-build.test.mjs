@@ -35,7 +35,7 @@ async function fixture(t, { differ = false, settings = '' } = {}) {
 
 test('R38 arm-build: the recorded go.sum hash matches the tracked module lock', async () => {
   const goSum = await readBounded(fileURLToPath(new URL('./arms/go.sum', import.meta.url)), 1048576);
-  assert.equal(base.arm_build.go_sum, sha256(goSum), `arms/go.sum changed: run ${ARM_DOWNLOAD} from the repository root, move any existing .workingdir/c001-arm-build aside, then run ${ARM_REFRESH}`);
+  assert.equal(base.arm_build.go_sum, sha256(goSum), `arms/go.sum changed: pause new VM runs and wait for active runs to finish. Follow the Candidate 001 procedure in renovate.json from the repository root: ${ARM_DOWNLOAD}, then ${ARM_REFRESH}. Resume only with matching configuration and binaries`);
 });
 
 test('R38 arm-build: equal builds write exclusive record with complete build arguments', async (t) => {

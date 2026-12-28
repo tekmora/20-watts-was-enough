@@ -5075,11 +5075,16 @@ test("Renovate keeps Candidate 001 on the cluster minor and documents the offlin
   assert.deepEqual(rule.matchFileNames, [file]);
   assert.deepEqual([...rule.matchPackageNames].sort(), ["k8s.io/api", "k8s.io/apimachinery", "k8s.io/client-go"]);
   assert.equal(rule.allowedVersions, "<0.37");
-  const download = rule.description.indexOf(ARM_DOWNLOAD);
-  assert.ok(download >= 0 && download < rule.description.indexOf(ARM_REFRESH));
-  const args = parseArmBuildArgs(ARM_REFRESH.split(" ").slice(2));
+  const parts = rule.description.split("`");
+  assert.deepEqual(parts.filter((_, index) => index % 2 === 1), [ARM_DOWNLOAD, ARM_REFRESH]);
+  assert.ok(parts[0].includes("Pause new VM runs and wait for active runs to finish."));
+  assert.ok(parts[2].includes("Move any existing .workingdir/c001-arm-build aside"));
+  assert.ok(parts[4].includes("Resume VM runs only with matching configuration and binaries."));
+  const argv = parts[3].split(" ").slice(2);
+  const args = parseArmBuildArgs(argv);
   assert.equal(args.writeConfig, true);
-  assert.equal(args.out, ARM_BUILD_DIRECTORY);
+  assert.equal(args.out, path.resolve(".workingdir/c001-arm-build"));
+  assert.equal(path.resolve(fileURLToPath(new URL("../", import.meta.url)), argv[1]), ARM_BUILD_DIRECTORY);
   assert.throws(() => parseArmBuildArgs(["--write-config"]), /--out/u);
 });
 
