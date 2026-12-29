@@ -836,6 +836,11 @@ the exact diff; this file records why the project changed.
   The Fixture 026 digests move because they cover the comments of the
   checkpoint library. No code behaviour changes.
 
+- The Pages development server no longer warms up files that Tailwind only
+  scans. It loaded about 2,200 repository files, tests included, as browser
+  modules before it reported ready. One gate run stopped in that warm-up with
+  "Dynamic imports still reaching new modules after 8 rounds"; the extra
+  files are the likely cause, but the failure was not reproduced.
 - The research-watch publisher names the GitHub step that failed and an
   allow-listed cause code, such as an HTTP status or a GraphQL error type.
   Before this change every failure printed one fixed sentence, so a failing
