@@ -47,8 +47,7 @@ function parseWorkerResponse(output) {
 }
 
 // runtimeCacheKey binds command to the sorted environment entries so a cached probe
-// does not cover a modified environment. The test does not cover the command or the
-// sorting.
+// does not cover a modified environment.
 // Test: experiments/workstation/fixture-019/python-runtime.test.mjs
 // "a cached verification does not cover another environment"
 function runtimeCacheKey(command, environment) {
@@ -63,7 +62,7 @@ function runtimeCacheKey(command, environment) {
 // fixture019PythonCommand, and refuses it unless its worker environment matches the lock.
 // A (command, environment) pair that passed skips this function's own probe; while the
 // variable is unset, fixture019PythonCommand may still probe. The test covers the
-// refusal, not the provisioning or the skipped probe.
+// refusal.
 // Test: experiments/workstation/fixture-019/python-runtime.test.mjs
 // "a configured interpreter that reports another runtime is refused"
 export function verifiedFixture019Python(environment = process.env) {

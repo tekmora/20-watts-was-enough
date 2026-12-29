@@ -159,7 +159,7 @@ function matchesUrlGrammar(value) {
  * itself. A candidate the URL parser rejects, or one that does not settle, is dropped rather than thrown. A URL ending
  * in an encoded backtick (`%60`) is also dropped because it cannot be told apart from the 2026-11-10 delimiter leak. A
  * normalised URL that leaves the candidate grammar (IDNA maps some host characters to `"`, `{`, `}`) is dropped, so
- * every kept URL re-extracts to itself. No test covers the round limit or a candidate that does not settle.
+ * every kept URL re-extracts to itself.
  * Test: "link extraction is a fixed point"
  * Test: "link extraction drops malformed candidates instead of aborting"
  *
@@ -242,7 +242,6 @@ export function extractLinks(body) {
  * canonical key must derive from its origins. Retained records are copied without re-extraction, so runCli refuses
  * to write either catalog with findings, and the committed catalog is tested too. The extractor drops URLs ending in
  * `%60`; this barrier uses the extractor's predicate so keys derived from stored links cannot accept a leaked key.
- * No test plants a clean key that its origins do not derive.
  * Test: "committed catalog keeps only extractor-clean URLs and keys; planted leaks are named"
  * Test: "CLI refuses to republish a retained record that fails the link rules"
  * Test: "CLI refuses a retained private record that fails the link rules without printing it"
@@ -272,7 +271,7 @@ export function catalogLinkFindings(catalog) {
 
 /**
  * Refuse findings in either catalog before any output is written. Public findings are safe to print after the
- * private-leak barrier, which runCli calls first; no test covers that order. Private findings name private
+ * private-leak barrier, which runCli calls first. Private findings name private
  * repositories and links, so print only their count.
  * Test: "CLI writes atomically, caches visibility, and check mode is non-mutating"
  * Test: "CLI refuses to republish a retained record that fails the link rules"

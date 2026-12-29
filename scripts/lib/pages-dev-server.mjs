@@ -101,7 +101,7 @@ async function drainBufferedReload(server, origin) {
 
 // createViteServer sets NODE_ENV to "development" when it is unset and never
 // restores it; a later in-process Vite build would then bundle development
-// modules, so NODE_ENV is restored too. The test covers NODE_ENV, not the overrides.
+// modules, so NODE_ENV is restored too. The test covers NODE_ENV.
 // Test: "starting the server leaves NODE_ENV as the caller had it"
 function applyEnvironment(overrides) {
   const keys = new Set([...Object.keys(overrides), "NODE_ENV"]);

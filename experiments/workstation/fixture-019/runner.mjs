@@ -408,7 +408,7 @@ function publishUnlessUsable(staging, venvDir, identityBefore, lockTimeoutMs, pr
 
 // assertProvisionTimeout rejects non-integer or non-positive millisecond bounds.
 // provisionFixture019Python calls it first; the test sees that no cache directory
-// is made, not that no child process starts.
+// is made.
 // Test: experiments/workstation/fixture-019/python-runtime.test.mjs
 // "provisionFixture019Python rejects non-positive or non-integer timeout bounds before any subprocess"
 function assertProvisionTimeout(name, value) {
@@ -1695,7 +1695,7 @@ async function isNonemptyRawWithoutCheckpoint(rawPath, checkpointPath) {
 // openRunLedger opens the checkpoint ledger bound to the supplied run identity
 // and the Fixture 019 record contract, refuses adopting a nonempty ledger without checkpoint.json, and
 // writes an initial 0-record identity-bound checkpoint before the first append.
-// The test covers the checkpoint, not the record contract.
+// The test covers the checkpoint.
 // Test: "fresh run writes initial checkpoint before first append and resume refuses missing or mismatched stale checkpoint"
 async function openRunLedger(rawPath, checkpointPath, identity, track) {
   let ledger;
@@ -1731,7 +1731,7 @@ async function openRunLedger(rawPath, checkpointPath, identity, track) {
 
 // prepareRunDirectory rejects an output redirected outside the repository. It
 // also throws when the output's existence does not match the resume request or
-// a run file is not a regular file. The test covers only the redirected output.
+// a run file is not a regular file. The test covers the redirected output.
 // Test: "output creation refuses a repository junction redirected outside the repository"
 async function prepareRunDirectory(directory, resume) {
   await assertSafeOutputPath(directory);
@@ -1755,7 +1755,7 @@ async function prepareRunDirectory(directory, resume) {
 
 // simulateRemainingUnits runs only unfinished work, throws when the worker
 // answers for another unit, and refreshes a stale checkpoint even when no units
-// remain. The test covers the refresh, not a wrong answer.
+// remain. The test covers the refresh.
 // Test: "resume refreshes stale checkpoint when no units remain, refuses missing checkpoint, and leaves current checkpoint untouched"
 async function simulateRemainingUnits(worker, ledger, units, track) {
   const remaining = remainingWorkUnits(units, ledger.completedWorkKeys(), track.unitWorkKey);

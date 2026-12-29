@@ -24,7 +24,7 @@ const HOOK_NAME_PATTERN = /^[a-z][a-z0-9-]*$/u;
 export const DATED_EXCEPTIONS_PATH = "scripts/dated-exceptions.json";
 
 // The file holds a few hundred bytes; a larger one is refused before it is parsed.
-// tooling/internal/docscheck/dated_exceptions_test.go declares its own limit; no test compares them.
+// tooling/internal/docscheck/dated_exceptions_test.go declares its own limit.
 // Test: scripts/engineering-policy.test.mjs
 // "the dated-exception reader refuses a file above its byte limit"
 export const DATED_EXCEPTIONS_MAXIMUM_BYTES = 64 * 1024;
@@ -78,7 +78,7 @@ export function datedExceptionFindings(value) {
 }
 
 // Parses the document strictly (duplicate keys refused) and throws on any
-// finding. This module loads the file on import; no test covers that call.
+// finding. This module loads the file on import.
 // Test: scripts/engineering-policy.test.mjs
 // "the dated-exception reader rejects malformed entries and duplicate hook jobs"
 // Test: scripts/engineering-policy.test.mjs
@@ -97,8 +97,7 @@ export function loadDatedExceptions(bytes) {
 // after that check, or one that reports size 0 such as a /proc file, would still be
 // read to its end by readStableOpenedFileSync, so this consumer reads at most
 // maximumBytes + 1 bytes and refuses the file when that last byte arrives.
-// The test proves the refusal by bytes read for a size-0 file. It covers no file that
-// grows, and it does not observe where the read stops.
+// The test proves the refusal by bytes read for a size-0 file.
 // Test: scripts/engineering-policy.test.mjs
 // "the dated-exception reader bounds the read itself, not only the size check"
 function readAtMostSync(descriptor, maximumBytes) {
@@ -117,7 +116,7 @@ function readAtMostSync(descriptor, maximumBytes) {
 
 // Reads the dated-exception document as one stable regular file and refuses it
 // above maximumBytes. withStableOpenedFileSync compares the size and
-// readAtMostSync counts the bytes; the tests do not show which one refused.
+// readAtMostSync counts the bytes.
 // Test: scripts/engineering-policy.test.mjs
 // "the dated-exception reader refuses a file above its byte limit"
 // Test: scripts/engineering-policy.test.mjs

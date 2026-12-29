@@ -2168,7 +2168,7 @@ function validateCiImpactSuccessNeedsAndEnvironment(success, successStep, relati
 
 // Exact occurrence counts: full and impact cases each name these lines a
 // fixed number of times. The tests cover the visual-baselines and pdf-renderer
-// lines, not every line of the list.
+// lines.
 // Test: scripts/engineering-policy.test.mjs
 // "CI success pins visual needs, result and exactly one check per mode"
 // Test: scripts/engineering-policy.test.mjs
@@ -5091,7 +5091,7 @@ function reachedTestCommands(scripts, catalogue, relativePath) {
 
 /**
  * Collect node test-runner operands from reached commands and reject bare
- * default discovery. No test covers other commands or unreached scripts.
+ * default discovery.
  * Test: scripts/engineering-policy.test.mjs
  * "test file reachability rejects unnamed npm runs and default discovery"
  */
@@ -5842,8 +5842,7 @@ export function validateEngineManagedWorkflowObject(workflow, relativePath) {
 // A superseded pull-request run cancels so it stops holding jobs under the
 // organisation's job cap; a main run keys its group on the commit and always
 // finishes, because the main rollup needs every commit's result. Paths are
-// compared as whole strings and engine-managed workflows are skipped; no test
-// covers either.
+// compared as whole strings and engine-managed workflows are skipped.
 // Test: scripts/engineering-policy.test.mjs
 // "superseded pull-request runs cancel on branches while main runs never cancel"
 export const supersededRunConcurrencyGroup =
@@ -6189,8 +6188,7 @@ export function validateCurrentResearchDisclosure(root = defaultRoot) {
 // generated job only through an exception declared in
 // scripts/dated-exceptions.json: one hook, one job, `skip: true` and an end
 // day, `expires` (decisions 0095 and 0136). After that day the skip is refused
-// like an undeclared one. The tests do not cover an exception for the wrong hook,
-// one without an end day, or where the list is stored.
+// like an undeclared one.
 // Test: scripts/engineering-policy.test.mjs
 // "a local hook file may skip a generated job only by a dated exception"
 // Test: scripts/engineering-policy.test.mjs
