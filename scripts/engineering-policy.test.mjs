@@ -5547,8 +5547,8 @@ function zeroSizeFileBytes(file) {
   }
 }
 
-// /proc/version reports size 0 but holds its text, so only the bounded read itself can
-// refuse it: the reader stops one byte past the limit instead of reading to the end.
+// /proc/version reports size 0 but holds its text, so the size check passes and only
+// the count of the bytes read can refuse it. The test does not observe where the read stops.
 // Test: "the dated-exception reader bounds the read itself, not only the size check"
 test("the dated-exception reader bounds the read itself, not only the size check", (t) => {
   const zeroSize = "/proc/version";

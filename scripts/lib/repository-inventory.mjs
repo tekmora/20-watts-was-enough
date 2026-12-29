@@ -27,7 +27,7 @@ export function gitEnvironment(root) {
 }
 
 /**
- * Reject more than maxEntries NUL-delimited entries before allocating an inventory.
+ * Throw when output holds more than maxEntries NUL-delimited entries.
  * Test: "repository inventory accepts the entry limit and rejects one entry over it"
  */
 function assertEntryLimit(output, maxEntries) {

@@ -97,6 +97,7 @@ export function loadDatedExceptions(bytes) {
 // after that check, or one that reports size 0 such as a /proc file, would still be
 // read to its end by readStableOpenedFileSync, so this consumer reads at most
 // maximumBytes + 1 bytes and refuses the file when that last byte arrives.
+// The test proves the refusal by bytes read; it does not observe where the read stops.
 // Test: scripts/engineering-policy.test.mjs
 // "the dated-exception reader bounds the read itself, not only the size check"
 function readAtMostSync(descriptor, maximumBytes) {

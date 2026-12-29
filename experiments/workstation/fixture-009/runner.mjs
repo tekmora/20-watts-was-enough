@@ -761,9 +761,8 @@ export async function executeFixture009({
 
 // Splits ledger bytes into lines as text.split(/\r?\n/u).filter(Boolean)
 // would, one chunk at a time: a line may span chunks, a blank line is dropped
-// without being kept, a line whose bytes pass maximumLineBytes is refused
-// before it ends, and a line beyond maximumLines is refused before onLine
-// receives it.
+// without being kept, a line whose bytes pass maximumLineBytes is refused,
+// and so is a line beyond maximumLines.
 // A line feed byte never occurs inside a multi-byte UTF-8 sequence, so each
 // line is split from the bytes first and then decoded as strict UTF-8,
 // keeping a leading byte order mark so such a line fails to parse. The
@@ -835,7 +834,7 @@ export function fixture009LedgerLines(text) {
 // Streams the ledger: its hash and every line check run chunk by chunk, so
 // memory holds one chunk, one open line and the events kept, which the
 // splitter caps at maximumEvents. A file larger than maximumEvents lines of
-// the line bound is refused before any byte is read.
+// the line bound is refused by its size.
 // Test: "analysis refuses a ledger padded past its run's byte bound before reading it"
 async function readValidatedEvents(directory, maximumEvents) {
   const name = "raw-events.jsonl";

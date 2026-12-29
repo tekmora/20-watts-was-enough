@@ -1724,8 +1724,7 @@ async function openRunLedger(rawPath, checkpointPath, identity, track) {
 
 // prepareRunDirectory rejects an output redirected outside the repository. It
 // also throws when the output's existence does not match the resume request or
-// a run file is not a regular file. All this happens before execution writes
-// evidence.
+// a run file is not a regular file.
 // Test: "output creation refuses a repository junction redirected outside the repository"
 async function prepareRunDirectory(directory, resume) {
   await assertSafeOutputPath(directory);
