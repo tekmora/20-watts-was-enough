@@ -129,8 +129,8 @@ function parseOptions(argv) {
   return { action, options };
 }
 
-// O_NOFOLLOW refuses a symbolic link as the last component; O_NONBLOCK keeps a
-// FIFO from blocking the open, so the descriptor check below can refuse it.
+// O_NONBLOCK lets the open of a FIFO return, and the descriptor check below looks
+// for a regular file. O_NOFOLLOW makes the open of a symbolic link fail with ELOOP.
 const READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 const DIRECTORY_FLAGS = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 const ROOT_FLAGS = constants.O_RDONLY | constants.O_DIRECTORY;
@@ -141,9 +141,12 @@ const sameFile = (left, right) => left.dev === right.dev && left.ino === right.i
 
 // Node 26.13 has no openat-style call. On Linux a path through
 // /proc/self/fd/<fd>/ resolves inside the directory that descriptor holds,
-// whatever later happens to that directory's path, so every file operation
-// below names its file through a verified directory descriptor. Where
-// /proc/self/fd is absent, run and analysis are refused, never done by path.
+// whatever later happens to that directory's path. File operations below the
+// repository root use such names; the root itself is opened by path. Where
+// /proc/self/fd is absent, run and analysis are refused. The tests cover that
+// refusal, the ledger write and its removal.
+// Test: "run and analysis refuse by name where /proc/self/fd is absent"
+// Test: "a parent swapped to a link during the ledger write leaves no file outside the repository"
 const descriptorEntry = (handle, name) => `${DESCRIPTORS}/${handle.fd}/${name}`;
 const NO_DESCRIPTOR_BINDING = "Fixture 009 binds every file to a verified directory descriptor through "
   + "/proc/self/fd, which this platform lacks; every Fixture 009 command is refused.";
@@ -192,6 +195,8 @@ function directoryRefusal(error) {
 // by any other user is refused. A process of the same user can plant a
 // matching one; such a process can also edit this runner, so the runner does
 // not claim to stop it.
+// Test: "a fresh run directory must be empty, owned by this user and closed to others"
+// Test: "a fresh run directory replaced between its creation and its opening is refused"
 export function assertFreshDirectory(information, firstEntry, uid) {
   if (information.uid !== uid || (information.mode & 0o077) !== 0 || firstEntry !== null) {
     throw new Error("Fixture 009 refuses a run directory it did not create.");
@@ -253,9 +258,13 @@ async function assertFresh(bound) {
 // Opens component inside parent through parent's descriptor. With create, a
 // missing component is made there first; with fresh, it must not exist yet
 // and the directory opened must be the one this call made. Every binding goes
-// through here, so parent always passes the rename guard as the holder:
-// before anything is made in it, and again with its entry once that is open,
-// for the sticky case.
+// through here. The rename guard sees parent a second time with its opened
+// entry, for the sticky case. The first check comes before anything is made in
+// parent, so a run below a directory that other users can write, and that is
+// not sticky, is refused.
+// Test: "a fresh run directory replaced between its creation and its opening is refused"
+// Test: "the rename guard admits only holders no other user can write"
+// Test: "a run below a directory other users can write is refused before it writes"
 async function bindChild(parent, component, { create = false, fresh = false } = {}) {
   const uid = process.getuid();
   const holder = await parent.handle.stat();
@@ -307,7 +316,9 @@ export async function bindDirectory(target, { create = false, fresh = false } = 
 
 // Walks the path again and requires the directory bound at the start: a
 // directory renamed away keeps its descriptor, so this is where that is
-// refused. Every written file must still be the inode that was written.
+// refused. Every written file must still be the inode that was written; the
+// test covers one written file.
+// Test: "a bound output refuses a replaced file, a replaced directory, and a link"
 export async function assertBound(bound, written = []) {
   const changed = (cause) => new Error("Fixture 009 output path changed during the run.", { cause });
   let again;
@@ -496,6 +507,8 @@ async function writeSynced(handle, value) {
 // its link succeeds, so a refused step removes it even when the private name
 // cannot be removed. Returns the published inode, or null when an identical
 // file already stood there; that file is not this step's and is not recorded.
+// Test: "a JSON write that fails leaves no temporary file, and a retry publishes"
+// Test: "a run record whose private name cannot be removed goes with its refused run"
 export async function writeJsonStable(directory, name, value, written = []) {
   const temporary = descriptorEntry(directory.handle, `${name}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
   const handle = await open(temporary, "wx", 0o600);
@@ -613,7 +626,7 @@ async function writeLedger(directory, inputs, runId, written) {
   const chain = { sequence: 0, previousHash: null };
   const handle = await open(descriptorEntry(directory.handle, "raw-events.jsonl"), "wx", 0o600);
   try {
-    // Recorded before the first write, so a refused run can remove the ledger.
+    // Recorded before the first write, so removeWritten knows a partial ledger.
     const { dev, ino } = await handle.stat();
     const identity = Object.freeze({ dev, ino });
     written.push({ name: "raw-events.jsonl", identity });
@@ -660,11 +673,12 @@ function frozenRunIdentity(profile, inputs) {
 }
 
 // Removes the files a refused step created, through the directory's
-// descriptor and only while each name still holds the inode written, so a
-// directory moved out of the repository during the step keeps none of them
-// and a file planted under a written name is never removed. Every entry is
-// attempted, so one failed removal does not keep the others; the failures are
-// returned together. written holds at most the two files one step publishes.
+// descriptor, which still reaches a directory moved out of the repository
+// during the step. The inode is compared before the unlink. written holds
+// at most the two files one step publishes. Every entry is attempted, so one
+// failed removal does not keep the others; the failures are returned together.
+// The test sees an attempt for each file.
+// Test: "a refused run tries to remove every file it wrote and reports each failure"
 async function removeWritten(directory, written) {
   const failures = [];
   for (const { name, identity } of written) {
@@ -701,7 +715,9 @@ async function publishOrRemove(directory, publish, keep = async () => false) {
 
 // Writes the ledger and the run record into the bound run directory, then
 // requires the directory and both files to still be the ones written; a
-// refused run removes both.
+// refused run attempts to remove both.
+// Test: "a run record whose private name cannot be removed goes with its refused run"
+// Test: "a parent swapped to a link during the ledger write leaves no file outside the repository"
 function publishRun(directory, inputs, identity, executionReceipt) {
   return publishOrRemove(directory, async (written) => {
     const runId = fixture009RunId(identity);
@@ -749,12 +765,18 @@ export async function executeFixture009({
 
 // Splits ledger bytes into lines as text.split(/\r?\n/u).filter(Boolean)
 // would, one chunk at a time: a line may span chunks, a blank line is dropped
-// without being kept, a line whose bytes pass maximumLineBytes is refused
-// before it ends, and a line beyond maximumLines is refused before it is kept.
+// without being kept, a line whose bytes pass maximumLineBytes is refused,
+// and so is a line beyond maximumLines.
 // A line feed byte never occurs inside a multi-byte UTF-8 sequence, so each
 // line is split from the bytes first and then decoded as strict UTF-8,
 // keeping a leading byte order mark so such a line fails to parse. The
 // splitter copies what it keeps, so a caller may reuse its chunk buffer.
+// Test: "the ledger splitter gives the same lines whatever the chunk boundaries"
+// Test: "ledger lines split like split-and-filter, and a line beyond the event bound is refused"
+// Test: "the ledger splitter keeps a leading byte order mark in its line"
+// Test: "analysis refuses a ledger line that starts with a byte order mark"
+// Test: "analysis refuses a ledger line above its byte bound before parsing it"
+// Test: "smoke analyses and validates the run it published"
 export function createFixture009LineSplitter({ maximumLines, maximumLineBytes, onLine }) {
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   let parts = [];
@@ -817,7 +839,8 @@ export function fixture009LedgerLines(text) {
 // Streams the ledger: its hash and every line check run chunk by chunk, so
 // memory holds one chunk, one open line and the events kept, which the
 // splitter caps at maximumEvents. A file larger than maximumEvents lines of
-// the line bound is refused before any byte is read.
+// the line bound is refused by its size. The test covers that refusal.
+// Test: "analysis refuses a ledger padded past its run's byte bound before reading it"
 async function readValidatedEvents(directory, maximumEvents) {
   const name = "raw-events.jsonl";
   const maximumBytes = maximumEvents * (MAXIMUM_LEDGER_LINE_BYTES + 2);
@@ -840,7 +863,7 @@ async function readValidatedEvents(directory, maximumEvents) {
     const hash = createHash("sha256");
     const buffer = Buffer.alloc(LEDGER_CHUNK_BYTES);
     // Every read either adds a byte or ends the file, and a read past the size
-    // the file had when opened is refused, so the loop ends within size + 1 reads.
+    // the file had when opened throws, so the loop ends within size + 1 reads.
     let total = 0;
     while (total <= information.size) {
       const { bytesRead } = await handle.read(buffer, 0, buffer.length, total);
@@ -1044,9 +1067,9 @@ function computeChecks(metrics, thresholds) {
 }
 
 // The ledger may hold at most the events the run record's seeds and
-// configuration produce, so analysis keeps no more than that; a record too
-// damaged to name them bounds nothing and is refused before the ledger is
-// read. assertFrozenPopulation checks the seeds and the order afterwards.
+// configuration produce, so analysis keeps no more than that; for a record
+// too damaged to name them this throws, and the caller reads the ledger only
+// afterwards. assertFrozenPopulation checks the seeds and the order later.
 function ledgerEventBound(run) {
   if (!Array.isArray(run?.seeds)) {
     throw new Error("Fixture 009 run identity names an invalid seed list or arm list.");
@@ -1127,6 +1150,8 @@ async function publishSummary(run, summary) {
       // so a complete summary stays when only the private name's removal fails.
       // run.json is recorded as soon as it is linked, because a fresh run
       // directory has a single writer and its ledger goes with a refused run.
+      // The test covers the summary that stays.
+      // Test: "a summary whose private name cannot be removed stays for the analyses that accepted it"
       written.push({ name: "summary.json", identity: await writeJsonStable(analysis, "summary.json", summary) });
       await assertBound(analysis, written);
       await assertBound(run);
@@ -1135,6 +1160,8 @@ async function publishSummary(run, summary) {
     // still lead to the directories bound here: the summary lies inside the
     // repository, and another analysis of the same run may already have
     // accepted it. A move, or a walk that fails, removes it.
+    // Test: "a summary stays when a final check fails while both paths still hold"
+    // Test: "a run directory moved out of the repository while its summary is published keeps no summary there"
     () => stillBound(analysis, run),
   ));
 }
@@ -1183,6 +1210,7 @@ async function validateBound(run, executionIdentity) {
     // Descriptors keep reading a directory that moved, so both paths are
     // walked again after the last file check: a run directory moved during
     // validation is refused, as a fresh validation would refuse it.
+    // Test: "validation refuses a run directory moved after its files were checked"
     await assertBound(analysis);
     await assertBound(run);
     return Object.freeze({ valid: true, run_id: stored.run_id, decision: stored.decision });
@@ -1211,6 +1239,7 @@ export async function prepareFixture009(profile) {
 // Formats a failure for stderr. An AggregateError from a refused step lists
 // the refusal and then every removal failure, each with its code and path
 // when the error carries them, so the operator sees why a file stayed.
+// Test: "the CLI error text lists the refusal and every removal failure"
 export function formatFixture009Error(error) {
   const describe = (entry) => [
     entry?.stack ?? String(entry?.message ?? entry),

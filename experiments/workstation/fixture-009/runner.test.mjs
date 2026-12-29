@@ -74,7 +74,7 @@ async function readRows(output) {
 }
 
 // Writes rows as the ledger with a fresh hash chain and points run.json at
-// its new terminal record, so only the checks under test can refuse it.
+// its new terminal record, so the hash checks pass on the changed rows.
 async function writeRechained(output, rows) {
   let previousHash = null;
   const forged = rows.map((row) => {
@@ -507,7 +507,9 @@ function defaultOutsideBases() {
 }
 
 // True when directory resolves to the repository or a path inside it, so a
-// temporary directory configured inside the checkout never counts as outside.
+// temporary directory configured inside the checkout does not count as outside.
+// The test covers a path inside.
+// Test: "the outside directory comes only from a writable base outside the repository"
 function resolvesInsideRepository(directory) {
   return isInside(realpathSync(testRepository), realpathSync(directory));
 }

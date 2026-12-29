@@ -99,7 +99,7 @@ async function replaceDurable(file, body) {
     } finally {
       await handle.close();
     }
-    // Windows can transiently reject an atomic replacement while virus
+    // Windows can transiently fail an atomic replacement while virus
     // scanners or another reader still hold the old checkpoint.  Preserve the
     // temp file and retry only the two documented sharing violations; every
     // other error remains fail-closed.
@@ -170,6 +170,12 @@ export function remainingWorkUnits(units, completedKeys, keyOf) {
 /**
  * Opens an append-only scientific ledger. Resume authority is reconstructed
  * from the raw ledger; a checkpoint may lag but can never override raw facts.
+ * Test: experiments/workstation/fixture-019/checkpoint.test.mjs
+ * "resume derives authority from raw records and completes only remaining work"
+ * Test: experiments/workstation/fixture-019/runner.test.mjs
+ * "resume refreshes stale checkpoint when no units remain, refuses missing checkpoint, and leaves current checkpoint untouched"
+ * Test: experiments/workstation/fixture-026/rsd-t02-runner-ledger-semantics.test.mjs
+ * "resume rejects a validly rehashed checkpoint ahead of raw authority"
  */
 export async function openCheckpointLedger({
   artifact,

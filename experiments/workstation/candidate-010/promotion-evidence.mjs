@@ -777,7 +777,7 @@ export async function validatePromotionEvidence(evidence, paths) {
 
 /**
  * Offline gate for evidence already built and recomputed by the fixed fresh
- * promotion child. This never creates execution authority and cannot replace
+ * promotion child. It creates no execution authority and does not replace
  * buildPromotionEvidence/validatePromotionEvidence inside the live callback.
  */
 export async function validateDurablePromotionEvidence(evidence, launchReceipt, paths) {

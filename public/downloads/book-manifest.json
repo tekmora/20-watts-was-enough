@@ -5,7 +5,7 @@
   "source_ref": "main",
   "source_revision": null,
   "pdf": "public/downloads/20-watts-was-enough-full-concept-book.pdf",
-  "source_digest": "50a27790e9472d23115e57c9eea475cbadced73bfe49673b65014d5a942f6a67",
+  "source_digest": "863b74a80615ef5017840fadfd556f30a099e1520326bf24c24eba4cb29d9f4b",
   "source_files": [
     "app/book-content.ts",
     "app/components/book-edition.tsx",
