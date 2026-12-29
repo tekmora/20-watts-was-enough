@@ -14,6 +14,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { publication } from "../app/lib/publication.mjs";
+
 import {
   assertMarkdownProseUnwrapped,
   buildSpdxDocument,
@@ -211,10 +213,9 @@ test("release preparation binds versions, the locked graph, licence material, no
     await readFile(path.join(outputRoot, "release-notes.md"), "utf8"),
     /^- Initial research concept, wrapped as the CHANGELOG wraps it\.$/mu,
   );
-  assert.match(
-    await readFile(path.join(outputRoot, "release-notes.md"), "utf8"),
-    new RegExp(`https://github\\.com/cordanaLLM/20-watts-was-enough/releases/download/${tag}/${disclosureAssetName}`, "u"),
-  );
+  const releaseBase = `${publication.repository}/releases/download/${tag}`;
+  const notes = await readFile(path.join(outputRoot, "release-notes.md"), "utf8");
+  assert.ok(notes.includes(`](${releaseBase}/${disclosureAssetName})`));
 
   const assetsRoot = path.join(outputRoot, "assets");
   const checksums = await verifyReleaseChecksums(assetsRoot);
@@ -244,7 +245,7 @@ test("release preparation binds versions, the locked graph, licence material, no
   const sbom = JSON.parse(await readFile(path.join(assetsRoot, "sbom.spdx.json"), "utf8"));
   assert.equal(sbom.spdxVersion, "SPDX-2.3");
   assert.equal(sbom.creationInfo.created, "2026-08-05T00:00:00Z");
-  assert.match(sbom.documentNamespace, new RegExp(fixture.packageLockSha256, "u"));
+  assert.equal(sbom.documentNamespace, `${releaseBase}/sbom.${fixture.packageLockSha256}.spdx.json`);
   assert.deepEqual(sbom.packages.map(({ name }) => name), ["20-watts-was-enough", "example"]);
   assert(sbom.relationships.some(({ relationshipType }) => relationshipType === "DEPENDS_ON"));
 

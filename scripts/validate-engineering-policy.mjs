@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import { parseDocument } from "yaml";
 
+import { publication } from "../app/lib/publication.mjs";
 import { REQUIRED_NODE_VERSION } from "../experiments/workstation/lib/node-runtime-policy.mjs";
 import {
   engineFileExceptionFindings,
@@ -3046,6 +3047,15 @@ function diagnosticImmediatelyExits(source, diagnostic) {
 
 function releasePreflightIsFailClosed(preflight) {
   if (!stringIncludesAll(preflight, [
+    'signer_repository="$GITHUB_REPOSITORY"',
+    '"$GITHUB_REPOSITORY" == "tekmora/20-watts-was-enough" &&',
+    '"$RELEASE_TAG" == "v0.5.0-rc.2" &&',
+    '"$RELEASE_COMMIT" == "2dd3281081c6729059783578d069a851faca0077" &&',
+    '"${bundle_sha%% *}" == "df8ec7833d9bf9d7ca15f292154493a6495c5ab9a9adf8001ad8abc2f1f699c8"',
+    "signer_repository=cordanaLLM/20-watts-was-enough",
+    '--certificate-identity "https://github.com/${signer_repository}/.github/workflows/release-build.yml@refs/tags/${RELEASE_TAG}"',
+    '"signer_repository=$signer_repository"',
+    '"signer_repository=$GITHUB_REPOSITORY"',
     "release asset-inventory",
     "--phase source",
     "release verify-tag",
@@ -4450,8 +4460,8 @@ export function validateIssueConfig(config, relativePath = ".github/ISSUE_TEMPLA
   }
 
   const requiredUrls = new Set([
-    "https://github.com/cordanaLLM/20-watts-was-enough/security/advisories/new",
-    "https://github.com/cordanaLLM/20-watts-was-enough/blob/main/SUPPORT.md",
+    `${publication.repository}/security/advisories/new`,
+    `${publication.repository}/blob/main/SUPPORT.md`,
   ]);
   const seenUrls = new Set();
   for (const [index, link] of links.entries()) {
@@ -5666,7 +5676,8 @@ function validateReleaseSigningSteps(steps, relativePath, findings) {
   const verify = findStepByName(steps, "Verify the checksum signature and complete asset inventory");
   recordExpectation(findings, sign?.if === releaseMutationGuard
     && stringIncludesAll(sign?.run, ['if [[ ! -f "$bundle" ]]', 'cosign sign-blob --yes --timeout 3m --bundle "$bundle" build/release/assets/SHA256SUMS'])
-    && stringIncludesAll(verify?.run, ["cosign verify-blob", "SHA256SUMS.sigstore.json", "/.github/workflows/release-build.yml@refs/tags/${RELEASE_TAG}", "--certificate-oidc-issuer https://token.actions.githubusercontent.com", "--phase publication"])
+    && verify?.env?.SIGNER_REPOSITORY === "${{ steps.release-preflight.outputs.signer_repository }}"
+    && stringIncludesAll(verify?.run, ["cosign verify-blob", "SHA256SUMS.sigstore.json", '--certificate-identity "https://github.com/${SIGNER_REPOSITORY}/.github/workflows/release-build.yml@refs/tags/${RELEASE_TAG}"', "--certificate-oidc-issuer https://token.actions.githubusercontent.com", "--phase publication"])
     && verify?.if === undefined
     && steps.indexOf(sign) > steps.findIndex((step) => step.name === "Materialize the immutable OCI image authority")
     && steps.indexOf(verify) > steps.indexOf(sign)
@@ -6120,7 +6131,7 @@ function validateCitationAndOwnership(root, findings) {
   if (citation?.["cff-version"] !== "1.2.0") {
     findings.push("CITATION.cff: cff-version must be 1.2.0");
   }
-  if (citation?.["repository-code"] !== "https://github.com/cordanaLLM/20-watts-was-enough") {
+  if (citation?.["repository-code"] !== publication.repository) {
     findings.push("CITATION.cff: repository-code must name the canonical repository");
   }
 

@@ -1,7 +1,7 @@
 ---
 version: 1
 repository:
-  owner: cordanaLLM
+  owner: tekmora
   name: 20-watts-was-enough
   visibility: public
   # Copied from the forge on 2026-10-11, so the committed manifest names

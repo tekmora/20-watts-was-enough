@@ -4,10 +4,10 @@
 
 Do not disclose exploitable details, secrets, personal data, private datasets,
 or machine credentials in a public issue or discussion. Use GitHub's
-[private vulnerability reporting form](https://github.com/cordanaLLM/20-watts-was-enough/security/advisories/new).
+[private vulnerability reporting form](https://github.com/tekmora/20-watts-was-enough/security/advisories/new).
 
 Private vulnerability reporting was verified as enabled on
-`cordanaLLM/20-watts-was-enough` through the GitHub API on 2026-09-28. This
+`tekmora/20-watts-was-enough` through the GitHub API on 2026-12-28. This
 document and the link do not enable the setting by themselves. If the form is
 unavailable, do not publish the report; notify
 [`@lusoris`](https://github.com/lusoris) publicly only that the private channel

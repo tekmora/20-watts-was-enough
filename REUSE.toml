@@ -185,3 +185,10 @@ path = ["third_party/licenses/remark-math-MIT.txt"]
 precedence = "override"
 SPDX-FileCopyrightText = "2017 Junyoung Choi <fluke8259@gmail.com>"
 SPDX-License-Identifier = "MIT"
+
+# Plurano design-system artwork from tools/look/projects/20-watts-was-enough.py.
+[[annotations]]
+path = ["public/readme.png", "public/readme-phone.png"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Lusoris <lusoris@pm.me>"
+SPDX-License-Identifier = "EUPL-1.2"

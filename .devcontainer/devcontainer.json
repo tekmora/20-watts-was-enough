@@ -1,5 +1,5 @@
 {
-  "name": "cordanaLLM/20-watts-was-enough",
+  "name": "tekmora/20-watts-was-enough",
   "build": {
     "dockerfile": "Dockerfile.praetor",
     "context": "."
