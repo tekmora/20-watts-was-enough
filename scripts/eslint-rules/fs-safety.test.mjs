@@ -30,6 +30,8 @@ tester.run("temporary-cleanup", fsSafety.rules["temporary-cleanup"], {
     'function create(paths) { return open(paths.temp, "wx"); }',
     'function save(tmp) { try { open(tmp, "wx"); } finally { retry(() => unlink(tmp)); } }',
     'function keep(pendingPath) { return open(pendingPath, "wx"); }',
+    // A private method is not a file-system call.
+    'class Store { #open() {} save(tmp) { this.#open(tmp, "wx"); } }',
     `async function save(tmp) {
       const handle = await open(tmp, "wx");
       let renamed = false, failure;
@@ -47,6 +49,10 @@ tester.run("temporary-cleanup", fsSafety.rules["temporary-cleanup"], {
     }`,
   ],
   invalid: [
+    {
+      code: 'function save(tmp) { fs["openSync"](tmp, "wx"); }',
+      errors: [{ messageId: "cleanup", data: { path: "tmp" } }],
+    },
     {
       code: `async function publish(temporary, final) {
         const handle = await open(temporary, "wx", 0o600);
@@ -212,6 +218,7 @@ tester.run("explicit-symlink-type", fsSafety.rules["explicit-symlink-type"], {
     "function link(target, dest, ...rest) { return fs.symlink(target, dest, ...rest); }",
     "async function link(target, dest) { await createSymlink(target, dest); await fs.link(target, dest); }",
     "function link(api, method, target, dest) { return api[method](target, dest); }",
+    "function link(api, symlink, target, dest) { return api[symlink](target, dest); }",
     // Known limits.
     'import fs from "node:fs"; function link(done) { fs.symlink("a", "b", done); }',
     'import { symlink as s } from "node:fs/promises"; s("a", "b");',
@@ -240,6 +247,7 @@ tester.run("explicit-symlink-type", fsSafety.rules["explicit-symlink-type"], {
       "symlink(target, dest, function (error) { return error; });",
       "symlinkSync(target, dest, void 0);",
       'fs["symlink"](target, dest);',
+      'symlinkSync(target, dest, "directory", ...rest);',
     ].map((body) => ({ code: `async function link(target, dest) { ${body} }`, errors: [{ messageId: "type" }] })),
   ],
 });
