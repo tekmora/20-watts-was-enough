@@ -203,12 +203,16 @@ const checkThenUse = {
 
 const symlinkNames = new Set(["symlink", "symlinkSync"]);
 const symlinkTypes = new Set(["file", "dir", "junction"]);
-const inlineCallbacks = new Set(["ArrowFunctionExpression", "FunctionExpression"]);
+// These expressions never yield a link type (typeof yields a string, but none of the three types).
+const neverLinkTypes = new Set([
+  "ArrowFunctionExpression", "FunctionExpression", "ClassExpression",
+  "ObjectExpression", "ArrayExpression", "UnaryExpression", "UpdateExpression", "NewExpression",
+]);
 
 // A callback passed by name (fs.symlink(a, b, done)) looks like a type and passes;
 // a call under another name (import { symlink as s }) is not checked.
 function isValidSymlinkType(type) {
-  if (!type || inlineCallbacks.has(type.type) || type.operator === "void") return false;
+  if (!type || neverLinkTypes.has(type.type)) return false;
   if (type.type === "Identifier") return type.name !== "undefined";
   if (type.type === "Literal") return symlinkTypes.has(type.value);
   if (type.type === "TemplateLiteral" && type.expressions.length === 0) {
