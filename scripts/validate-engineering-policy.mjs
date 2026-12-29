@@ -5780,7 +5780,7 @@ function permissionsGrantWrite(permissions) {
 const compatibilityStepsDigest = "cc57f1c7a8d896f4e1684577f5a9115ddfb4f33c37e3aa9152521676b318ca52";
 const engineManagedStepDigests = Object.freeze({
   ".github/workflows/praetor-api.yml": compatibilityStepsDigest,
-  ".github/workflows/praetor-docs.yml": "c5adee44a5032d88b1c22e313bde4733c224299dadeb75081cd0283437fbae4a",
+  ".github/workflows/praetor-docs.yml": "d9aae1fd0e75038c9324d697699096f451eba00fcfea86952d5c9230d75ba7ee",
 });
 
 function engineManagedStepsDigest(steps) {
