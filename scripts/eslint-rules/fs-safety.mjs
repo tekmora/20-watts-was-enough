@@ -206,18 +206,41 @@ function isValidSymlinkType(type) {
   return true;
 }
 
-// The symlink of node:fs takes a callback last; the one of node:fs/promises and of fs.promises does not.
+function initialDefinition(sourceCode, node) {
+  if (node.type !== "Identifier") return undefined;
+  const variable = resolvedVariable(sourceCode, node);
+  if (variable?.defs.length !== 1) return undefined;
+  return variable.references.some((entry) => entry.isWrite() && !entry.init) ? undefined : variable.defs[0];
+}
+
+function isGlobalRequire(sourceCode, callee) {
+  return callee.type === "Identifier" && callee.name === "require" && !resolvedVariable(sourceCode, callee)?.defs.length;
+}
+
+function loadsCallbackModule(sourceCode, init) {
+  if (init?.type === "AwaitExpression") return init.argument.type === "ImportExpression" && callbackModules.has(init.argument.source.value);
+  return init?.type === "CallExpression" && init.arguments.length === 1
+    && isGlobalRequire(sourceCode, init.callee) && callbackModules.has(init.arguments[0].value);
+}
+
+function isVariableCallbackApi(sourceCode, callee, { name, node: { id, init } }) {
+  if (!loadsCallbackModule(sourceCode, init)) return false;
+  if (id === name) return true;
+  const property = callee.type === "Identifier" && id.type === "ObjectPattern"
+    && id.properties.find((entry) => entry.type === "Property" && entry.value === name);
+  return Boolean(property) && (!property.computed && property.key.type === "Identifier" ? property.key.name : property.key.value) === "symlink";
+}
+
+// A call bound to fs or node:fs through an unchanged import, require, or awaited import uses the callback API, not promises.
 function isCallbackApi(sourceCode, { callee }) {
-  const binding = callee.type === "Identifier" ? callee : callee.object;
-  if (binding.type !== "Identifier") return false;
-  const definition = resolvedVariable(sourceCode, binding)?.defs[0];
+  const definition = initialDefinition(sourceCode, callee.type === "Identifier" ? callee : callee.object);
+  if (definition?.type === "Variable") return isVariableCallbackApi(sourceCode, callee, definition);
   return definition?.type === "ImportBinding" && callbackModules.has(definition.parent.source.value)
     && definition.node.imported?.name !== "promises";
 }
 
 function isFunctionBinding(sourceCode, argument) {
-  if (argument.type !== "Identifier") return false;
-  const definition = resolvedVariable(sourceCode, argument)?.defs[0];
+  const definition = initialDefinition(sourceCode, argument);
   return definition?.type === "FunctionName" || inlineCallbacks.has(definition?.node.init?.type);
 }
 
