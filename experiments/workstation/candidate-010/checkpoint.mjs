@@ -121,6 +121,7 @@ function verifyCheckpoint(document) {
  * Opens an append-only scientific ledger and derives resume state from the raw
  * events, never from the checkpoint alone. A checkpoint may safely lag the
  * ledger when a process stops after append and before checkpoint replacement.
+ * The test covers the resume; no test covers that only new lines are written.
  * Test: "resume reproduces the uninterrupted scientific payload and hash chain"
  */
 export async function openCheckpointLedger({

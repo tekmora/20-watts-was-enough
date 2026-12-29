@@ -2167,7 +2167,8 @@ function validateCiImpactSuccessNeedsAndEnvironment(success, successStep, relati
 }
 
 // Exact occurrence counts: full and impact cases each name these lines a
-// fixed number of times, so a dropped or duplicated case is refused.
+// fixed number of times. The tests cover the visual-baselines and pdf-renderer
+// lines, not every line of the list.
 // Test: scripts/engineering-policy.test.mjs
 // "CI success pins visual needs, result and exactly one check per mode"
 // Test: scripts/engineering-policy.test.mjs
@@ -5089,8 +5090,8 @@ function reachedTestCommands(scripts, catalogue, relativePath) {
 }
 
 /**
- * Collect only node test-runner operands from reached commands and reject bare
- * default discovery; both passes are bounded by scripts and command lengths.
+ * Collect node test-runner operands from reached commands and reject bare
+ * default discovery. No test covers other commands or unreached scripts.
  * Test: scripts/engineering-policy.test.mjs
  * "test file reachability rejects unnamed npm runs and default discovery"
  */
@@ -5841,7 +5842,8 @@ export function validateEngineManagedWorkflowObject(workflow, relativePath) {
 // A superseded pull-request run cancels so it stops holding jobs under the
 // organisation's job cap; a main run keys its group on the commit and always
 // finishes, because the main rollup needs every commit's result. Paths are
-// matched exactly; engine-managed workflows keep their carve-out.
+// compared as whole strings and engine-managed workflows are skipped; no test
+// covers either.
 // Test: scripts/engineering-policy.test.mjs
 // "superseded pull-request runs cancel on branches while main runs never cancel"
 export const supersededRunConcurrencyGroup =
@@ -6187,7 +6189,8 @@ export function validateCurrentResearchDisclosure(root = defaultRoot) {
 // generated job only through an exception declared in
 // scripts/dated-exceptions.json: one hook, one job, `skip: true` and an end
 // day, `expires` (decisions 0095 and 0136). After that day the skip is refused
-// like an undeclared one.
+// like an undeclared one. The tests do not cover an exception for the wrong hook,
+// one without an end day, or where the list is stored.
 // Test: scripts/engineering-policy.test.mjs
 // "a local hook file may skip a generated job only by a dated exception"
 // Test: scripts/engineering-policy.test.mjs
@@ -6318,11 +6321,12 @@ function validateLocalHooks(root, today, findings) {
   }
 }
 
-// tsconfig.json may take a file out of the type check only through a dated
+// The exclude list of tsconfig.json may name a file only through a dated
 // entry of TYPE_CHECK_EXCEPTIONS: one path, its diagnostics, a reason and a
 // last day (decision 0095, point 10). After that day the exclude is refused
 // like an undeclared one. The include globs are pinned as well, because a
-// narrower glob would remove a file without naming it.
+// narrower glob would remove a file without naming it. compilerOptions is not
+// checked here.
 // Test: scripts/engineering-policy.test.mjs
 // "the type check leaves out a file only by a dated exception"
 // Test: scripts/engineering-policy.test.mjs

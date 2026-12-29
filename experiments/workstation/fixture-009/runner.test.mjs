@@ -507,7 +507,8 @@ function defaultOutsideBases() {
 }
 
 // True when directory resolves to the repository or a path inside it, so a
-// temporary directory configured inside the checkout never counts as outside.
+// temporary directory configured inside the checkout does not count as outside.
+// The test covers a path inside, not the repository itself or a link to it.
 // Test: "the outside directory comes only from a writable base outside the repository"
 function resolvesInsideRepository(directory) {
   return isInside(realpathSync(testRepository), realpathSync(directory));

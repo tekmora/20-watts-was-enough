@@ -525,8 +525,8 @@ function parseArguments(arguments_) {
       index += 1;
     }
     else if (argument === "--base-revision") {
-      // An empty value is kept so that the comparison refuses it by name.
-      // Test: "an empty, null or abbreviated base revision fails by name"
+      // A missing value becomes "", which readBaseRevisionBaseline refuses;
+      // undefined would compare with the checked-out baseline instead.
       baseRevision = arguments_[index + 1] ?? "";
       index += 1;
     }

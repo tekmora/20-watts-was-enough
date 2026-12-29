@@ -20,7 +20,7 @@ function waitFailure(label, chargedMs, wallMs, snapshot, cause) {
 }
 
 // The real-clock watchdog also bounds a probe that never returns. Injected
-// clocks advance in probe/sleep, allowing deterministic deadline tests.
+// clocks advance in probe/sleep and get no watchdog; the test covers the real clock.
 // Test: "a real probe that never settles is bounded by the watchdog"
 async function boundedProbe(probe, remainingMs, clock, expired) {
   if (clock !== systemClock) return probe();

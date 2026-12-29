@@ -192,7 +192,8 @@ async function attemptBlock(block, context, operations) {
 }
 
 // runBlock attempts to delete the VM of an admitted block after its cells. A
-// refused block start launches and deletes no VM.
+// refused block start launches and deletes no VM. The tests do not show that the
+// deletion comes after the cells, or that it follows a failed block.
 // Test: "VM block: fake success and teardown; no incus executed"
 // Test: "VM teardown refuses wrong identity and reports deletion failure"
 // Test: "VM block-start refusal: every planned cell saved with context, no launch or deletion"
