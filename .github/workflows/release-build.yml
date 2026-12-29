@@ -246,6 +246,7 @@ jobs:
           )"
           if [[ "$release_state_row" == "absent" ]]; then
             printf '%s\n' \
+              "signer_repository=$GITHUB_REPOSITORY" \
               "release_state=absent" \
               "release_id=" \
               "oci_manifest=absent" \
@@ -328,13 +329,22 @@ jobs:
             fi
           fi
 
+          signer_repository="$GITHUB_REPOSITORY"
           if [[ -n "${remote_by_name[SHA256SUMS.sigstore.json]+present}" ]]; then
             if [[ "$oci_manifest" != "present" || "$remote_checksum" != "present" ]]; then
               echo "::error::a persisted checksum signature requires the final checksum and OCI authority"
               exit 1
             fi
+            # Only the existing RC bundle predates the repository transfer.
+            bundle_sha="$(sha256sum "$existing_root/SHA256SUMS.sigstore.json")"
+            if [[ "$GITHUB_REPOSITORY" == "tekmora/20-watts-was-enough" &&
+                  "$RELEASE_TAG" == "v0.5.0-rc.2" &&
+                  "$RELEASE_COMMIT" == "2dd3281081c6729059783578d069a851faca0077" &&
+                  "${bundle_sha%% *}" == "df8ec7833d9bf9d7ca15f292154493a6495c5ab9a9adf8001ad8abc2f1f699c8" ]]; then
+              signer_repository=cordanaLLM/20-watts-was-enough
+            fi
             cosign verify-blob --timeout 3m --bundle "$existing_root/SHA256SUMS.sigstore.json" \
-              --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release-build.yml@refs/tags/${RELEASE_TAG}" \
+              --certificate-identity "https://github.com/${signer_repository}/.github/workflows/release-build.yml@refs/tags/${RELEASE_TAG}" \
               --certificate-oidc-issuer https://token.actions.githubusercontent.com \
               "$checksum_manifest"
             cp "$existing_root/SHA256SUMS.sigstore.json" build/release/assets/SHA256SUMS.sigstore.json
@@ -358,6 +368,7 @@ jobs:
               ;;
           esac
           printf '%s\n' \
+            "signer_repository=$signer_repository" \
             "release_state=${release_state}" \
             "release_id=${release_id}" \
             "oci_manifest=${oci_manifest}" \
@@ -1022,11 +1033,12 @@ jobs:
           fi
       - name: Verify the checksum signature and complete asset inventory
         env:
+          SIGNER_REPOSITORY: ${{ steps.release-preflight.outputs.signer_repository }}
           RELEASE_TAG: ${{ steps.release-ref.outputs.tag }}
         run: |
           set -euo pipefail
           cosign verify-blob --timeout 3m --bundle build/release/assets/SHA256SUMS.sigstore.json \
-            --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release-build.yml@refs/tags/${RELEASE_TAG}" \
+            --certificate-identity "https://github.com/${SIGNER_REPOSITORY}/.github/workflows/release-build.yml@refs/tags/${RELEASE_TAG}" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             build/release/assets/SHA256SUMS
           build/release-tools/20w release asset-inventory \

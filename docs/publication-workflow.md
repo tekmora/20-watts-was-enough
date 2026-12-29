@@ -357,6 +357,24 @@ Consumers use authenticated `gh release download` for draft assets, then
 `gh attestation verify --signer-workflow` naming `release-build.yml` with the
 repository, exact source commit and tag ref.
 
+### Verify a checksum bundle across the repository transfer
+
+Use the tag and checksum files from the same release. For new releases,
+set `signer=tekmora/20-watts-was-enough`. For the original `v0.5.0-rc.2`
+draft only, use `signer=cordanaLLM/20-watts-was-enough` after matching both
+the tag commit (`2dd3281081c6729059783578d069a851faca0077`) and the bundle
+SHA-256 (`df8ec7833d9bf9d7ca15f292154493a6495c5ab9a9adf8001ad8abc2f1f699c8`).
+The [release preflight](../.github/workflows/release-build.yml) checks both
+before reusing that signature. Never select a signer from the certificate
+being checked.
+
+```bash
+cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+  --certificate-identity "https://github.com/${signer:?}/.github/workflows/release-build.yml@refs/tags/${tag:?}" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  SHA256SUMS
+```
+
 The Go catalogue derives `experiment-release-plan.json` from the checked
 workstation manifests. Policy validation reads the same manifest projection
 and requires its image, platform, Dockerfile and build-context set to match the

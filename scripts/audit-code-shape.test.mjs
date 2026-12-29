@@ -336,13 +336,14 @@ test("a base revision whose baseline is stricter rejects the live tree", async (
   // A tracked finding can disappear when a component shrinks. Remove a rule
   // still measured in the live tree, outside the time-limited exceptions.
   const exempt = exceptedFindings(current, { exceptions: CODE_SHAPE_EXCEPTIONS });
-  const active = current.findings.find((item) => !exempt.some(({ finding }) => finding === item));
+  const excluded = new Set(exempt.map(({ finding }) => finding));
+  const [active, ...findings] = current.findings.filter((item) => !excluded.has(item));
   assert.ok(active, "expected a live finding outside the exceptions");
-  const stricter = { ...current, findings: current.findings.filter((item) => item !== active) };
+  const stricter = { ...current, findings };
   const [base] = baseRepository(t, [`${JSON.stringify(stricter, null, 2)}\n`]);
   await assert.rejects(
     () => runCodeShapeAudit({ current, baseRevision: base.revision, gitRoot: base.root }),
-    /code-shape regression\(s\):/,
+    { message: `code-shape regression(s):\n- ${active.path} · ${active.rule}: new group with ${active.count} finding(s), worst ${active.maxActual}` },
   );
 });
 
