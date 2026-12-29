@@ -227,12 +227,18 @@ function isVariableCallbackApi(sourceCode, callee, { name, node: { id, init } })
   if (!loadsCallbackModule(sourceCode, init)) return false;
   if (id === name) return true;
   const property = callee.type === "Identifier" && id.type === "ObjectPattern"
-    && id.properties.find((entry) => entry.type === "Property" && entry.value === name);
+    && id.properties.find((entry) => entry.type === "Property" && (entry.value.left ?? entry.value) === name);
   return Boolean(property) && (!property.computed && property.key.type === "Identifier" ? property.key.name : property.key.value) === "symlink";
+}
+
+function replacesSymlink({ identifier: { parent } }) {
+  return parent.type === "MemberExpression" && (parent.computed ? parent.property.value : parent.property.name) === "symlink"
+    && parent.parent.type === "AssignmentExpression" && parent.parent.left === parent;
 }
 
 // A call bound to fs or node:fs through an unchanged import, require, or awaited import uses the callback API, not promises.
 function isCallbackApi(sourceCode, { callee }) {
+  if (callee.object?.type === "Identifier" && resolvedVariable(sourceCode, callee.object)?.references.some(replacesSymlink)) return false;
   const definition = initialDefinition(sourceCode, callee.type === "Identifier" ? callee : callee.object);
   if (definition?.type === "Variable") return isVariableCallbackApi(sourceCode, callee, definition);
   return definition?.type === "ImportBinding" && callbackModules.has(definition.parent.source.value)

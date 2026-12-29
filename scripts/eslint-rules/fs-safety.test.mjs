@@ -241,6 +241,11 @@ tester.run("explicit-symlink-type", fsSafety.rules["explicit-symlink-type"], {
       ['const fs = require("node:fs")', 'fs.symlink("a", "b", type, done)'],
       ['const { symlink } = await import("node:fs")', 'symlink("a", "b", type, done)'],
     ].flatMap(([setup, call]) => ["", "return "].map((prefix) => `${setup}; function link(type, done) { ${prefix}${call}; }`)),
+    // Planted review finding: a replaced symlink member is no longer the callback API.
+    ...['const fs = require("node:fs")', 'import fs from "node:fs"'].flatMap((load) => [
+      `${load}; fs.symlink = fsp.symlink; function link(type) { return fs.symlink("a", "b", type); }`,
+      `${load}; fs["symlink"] = fsp.symlink; function link(type) { return fs.symlink("a", "b", type); }`,
+    ]),
   ],
   invalid: [
     {
@@ -279,6 +284,10 @@ tester.run("explicit-symlink-type", fsSafety.rules["explicit-symlink-type"], {
         [`const fs = ${load}`, "fs.symlink"],
         [`const { symlink } = ${load}`, "symlink"],
         [`const { symlink: symlink } = ${load}`, "symlink"],
+        // Planted review finding: a default value does not change where symlink comes from.
+        [`const { symlink = fallback } = ${load}`, "symlink"],
+        // Only a write to symlink of the same binding replaces it.
+        [`const fs = ${load}; fs.link = other; other.symlink = fs.symlink; { const fs = {}; fs.symlink = other; }`, "fs.symlink"],
       ]).flatMap(([load, callee]) => ["", "return "].map((prefix) => `${load}; function link(done) { ${prefix}${callee}("a", "b", done); }`)),
     ].map((code) => ({ code, errors: [{ messageId: "type" }] })),
   ],
