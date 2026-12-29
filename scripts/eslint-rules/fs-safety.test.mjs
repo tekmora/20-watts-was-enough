@@ -1,5 +1,6 @@
 import { describe, it } from "node:test";
 import { RuleTester } from "eslint";
+import tseslint from "typescript-eslint";
 
 import fsSafety from "./fs-safety.mjs";
 
@@ -9,6 +10,7 @@ class NodeRuleTester extends RuleTester {
 }
 
 const tester = new NodeRuleTester();
+const tsTester = new NodeRuleTester({ languageOptions: { parser: tseslint.parser } });
 
 tester.run("temporary-cleanup", fsSafety.rules["temporary-cleanup"], {
   valid: [
@@ -166,6 +168,8 @@ tester.run("check-then-use", fsSafety.rules["check-then-use"], {
       "stat(file); for (const part of parts) appendFile(file, part);",
       "while (more()) { if (ready) stat(file); else readFile(file); }",
       "try { start(); stat(file); return finish(); } catch { unlink(file); }",
+      // A quoted member name calls the same function.
+      'fs["statSync"](file); fs["readFileSync"](file);',
     ].map((body) => ({ code: `async function change(file) { ${body} }`, errors: [{ messageId: "race" }] })),
     ...["rmSync", "unlinkSync", "chmodSync", "renameSync", "copyFileSync", "appendFileSync"].map((name) => ({
       code: `function change(file) { if (existsSync(file)) fs.${name}(file, value); }`,
@@ -245,7 +249,33 @@ tester.run("explicit-symlink-type", fsSafety.rules["explicit-symlink-type"], {
     ...['const fs = require("node:fs")', 'import fs from "node:fs"'].flatMap((load) => [
       `${load}; fs.symlink = fsp.symlink; function link(type) { return fs.symlink("a", "b", type); }`,
       `${load}; fs["symlink"] = fsp.symlink; function link(type) { return fs.symlink("a", "b", type); }`,
+      `${load}; fs.symlink &&= fsp.symlink; function link(type) { return fs.symlink("a", "b", type); }`,
+      `${load}; [fs.symlink] = [fsp.symlink]; function link(type) { return fs.symlink("a", "b", type); }`,
+      `${load}; [fs.symlink = fallback] = [fsp.symlink]; function link(type) { return fs.symlink("a", "b", type); }`,
+      `${load}; [...fs.symlink] = [fsp.symlink]; function link(type) { return fs.symlink("a", "b", type); }`,
+      `${load}; ({ a: fs.symlink } = { a: fsp.symlink }); function link(type) { return fs.symlink("a", "b", type); }`,
+      `${load}; for (fs.symlink of [fsp.symlink]) {} function link(type) { return fs.symlink("a", "b", type); }`,
+      `${load}; for (fs.symlink in handlers) {} function link(type) { return fs.symlink("a", "b", type); }`,
     ]),
+    'const { default: fs } = await import("node:fs"); fs.symlink = fsp.symlink; function link(type) { return fs.symlink("a", "b", type); }',
+    'const { default: fs } = await import("node:fs"); function link(type, done) { fs.symlink("a", "b", type, done); }',
+    'const { default: fs } = await import("node:fs"); function link(type) { return fs.promises.symlink("a", "b", type); }',
+    'const { default: { promises: fs } } = await import("node:fs"); function link(type) { return fs.symlink("a", "b", type); }',
+    'import { "promises" as fs } from "node:fs"; fs.symlink("a", "b", "file");',
+    'import { "promises" as fs } from "node:fs"; function link(type) { return fs.symlink("a", "b", type); }',
+    'import { symlinkSync as symlink } from "node:fs"; function link(type) { symlink("a", "b", type); }',
+    'import { link as symlink } from "node:fs"; symlink("a", "b");',
+    'const { link: symlink } = require("node:fs"); symlink("a", "b");',
+    'const { symlink: s = fallback } = require("node:fs"); function link(type, done) { s("a", "b", type, done); }',
+    'const { promises: { symlink: s = fallback } } = require("node:fs"); function link(type) { return s("a", "b", type); }',
+    'const [symlink] = require("node:fs"); function link(type) { symlink("a", "b", type); }',
+    'const { readFile, ...fs } = require("node:fs"); function link(type) { fs.symlink("a", "b", type); }',
+    'const { [key]: symlink } = require("node:fs"); function link(type) { symlink("a", "b", type); }',
+    'function link(type) { return require("node:fs").promises.symlink("a", "b", type); }',
+    'async function link(type) { return (await import("node:fs")).promises.symlink("a", "b", type); }',
+    'async function link(type) { return (await import("node:fs")).default.promises.symlink("a", "b", type); }',
+    'function link(type) { const a = b, b = a; return a.symlink("a", "b", type); }',
+    'function link(type) { const symlink = symlink; return symlink("a", "b", type); }',
   ],
   invalid: [
     {
@@ -286,9 +316,42 @@ tester.run("explicit-symlink-type", fsSafety.rules["explicit-symlink-type"], {
         [`const { symlink: symlink } = ${load}`, "symlink"],
         // Planted review finding: a default value does not change where symlink comes from.
         [`const { symlink = fallback } = ${load}`, "symlink"],
+        [`const { symlink: s = fallback } = ${load}`, "s"],
         // Only a write to symlink of the same binding replaces it.
         [`const fs = ${load}; fs.link = other; other.symlink = fs.symlink; { const fs = {}; fs.symlink = other; }`, "fs.symlink"],
+        [`const fs = ${load}; fs.symlink ??= fsp.symlink`, "fs.symlink"],
+        [`const fs = ${load}; fs.symlink ||= fsp.symlink`, "fs.symlink"],
+        [`const fs = ${load}; const list = [fs.symlink]; [other = fs.symlink] = list; ({ [fs.symlink]: other } = map); for (const fn of fs.symlink) {}`, "fs.symlink"],
       ]).flatMap(([load, callee]) => ["", "return "].map((prefix) => `${load}; function link(done) { ${prefix}${callee}("a", "b", done); }`)),
+      'const { default: fs } = await import("node:fs"); function link(done) { fs.symlink("a", "b", done); }',
+      'const { "default": fs } = await import("node:fs"); function link(done) { return fs.symlink("a", "b", done); }',
+      'const { default: { symlink } } = await import("node:fs"); function link(done) { symlink("a", "b", done); }',
+      'const { default: { symlink: s = fallback } = fallbackFs } = await import("node:fs"); function link(done) { s("a", "b", done); }',
+      'import fs from "node:fs"; fs.symlink ??= fsp.symlink; function link(done) { fs.symlink("a", "b", done); }',
+      'import fs from "node:fs"; fs.symlink ||= fsp.symlink; function link(done) { fs.symlink("a", "b", done); }',
+      'import { "symlink" as link } from "node:fs"; function run(done) { link("a", "b", done); }',
+      'import { "default" as fs } from "node:fs"; function run(done) { fs.symlink("a", "b", done); }',
+      'import { "promises" as fs } from "node:fs"; fs.symlink("a", "b");',
+      'import { symlinkSync as symlink } from "node:fs"; symlink("a", "b");',
+      'import { symlink as symlinkSync } from "node:fs"; function link(done) { symlinkSync("a", "b", done); }',
+      'function link(done) { require("node:fs").symlink("a", "b", done); }',
+      'async function link(done) { (await import("node:fs")).default.symlink("a", "b", done); }',
+      'async function link(done) { (await import("node:fs")).symlink("a", "b", done); }',
     ].map((code) => ({ code, errors: [{ messageId: "type" }] })),
+  ],
+});
+
+tsTester.run("explicit-symlink-type (TypeScript)", fsSafety.rules["explicit-symlink-type"], {
+  valid: [
+    'import fs = require("node:fs"); function link(type: "file", done: () => void) { fs.symlink("a", "b", type, done); }',
+    'import fs = require("node:fs"); function link(type: "file") { return fs.promises.symlink("a", "b", type); }',
+    'import fsp = require("node:fs/promises"); function link(type: "file") { return fsp.symlink("a", "b", type); }',
+    'import fs = Namespace.fs; function link(type: "file") { return fs.symlink("a", "b", type); }',
+  ],
+  invalid: [
+    {
+      code: 'import fs = require("node:fs"); function link(done: () => void) { fs.symlink("a", "b", done); }',
+      errors: [{ messageId: "type" }],
+    },
   ],
 });
