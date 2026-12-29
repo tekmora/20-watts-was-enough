@@ -980,7 +980,7 @@ test("analysis refuses a run record that is a symbolic link, even to identical b
   const copy = path.join(outside, "run.json");
   await writeFile(copy, await readFile(runPath));
   await unlink(runPath);
-  await symlink(copy, runPath);
+  await symlink(copy, runPath, "file");
   await assert.rejects(() => analyzeFixture009(fixture.output), /refuses non-regular file run\.json/);
 });
 

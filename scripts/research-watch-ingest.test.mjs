@@ -946,7 +946,7 @@ test("CLI fails visibly after publication when the watermark cannot be advanced"
       const target = path.join(options.root, "retained-watermark");
       await writeFile(target, `${watermark}\n`);
       options.fetchImpl = transport({ "/search/issues": async () => {
-        if (failure === "symlink") await symlink(target, watermarkPath);
+        if (failure === "symlink") await symlink(target, watermarkPath, "file");
         else await mkdir(watermarkPath);
         return searchResponse([issue()]);
       } });
@@ -1034,7 +1034,7 @@ test("CLI rejects private path escapes, symlinks, malformed records and leaks wi
   await assert.rejects(runCli(options), /Private origin leak/u);
   assert.equal(await readFile(publicPath, "utf8"), before);
   assert.equal(await readFile(privatePath, "utf8"), privateBefore);
-  await symlink(path.join(options.root, "research"), path.join(options.root, ".workingdir/escape"));
+  await symlink(path.join(options.root, "research"), path.join(options.root, ".workingdir/escape"), "junction");
   await assert.rejects(runCli({ ...options, args: ["--private-out", ".workingdir/escape/secret.json"] }), /Unsafe ingest output/u);
 });
 

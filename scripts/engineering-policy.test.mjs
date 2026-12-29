@@ -5641,6 +5641,7 @@ test("engine-file exception lists are well formed and fail closed when they are 
   assert.deepEqual(engineFileExceptionFindings(TYPE_CHECK_EXCEPTIONS, "diagnostics"), []);
   assert.deepEqual(LINT_EXCEPTIONS.map(({ path: file, expires, rules }) => [file, expires, rules]), [
     ["tools/figures/build.mjs", engineFileLastDay, ["fs-safety/check-then-use"]],
+    ["tools/markdownlint/verify.mjs", engineFileLastDay, ["fs-safety/explicit-symlink-type"]],
   ]);
   const base = lintFixture;
   const label = "engine-file exception 0";

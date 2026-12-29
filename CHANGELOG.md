@@ -7,6 +7,13 @@ the exact diff; this file records why the project changed.
 
 ### Added
 
+- Lint symbolic links for an explicit type with
+  `fs-safety/explicit-symlink-type`. Without a type, Node guesses on
+  Windows from the target whether to link a file or a directory. The 27 calls
+  without a type in this repository's own files now pass `"file"`, `"dir"` or
+  `"junction"`. Four calls remain in `tools/markdownlint/verify.mjs`, which the
+  Praetor engine writes; a lint exception covers them until 2027-01-09.
+
 - Run every required check on merge groups, so `main` can use a merge queue.
   `ci.yml` and `codeql.yml` check the merge-group commit; `pr-title.yml` and
   `labeler.yml` report that the pull request decided their check.

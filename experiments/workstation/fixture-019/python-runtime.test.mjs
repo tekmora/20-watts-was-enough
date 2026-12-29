@@ -472,12 +472,13 @@ test("a cached venv is refused when venvDir or cache root is a symbolic link to 
     await symlink(
       path.join(targetRoot, "fixture-019-python", cachedVenvName(lock)),
       path.join(cacheRoot, cachedVenvName(lock)),
+      "junction",
     );
     assert.equal(fixture019PythonCommand({ XDG_CACHE_HOME: xdgDir, PATH: pathDir }), "python");
 
     const xdgLinkRoot = path.join(root, "xdg-link-root");
     await mkdir(xdgLinkRoot, { recursive: true });
-    await symlink(path.join(targetRoot, "fixture-019-python"), path.join(xdgLinkRoot, "fixture-019-python"));
+    await symlink(path.join(targetRoot, "fixture-019-python"), path.join(xdgLinkRoot, "fixture-019-python"), "junction");
     assert.equal(fixture019PythonCommand({ XDG_CACHE_HOME: xdgLinkRoot, PATH: pathDir }), "python");
   });
 });

@@ -62,7 +62,7 @@ test("repository inventory retains a dangling tracked symlink", { skip: process.
   const root = mkdtempSync(path.join(tmpdir(), "20w-inventory-symlink-"));
   try {
     git(root, ["init", "-q"]);
-    symlinkSync("missing.md", path.join(root, "dangling.md"));
+    symlinkSync("missing.md", path.join(root, "dangling.md"), "file");
     git(root, ["add", "dangling.md"]);
     assert.deepEqual(listRepositoryFiles(root), ["dangling.md"]);
   } finally {
