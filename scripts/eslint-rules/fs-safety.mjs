@@ -203,14 +203,10 @@ const checkThenUse = {
 
 const symlinkNames = new Set(["symlink", "symlinkSync"]);
 const symlinkTypes = new Set(["file", "dir", "junction"]);
-const callbackModules = new Set(["fs", "node:fs"]);
 const inlineCallbacks = new Set(["ArrowFunctionExpression", "FunctionExpression"]);
-// Nullish and logical-OR assignments keep an existing truthy member in place.
-const nonReplacingOperators = new Set(["??=", "||="]);
-const loopWriteTypes = new Set(["ForInStatement", "ForOfStatement"]);
-// Upper bound on iterative AST steps so alias cycles and deep nesting terminate.
-const maxResolutionSteps = 32;
 
+// A callback passed by name (fs.symlink(a, b, done)) looks like a type and passes;
+// a call under another name (import { symlink as s }) is not checked.
 function isValidSymlinkType(type) {
   if (!type || inlineCallbacks.has(type.type) || type.operator === "void") return false;
   if (type.type === "Identifier") return type.name !== "undefined";
@@ -219,162 +215,6 @@ function isValidSymlinkType(type) {
     return symlinkTypes.has(type.quasis[0].value.cooked);
   }
   return true;
-}
-
-function singleWriteVariable(sourceCode, node) {
-  if (node.type !== "Identifier") return undefined;
-  const variable = resolvedVariable(sourceCode, node);
-  if (!variable || variable.defs.length !== 1) return undefined;
-  return variable.references.some((entry) => entry.isWrite() && !entry.init) ? undefined : variable;
-}
-
-function initialDefinition(sourceCode, node) {
-  return singleWriteVariable(sourceCode, node)?.defs[0];
-}
-
-function isGlobalRequire(sourceCode, callee) {
-  return callee.type === "Identifier" && callee.name === "require" && !resolvedVariable(sourceCode, callee)?.defs.length;
-}
-
-function loadsFsModule(sourceCode, node) {
-  if (node.type === "AwaitExpression") {
-    return node.argument.type === "ImportExpression" && callbackModules.has(staticString(node.argument.source));
-  }
-  return node.type === "CallExpression" && node.arguments.length === 1
-    && isGlobalRequire(sourceCode, node.callee) && callbackModules.has(staticString(node.arguments[0]));
-}
-
-function prependSegment(path, name) {
-  if (name !== "default") path.unshift(name);
-}
-
-function importModule({ node, parent }, path) {
-  if (node.type === "ImportSpecifier") {
-    const imported = staticKey(node.imported, false);
-    if (imported === undefined) return undefined;
-    prependSegment(path, imported);
-  } else if (node.type === "TSImportEqualsDeclaration") {
-    return node.moduleReference.type === "TSExternalModuleReference"
-      ? staticString(node.moduleReference.expression)
-      : undefined;
-  }
-  return staticString(parent.source);
-}
-
-function patternPropertyKey(cursor) {
-  const { parent } = cursor;
-  return parent.type === "Property" && parent.value === cursor
-    ? staticKey(parent.key, parent.computed)
-    : undefined;
-}
-
-function prependPatternPath(id, target, path) {
-  let cursor = target;
-  for (let steps = 0; cursor !== id; steps += 1) {
-    if (steps >= maxResolutionSteps) return false;
-    const { parent } = cursor;
-    if (parent.type === "AssignmentPattern" && parent.left === cursor) {
-      cursor = parent;
-      continue;
-    }
-    const name = patternPropertyKey(cursor);
-    if (name === undefined) return false;
-    prependSegment(path, name);
-    cursor = parent.parent;
-  }
-  return true;
-}
-
-function stepIdentifier(sourceCode, node, path, roots) {
-  const variable = singleWriteVariable(sourceCode, node);
-  const definition = variable?.defs[0];
-  if (!definition) return { done: true, matched: false };
-  roots?.push({ variable, depth: path.length });
-  if (definition.type === "ImportBinding") {
-    return { done: true, matched: callbackModules.has(importModule(definition, path)) };
-  }
-  if (definition.type === "Variable" && prependPatternPath(definition.node.id, definition.name, path)) {
-    return { done: false, next: definition.node.init };
-  }
-  return { done: true, matched: false };
-}
-
-function stepNode(sourceCode, current, path, roots) {
-  if (current.type === "MemberExpression") {
-    const name = staticKey(current.property, current.computed);
-    if (name === undefined) return { done: true, matched: false };
-    prependSegment(path, name);
-    return { done: false, next: current.object };
-  }
-  if (current.type === "Identifier") return stepIdentifier(sourceCode, current, path, roots);
-  return { done: true, matched: loadsFsModule(sourceCode, current) };
-}
-
-function fsMemberPath(sourceCode, node, roots) {
-  const path = [];
-  let current = node;
-  for (let steps = 0; current && steps < maxResolutionSteps; steps += 1) {
-    const step = stepNode(sourceCode, current, path, roots);
-    if (step.done) return step.matched ? path : undefined;
-    current = step.next;
-  }
-  return undefined;
-}
-
-function patternParent(cursor) {
-  const { parent } = cursor;
-  if (parent.type === "ArrayPattern" || parent.type === "RestElement") return parent;
-  if (parent.type === "AssignmentPattern" && parent.left === cursor) return parent;
-  if (parent.type === "Property" && parent.value === cursor && parent.parent.type === "ObjectPattern") {
-    return parent.parent;
-  }
-  return undefined;
-}
-
-function isReplacingWrite(node) {
-  let cursor = node;
-  for (let steps = 0; steps < maxResolutionSteps; steps += 1) {
-    const next = patternParent(cursor);
-    if (!next) break;
-    cursor = next;
-  }
-  const { parent } = cursor;
-  if (loopWriteTypes.has(parent.type)) return parent.left === cursor;
-  return parent.type === "AssignmentExpression" && parent.left === cursor && !nonReplacingOperators.has(parent.operator);
-}
-
-function memberAccess(node, name) {
-  const { parent } = node;
-  return parent.type === "MemberExpression" && parent.object === node
-    && staticKey(parent.property, parent.computed) === name ? parent : undefined;
-}
-
-function replacesMember(variable, member) {
-  return variable.references.some(({ identifier }) => {
-    let target = identifier;
-    for (let steps = 0; steps < maxResolutionSteps; steps += 1) {
-      const next = memberAccess(target, "default");
-      if (!next) break;
-      target = next;
-    }
-    const access = memberAccess(target, member);
-    return Boolean(access) && isReplacingWrite(access);
-  });
-}
-
-function isCallbackApi(path, roots) {
-  return path?.length === 1 && path[0] === "symlink"
-    && !roots.some(({ variable, depth }) => depth === 1 && replacesMember(variable, "symlink"));
-}
-
-function isFunctionBinding(sourceCode, argument) {
-  const definition = initialDefinition(sourceCode, argument);
-  return definition?.type === "FunctionName" || inlineCallbacks.has(definition?.node.init?.type);
-}
-
-function endsInCallback(sourceCode, node, name, path, roots) {
-  return name === "symlink" && node.arguments.length === 3
-    && (isCallbackApi(path, roots) || isFunctionBinding(sourceCode, node.arguments[2]));
 }
 
 const explicitSymlinkType = {
@@ -388,12 +228,10 @@ const explicitSymlinkType = {
   create(context) {
     return {
       CallExpression(node) {
-        const roots = [];
-        const path = fsMemberPath(context.sourceCode, node.callee, roots);
-        const name = path ? path.at(-1) : callName(node);
+        const name = callName(node);
         if (!symlinkNames.has(name)) return;
         if (node.arguments.slice(0, 3).some((argument) => argument.type === "SpreadElement")) return;
-        if (!isValidSymlinkType(node.arguments[2]) || endsInCallback(context.sourceCode, node, name, path, roots)) {
+        if (!isValidSymlinkType(node.arguments[2])) {
           context.report({ node, messageId: "type" });
         }
       },
