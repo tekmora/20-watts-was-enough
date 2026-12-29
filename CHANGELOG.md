@@ -838,6 +838,11 @@ the exact diff; this file records why the project changed.
 
 ### Fixed
 
+- Correct code comments that promised more than a test shows. A comment
+  names the tests that check it; its other sentences describe the code.
+  The Fixture 026 digests move because they cover the comments of the
+  checkpoint library. No code behaviour changes.
+
 - The Pages development server no longer warms up files that Tailwind only
   scans. It loaded about 2,200 repository files, tests included, as browser
   modules before it reported ready. One gate run stopped in that warm-up with

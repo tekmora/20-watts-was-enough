@@ -296,7 +296,7 @@ async function directoryFrame(directory, prefix, walk) {
 }
 
 // Resume the parent only after its child. Yield before descent so the caller
-// can reject a link or check the resolved directory before we read it.
+// can throw on a link or check the resolved directory before we read it.
 async function* capsuleEntries(root, sorted = false) {
   const walk = { root, sorted, remaining: MAXIMUM_CAPSULE_ENTRIES - 1 };
   const stack = [await directoryFrame(root, "", walk)];

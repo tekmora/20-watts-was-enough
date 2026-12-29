@@ -58,6 +58,8 @@ const baseRuntimeExpression = "import json, platform; print(json.dumps({'python_
 
 // assertFixture019Runtime refuses a worker environment record that does not match the lock,
 // naming the interpreter, what it reported and what the lock pins.
+// Test: experiments/workstation/fixture-019/python-runtime.test.mjs
+// "a runtime matching the lock passes and every mismatched field is refused"
 export function assertFixture019Runtime(actual, lock, command) {
   if (
     actual?.python_implementation === lock.python_implementation
@@ -115,8 +117,8 @@ export function parsePythonEnvironmentLock(text) {
   return lock;
 }
 
-// cachedVenvDir names the venv after both locked versions, so worktrees that pin different
-// versions never replace each other's venv in a shared cache.
+// cachedVenvDir names the venv after both locked versions, which gives worktrees that pin
+// different versions separate venvs in a shared cache.
 function cachedVenvDir(cacheRoot, lock) {
   return path.join(cacheRoot, `venv-${lock.python_version}-numpy-${lock.packages.numpy}`);
 }
@@ -189,7 +191,7 @@ function isOwnedDirectory(target) {
 }
 
 // probeCachedVenv returns the probeLockedRuntime outcome of venvBin, or "mismatch" when
-// isOwned refuses cacheRoot or venvDir.
+// isOwned returns false for cacheRoot or venvDir.
 function probeCachedVenv(cacheRoot, venvDir, venvBin, lock, environment, isOwned = isOwnedDirectory) {
   if (!isOwned(cacheRoot) || !isOwned(venvDir)) return "mismatch";
   return probeLockedRuntime(venvBin, lock, environment);
@@ -206,9 +208,17 @@ function versionedPythonName(version) {
 // choice cannot depend on the working directory); (2) a valid user-owned cached venv at
 // <XDG_CACHE_HOME or ~/.cache>/fixture-019-python/venv-<version>-numpy-<version>/bin/python
 // accepted by the worker runtime probe; (3) python{major}.{minor} on environment.PATH when accepted by the
-// worker runtime probe; or (4) bare `python` as last resort. Never provisions a venv; call
-// provisionFixture019Python for that. Callers still check the runtime against
+// worker runtime probe; or (4) bare `python` as last resort. It does not
+// provision a venv; provisionFixture019Python does. Callers still check the runtime against
 // python-environment.lock.json.
+// Test: experiments/workstation/fixture-019/python-runtime.test.mjs
+// "a relative interpreter path is refused with the variable name"
+// Test: experiments/workstation/fixture-019/python-runtime.test.mjs
+// "an absolute interpreter path is used as given"
+// Test: experiments/workstation/fixture-019/python-runtime.test.mjs
+// "unset or empty interpreter override resolves cached venv, matching PATH python, then bare python"
+// Test: experiments/workstation/fixture-019/python-runtime.test.mjs
+// "a cached venv is refused when venvDir or cache root is a symbolic link to a matching venv"
 export function fixture019PythonCommand(environment = process.env) {
   const configured = configuredFixture019Python(environment);
   if (configured !== null) return configured;
@@ -327,8 +337,8 @@ function entryIdentity(target) {
 }
 
 // acquirePublicationLock creates lockDir, which only one process can do, and returns its
-// identity. It waits up to timeoutMs while another process holds the lock and never removes a
-// lock it did not create. A lock whose identity cannot be read could not be released later, so
+// identity. It waits up to timeoutMs while another process holds the lock and leaves that
+// process's lock in place. A lock whose identity cannot be read could not be released later, so
 // that case throws before anything is published.
 function acquirePublicationLock(lockDir, timeoutMs) {
   const deadline = performance.now() + timeoutMs;
@@ -396,8 +406,11 @@ function publishUnlessUsable(staging, venvDir, identityBefore, lockTimeoutMs, pr
   }
 }
 
-// assertProvisionTimeout rejects non-integer or non-positive millisecond bounds before any
-// provisioning probe or child process starts.
+// assertProvisionTimeout rejects non-integer or non-positive millisecond bounds.
+// provisionFixture019Python calls it first; the test sees that no cache directory
+// is made.
+// Test: experiments/workstation/fixture-019/python-runtime.test.mjs
+// "provisionFixture019Python rejects non-positive or non-integer timeout bounds before any subprocess"
 function assertProvisionTimeout(name, value) {
   if (!Number.isSafeInteger(value) || value <= 0) {
     throw new Error(`${name} must be a positive integer, got ${String(value)}.`);
@@ -411,7 +424,7 @@ function isKillablePid(pid) {
 // killProvisionProcessGroup sends SIGKILL to a POSIX child's process group,
 // ignoring ESRCH when the group already exited.
 export function killProvisionProcessGroup(pid) {
-  // POSIX kill(-1) signals every user process; a spawned child pid is always above 1.
+  // POSIX kill(-1) signals every user process; a spawned child's pid is above 1.
   if (process.platform === "win32" || !isKillablePid(pid)) return;
   try {
     process.kill(-pid, "SIGKILL");
@@ -1679,9 +1692,11 @@ async function isNonemptyRawWithoutCheckpoint(rawPath, checkpointPath) {
   }
 }
 
-// openRunLedger opens the checkpoint ledger bound to the supplied run identity and Fixture
-// 019 record contract, refuses adopting a nonempty ledger without checkpoint.json, and
+// openRunLedger opens the checkpoint ledger bound to the supplied run identity
+// and the Fixture 019 record contract, refuses adopting a nonempty ledger without checkpoint.json, and
 // writes an initial 0-record identity-bound checkpoint before the first append.
+// The test covers the checkpoint.
+// Test: "fresh run writes initial checkpoint before first append and resume refuses missing or mismatched stale checkpoint"
 async function openRunLedger(rawPath, checkpointPath, identity, track) {
   let ledger;
   try {
@@ -1714,8 +1729,10 @@ async function openRunLedger(rawPath, checkpointPath, identity, track) {
   return ledger;
 }
 
-// prepareRunDirectory requires the output's existence to match the resume request and
-// rejects unsafe paths or non-regular run files before execution can write evidence.
+// prepareRunDirectory rejects an output redirected outside the repository. It
+// also throws when the output's existence does not match the resume request or
+// a run file is not a regular file. The test covers the redirected output.
+// Test: "output creation refuses a repository junction redirected outside the repository"
 async function prepareRunDirectory(directory, resume) {
   await assertSafeOutputPath(directory);
   await mkdir(path.dirname(directory), { recursive: true });
@@ -1736,8 +1753,10 @@ async function prepareRunDirectory(directory, resume) {
   ].map((name) => assertRegularOutputFile(path.join(directory, name), { allowMissing: true })));
 }
 
-// simulateRemainingUnits runs only unfinished work, refuses responses for another unit, and
-// refreshes a stale checkpoint even when no units remain.
+// simulateRemainingUnits runs only unfinished work, throws when the worker
+// answers for another unit, and refreshes a stale checkpoint even when no units
+// remain. The test covers the refresh.
+// Test: "resume refreshes stale checkpoint when no units remain, refuses missing checkpoint, and leaves current checkpoint untouched"
 async function simulateRemainingUnits(worker, ledger, units, track) {
   const remaining = remainingWorkUnits(units, ledger.completedWorkKeys(), track.unitWorkKey);
   for (const unit of remaining) {

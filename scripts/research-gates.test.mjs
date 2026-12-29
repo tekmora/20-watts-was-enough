@@ -31,8 +31,8 @@ async function withSandbox(copied, callback) {
       await mkdir(path.dirname(path.join(root, entry)), { recursive: true });
       await cp(path.join(projectRoot, entry), path.join(root, entry), { recursive: true });
     }
-    // Manifest validation refuses symbolic-link traversal for root files such
-    // as lockfiles, so root files are copied and only directories are linked.
+    // Manifest validation fails on a symbolic link at a root file such as a
+    // lockfile, so root files are copied and only directories are linked.
     for (const entry of await readdir(projectRoot, { withFileTypes: true })) {
       if (entry.name === ".git" || copiedTops.has(entry.name)) continue;
       const source = path.join(projectRoot, entry.name);
