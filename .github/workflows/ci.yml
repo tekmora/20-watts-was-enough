@@ -20,7 +20,7 @@ concurrency:
 env:
   # Praetor engine commit the local hooks and `make verify-all` run. Read by
   # .config/lefthook/engine.sh on the workstation; no job in this workflow uses it.
-  PRAETOR_REF: 21f06532346d9e7a34cdc622aeaf8fa61d6b3baf
+  PRAETOR_REF: 159e6ea613fd149e1fcb0d73c9cbd6f04c2971b9
 
 jobs:
   impact-plan:

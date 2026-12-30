@@ -251,6 +251,16 @@ the exact diff; this file records why the project changed.
 
 ### Changed
 
+- The Praetor engine pin moves to `159e6ea61`. The documentation workflow
+  now lints only the Markdown changed since the merge-group base on
+  merge-queue runs; an event without a base commit lints the whole tree. The
+  hook scripts are split into smaller modules, and the coding-agent
+  settings gain hooks that save and restore state when a session is compacted.
+  The dev container's engine source is rebuilt from the same commit, because
+  its earlier engine did not know these hooks. The secrets gate program now
+  reads the checked-out commit too, and a ref with a missing object no longer
+  ends its history scan early.
+
 - Move the locked runtime and build pins to Node.js 26.15.1, npm 12.2.3,
   CPython 3.15.3, NumPy 2.5.5, Goldmark v2.2.1, Docker Buildx 0.39.1 and
   cosign v3.1.7, and refresh the Semgrep 1.190.0 and auxiliary Go module locks.
