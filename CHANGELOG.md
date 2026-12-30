@@ -256,6 +256,10 @@ the exact diff; this file records why the project changed.
   merge-queue runs; an event without a base commit lints the whole tree. The
   hook scripts are split into smaller modules, and the coding-agent
   settings gain hooks that save and restore state when a session is compacted.
+  The dev container's engine source is rebuilt from the same commit, because
+  its earlier engine did not know these hooks. The secrets gate program now
+  reads the checked-out commit too, and a ref with a missing object no longer
+  ends its history scan early.
 
 - Move the locked runtime and build pins to Node.js 26.15.1, npm 12.2.3,
   CPython 3.15.3, NumPy 2.5.5, Goldmark v2.2.1, Docker Buildx 0.39.1 and
