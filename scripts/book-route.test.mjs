@@ -93,7 +93,7 @@ test("the renderer Vite cache accepts only its canonical temporary directory", a
     systemTemporaryDirectory: temporaryRoot,
   }), /must be exactly/u);
   await mkdir(path.join(temporaryRoot, "target"));
-  await symlink(path.join(temporaryRoot, "target"), expected);
+  await symlink(path.join(temporaryRoot, "target"), expected, "junction");
   assert.throws(() => resolveViteCacheDirectory({
     override: expected,
     repositoryRoot,
@@ -502,7 +502,7 @@ test("support inventory and selected bytes reject absent, linked and nonregular 
         if (mutation === "symlink") {
           const preserved = path.join(root, "preserved-original");
           await writeFile(preserved, original);
-          await symlink(preserved, target);
+          await symlink(preserved, target, "file");
         } else if (mutation === "directory") {
           await mkdir(target);
         }
@@ -519,7 +519,7 @@ test("support inventory cannot route selected source bytes through an escaping p
   t.after(() => rm(outside, { recursive: true, force: true }));
   const packagePath = path.join(root, "tooling/internal/clrscontext");
   await filesystem.rename(packagePath, path.join(outside, "clrscontext"));
-  await symlink(path.join(outside, "clrscontext"), packagePath);
+  await symlink(path.join(outside, "clrscontext"), packagePath, "junction");
   await assert.rejects(bookSourceDigest(root), /resolves outside its containment root/u);
   assert.equal((await filesystem.lstat(packagePath)).isSymbolicLink(), true);
 });

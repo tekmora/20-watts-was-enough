@@ -1,7 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer as createViteServer } from "vite";
+import { createServer as createViteServer, isCSSRequest } from "vite";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -38,14 +38,16 @@ async function settleDependencyOptimizer(optimizer) {
 }
 
 // Vite pre-transforms static imports only, so a lazily imported module would
-// still compile on the browser's first request for it.
-async function warmDynamicImports(server) {
+// still compile on the browser's first request for it. Imports of a stylesheet
+// are skipped: Tailwind lists every repository file it scans as an import of
+// the CSS, and warming those compiles tests and build scripts as browser modules.
+export async function warmDynamicImports(server) {
   const { moduleGraph } = server.environments.client;
   const warmed = new Set();
   for (let round = 0; round < DYNAMIC_IMPORT_ROUNDS; round += 1) {
     const cold = new Set();
     for (const module of moduleGraph.idToModuleMap.values()) {
-      if (!module.transformResult) continue;
+      if (!module.transformResult || isCSSRequest(module.url)) continue;
       for (const imported of module.importedModules) {
         if (!imported.transformResult && imported.url && !warmed.has(imported.url)) cold.add(imported.url);
       }
@@ -101,7 +103,8 @@ async function drainBufferedReload(server, origin) {
 
 // createViteServer sets NODE_ENV to "development" when it is unset and never
 // restores it; a later in-process Vite build would then bundle development
-// modules, so NODE_ENV is restored together with the overrides.
+// modules, so NODE_ENV is restored too. The test covers NODE_ENV.
+// Test: "starting the server leaves NODE_ENV as the caller had it"
 function applyEnvironment(overrides) {
   const keys = new Set([...Object.keys(overrides), "NODE_ENV"]);
   const previous = Object.fromEntries([...keys].map((key) => [key, process.env[key]]));
@@ -115,7 +118,7 @@ function applyEnvironment(overrides) {
 }
 
 // A rejection after the deadline settles reaches Promise.race, which already
-// subscribed, so a late failure is never unhandled.
+// subscribed, so a late failure has a handler.
 async function initServer(createServer, cacheDir, entries, state) {
   let created;
   try {
@@ -130,7 +133,8 @@ async function initServer(createServer, cacheDir, entries, state) {
     state.restoreEnvironment();
   }
   if (state.timedOut) {
-    // The caller already received the deadline error and never saw this server.
+    // The caller already received the deadline error and holds no server to close.
+    // Test: "a server whose creation outlasts the readiness budget rejects promptly and closes once resolved"
     await created.close();
     return;
   }

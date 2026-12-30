@@ -106,8 +106,8 @@ its own `python-environment.lock.json` and `oci-images.json`:
 
 | Artifact | Image | Runtime boundary |
 | --- | --- | --- |
-| Fixture 007 | `ghcr.io/tekmora/20-watts-was-enough-fixture-007` | Node.js 26.15.0 and the closed Fixture 007 runtime files |
-| Fixture 019 | `ghcr.io/tekmora/20-watts-was-enough-fixture-019` | Node.js 26.15.0, CPython 3.15.2, NumPy 2.5.4 and the closed Fixture 019 runtime files |
+| Fixture 007 | `ghcr.io/tekmora/20-watts-was-enough-fixture-007` | Node.js 26.15.1 and the closed Fixture 007 runtime files |
+| Fixture 019 | `ghcr.io/tekmora/20-watts-was-enough-fixture-019` | Node.js 26.15.1, CPython 3.15.3, NumPy 2.5.5 and the closed Fixture 019 runtime files |
 
 Earlier images keep the owner they were published under:
 `ghcr.io/cordanallm/20-watts-was-enough-…` for v0.4.0 and v0.4.1, and

@@ -172,6 +172,9 @@ landed, and the read-back on 2026-11-22 showed nine contexts.
 [Decision 0133](../decisions/0133-let-the-repository-admin-bypass-main-on-pull-requests.md)
 adds the file's bypass actor, the repository admin role in pull-request mode;
 the same read-back showed it and every other field unchanged.
+[Decision 0141](../decisions/0141-run-required-checks-on-merge-groups.md)
+adds the `merge_group` trigger to every workflow that carries a required
+check. The live ruleset had no merge-queue rule when read back on 2026-12-24.
 
 ## Staged controls and exit conditions
 

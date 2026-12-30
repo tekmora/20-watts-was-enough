@@ -1,6 +1,6 @@
 // Reads scripts/approved-action-pins.yml. Renovate skips a line it cannot
 // match without a message, so every line must have the one shape it moves; any
-// other YAML spelling is refused, not interpreted.
+// other YAML spelling becomes a finding.
 
 const sourcePath = "scripts/approved-action-pins.yml";
 const listKey = "approved_actions:";

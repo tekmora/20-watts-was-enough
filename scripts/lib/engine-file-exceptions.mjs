@@ -16,6 +16,9 @@ import { withStableOpenedFileSync } from "./opened-file.mjs";
 import { parseStrictJson } from "./strict-json.mjs";
 
 const FIGURE_BUILD_REASON = "figure build script that the Praetor engine writes and its audit locks byte for byte";
+const MARKDOWN_GATE_REASON = "Markdown gate script that the Praetor engine writes and its audit locks byte for byte. "
+  + "Risk: on Windows its self-test fixtures link files without a type, so Node guesses it. "
+  + "Remove when the engine passes a type at all four calls, issue 669 (MEL category A, shared end day)";
 const VENDOR_REASON = "interfig source that the Praetor engine vendors byte for byte from upstream";
 const CALENDAR_DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/u;
 const PATTERN_CHARACTERS = /[*?[\]{}()|!\\]|\/$|^\.{0,2}\//u;
@@ -24,7 +27,9 @@ const HOOK_NAME_PATTERN = /^[a-z][a-z0-9-]*$/u;
 export const DATED_EXCEPTIONS_PATH = "scripts/dated-exceptions.json";
 
 // The file holds a few hundred bytes; a larger one is refused before it is parsed.
-// tooling/internal/docscheck/dated_exceptions_test.go applies the same limit.
+// tooling/internal/docscheck/dated_exceptions_test.go declares its own limit.
+// Test: scripts/engineering-policy.test.mjs
+// "the dated-exception reader refuses a file above its byte limit"
 export const DATED_EXCEPTIONS_MAXIMUM_BYTES = 64 * 1024;
 const DATED_EXCEPTIONS_FILE = fileURLToPath(new URL("../dated-exceptions.json", import.meta.url));
 
@@ -76,7 +81,11 @@ export function datedExceptionFindings(value) {
 }
 
 // Parses the document strictly (duplicate keys refused) and throws on any
-// finding, so a malformed file stops every reader instead of dropping a date.
+// finding. This module loads the file on import.
+// Test: scripts/engineering-policy.test.mjs
+// "the dated-exception reader rejects malformed entries and duplicate hook jobs"
+// Test: scripts/engineering-policy.test.mjs
+// "dated exceptions load from one strict JSON file whose end days the deadline scan can read"
 export function loadDatedExceptions(bytes) {
   const value = parseStrictJson(bytes, { label: DATED_EXCEPTIONS_PATH, maximumDepth: 4 });
   const findings = datedExceptionFindings(value);
@@ -91,6 +100,9 @@ export function loadDatedExceptions(bytes) {
 // after that check, or one that reports size 0 such as a /proc file, would still be
 // read to its end by readStableOpenedFileSync, so this consumer reads at most
 // maximumBytes + 1 bytes and refuses the file when that last byte arrives.
+// The test proves the refusal by bytes read for a size-0 file.
+// Test: scripts/engineering-policy.test.mjs
+// "the dated-exception reader bounds the read itself, not only the size check"
 function readAtMostSync(descriptor, maximumBytes) {
   const buffer = Buffer.allocUnsafe(maximumBytes + 1);
   let total = 0;
@@ -106,7 +118,12 @@ function readAtMostSync(descriptor, maximumBytes) {
 }
 
 // Reads the dated-exception document as one stable regular file and refuses it
-// above maximumBytes, both by its size before the read and by the bytes read.
+// above maximumBytes. withStableOpenedFileSync compares the size and
+// readAtMostSync counts the bytes.
+// Test: scripts/engineering-policy.test.mjs
+// "the dated-exception reader refuses a file above its byte limit"
+// Test: scripts/engineering-policy.test.mjs
+// "the dated-exception reader bounds the read itself, not only the size check"
 export function readDatedExceptions(file = DATED_EXCEPTIONS_FILE, maximumBytes = DATED_EXCEPTIONS_MAXIMUM_BYTES) {
   return withStableOpenedFileSync(
     file,
@@ -129,10 +146,18 @@ export const LINT_EXCEPTIONS = Object.freeze([
     reason: FIGURE_BUILD_REASON,
     rules: Object.freeze(["fs-safety/check-then-use"]),
   }),
+  Object.freeze({
+    expires: ENGINE_FILE_LAST_DAY,
+    path: "tools/markdownlint/verify.mjs",
+    reason: MARKDOWN_GATE_REASON,
+    rules: Object.freeze(["fs-safety/explicit-symlink-type"]),
+  }),
 ]);
 
 // svg.ts imports its siblings with a `.ts` suffix, which this repository's
-// compiler options refuse (TS5097). No checked file imports it.
+// compiler options refuse (TS5097).
+// Test: scripts/engineering-policy.test.mjs
+// "the type-check exception names exactly what the compiler reports for its file"
 export const TYPE_CHECK_EXCEPTIONS = Object.freeze([
   Object.freeze({
     diagnostics: Object.freeze(["TS5097"]),

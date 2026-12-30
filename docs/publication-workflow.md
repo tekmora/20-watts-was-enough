@@ -304,7 +304,8 @@ settings action is needed again, limited to these three package identities:
 - `ghcr.io/tekmora/20-watts-was-enough-fixture-019`
 
 Images of v0.4.0 and v0.4.1 stay under `ghcr.io/cordanallm/`, those of v0.3.0
-under `ghcr.io/lusoris/`.
+under `ghcr.io/lusoris/`. The manifests of the release candidates `v0.5.0-rc.1`
+and `v0.5.0-rc.2` also name `ghcr.io/cordanallm/`.
 
 A fork publishes under its own name, so its CI stops until these places name the
 fork: `ImageRepository` in `tooling/internal/experiment/catalog.go`, the `image`
@@ -334,7 +335,7 @@ adds that file to `SHA256SUMS`, verifies the complete checksum inventory, and
 attests every asset before publication. Release notes remain presentation;
 editing prose cannot change the persisted container authority.
 
-Tags published before the move to `tekmora` (`v0.4.1` and earlier) cannot be rerun: their recorded image identities carry the previous owner, and the read-only preflight rejects the identity prefix by design. Their published assets and digests remain valid as released.
+Tags published before the move to `tekmora` (`v0.4.1` and earlier, `v0.5.0-rc.1` and `v0.5.0-rc.2`) cannot be rerun: their recorded image identities carry the previous owner, and the read-only preflight rejects the identity prefix by design. Their published assets and digests remain valid as released.
 
 A same-tag run begins with a read-only preflight. The Go release command reads
 every source asset twice, binds initial and final directory snapshots, and

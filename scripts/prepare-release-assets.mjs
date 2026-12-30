@@ -585,8 +585,8 @@ const licenseTextDirectories = ["LICENSES", "third_party/licenses"];
 const maximumLicenseTextCount = 64;
 const maximumLicenseTextBytes = 4 * 1024 * 1024;
 
-// The byte limit covers both folders: each file may use only what is left of
-// it, so an oversized text is refused before its bytes are read.
+// The byte limit covers both folders: each file may use only what is left of it.
+// Test: "release preparation bounds the licence texts by count and by their total size"
 async function readLicenseTexts(root, directory, bytesByPath, usedBytes) {
   const licensesRoot = path.join(root, ...directory.split("/"));
   const initialSnapshot = await directorySnapshot(licensesRoot, directory);

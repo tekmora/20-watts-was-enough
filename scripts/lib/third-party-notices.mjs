@@ -109,6 +109,29 @@ function lockPackagesOf(repositoryRoot) {
   return packages;
 }
 
+function assertPackageUnchanged(root, rootBefore, initialNames, metadataRecord, notices) {
+  const finalMetadata = packageMetadata(root);
+  if (!finalMetadata.bytes.equals(metadataRecord.bytes)) {
+    throw new Error(`Bundled-package metadata changed while notices were read: ${root}`);
+  }
+  for (const notice of notices) {
+    if (textFile(notice.pathname, notice.containedBy) !== notice.source) {
+      throw new Error(`Bundled-package notice changed while notices were read: ${notice.pathname}`);
+    }
+  }
+  const finalNames = readdirSync(root).sort((left, right) => left.localeCompare(right, "en"));
+  const rootAfter = lstatSync(root, { bigint: true });
+  if (
+    rootBefore.dev !== rootAfter.dev
+    || rootBefore.ino !== rootAfter.ino
+    || rootBefore.mtimeNs !== rootAfter.mtimeNs
+    || rootBefore.ctimeNs !== rootAfter.ctimeNs
+    || JSON.stringify(initialNames) !== JSON.stringify(finalNames)
+  ) {
+    throw new Error(`Bundled-package inventory changed while notices were read: ${root}`);
+  }
+}
+
 function collectPackageNotices(root, repositoryRoot, texts, expectedIdentity = null) {
   const rootBefore = lstatSync(root, { bigint: true });
   if (!rootBefore.isDirectory() || rootBefore.isSymbolicLink()) {
@@ -149,26 +172,7 @@ function collectPackageNotices(root, repositoryRoot, texts, expectedIdentity = n
     record.filenames.add(notice.filename);
     texts.set(digest, record);
   }
-  const finalMetadata = packageMetadata(root);
-  if (!finalMetadata.bytes.equals(metadataRecord.bytes)) {
-    throw new Error(`Bundled-package metadata changed while notices were read: ${root}`);
-  }
-  for (const notice of notices) {
-    if (textFile(notice.pathname, notice.containedBy) !== notice.source) {
-      throw new Error(`Bundled-package notice changed while notices were read: ${notice.pathname}`);
-    }
-  }
-  const finalNames = readdirSync(root).sort((left, right) => left.localeCompare(right, "en"));
-  const rootAfter = lstatSync(root, { bigint: true });
-  if (
-    rootBefore.dev !== rootAfter.dev
-    || rootBefore.ino !== rootAfter.ino
-    || rootBefore.mtimeNs !== rootAfter.mtimeNs
-    || rootBefore.ctimeNs !== rootAfter.ctimeNs
-    || JSON.stringify(initialNames) !== JSON.stringify(finalNames)
-  ) {
-    throw new Error(`Bundled-package inventory changed while notices were read: ${root}`);
-  }
+  assertPackageUnchanged(root, rootBefore, initialNames, metadataRecord, notices);
   return {
     identity: packageIdentity,
     license: typeof metadata.license === "string" ? metadata.license : "see included notice",
@@ -177,7 +181,9 @@ function collectPackageNotices(root, repositoryRoot, texts, expectedIdentity = n
 }
 
 function assertSourceOffers(packages, repositoryRoot) {
-  const offerRequired = packages.filter(({ license }) => SOURCE_OFFER_LICENSES.has(license));
+  const offerRequired = packages.filter(({ license }) =>
+    license.split(/[\s()]+/u).some((term) => SOURCE_OFFER_LICENSES.has(term)),
+  );
   if (offerRequired.length === 0) return;
   const licensing = textFile(path.join(repositoryRoot, "LICENSING.md"), repositoryRoot);
   for (const { identity, license } of offerRequired) {
@@ -211,6 +217,17 @@ function addVirtualModuleRoots(roots, moduleIds, repositoryRoot) {
   }
 }
 
+function renderLicenseBlocks(blocks) {
+  return blocks.map(([digest, record]) => [
+    "================================================================================",
+    `Packages: ${[...record.packages].sort().join(", ")}`,
+    `Upstream notice file(s): ${[...record.filenames].sort().join(", ")}`,
+    `SHA-256: ${digest}`,
+    "--------------------------------------------------------------------------------",
+    record.source.trimEnd(),
+  ].join("\n")).join("\n\n");
+}
+
 export function renderThirdPartyNotices({ moduleIds, repositoryRoot }) {
   const roots = new Map();
   for (const root of [...moduleIds].map(packageRoot).filter((value) => value !== null)) {
@@ -231,14 +248,7 @@ export function renderThirdPartyNotices({ moduleIds, repositoryRoot }) {
   const inventory = packages
     .map(({ identity, license }) => `- ${identity} — ${license}`)
     .join("\n");
-  const licenseBlocks = blocks.map(([digest, record]) => [
-    "================================================================================",
-    `Packages: ${[...record.packages].sort().join(", ")}`,
-    `Upstream notice file(s): ${[...record.filenames].sort().join(", ")}`,
-    `SHA-256: ${digest}`,
-    "--------------------------------------------------------------------------------",
-    record.source.trimEnd(),
-  ].join("\n")).join("\n\n");
+  const licenseBlocks = renderLicenseBlocks(blocks);
 
   return [
     "THIRD-PARTY NOTICES — 20 Watts Was Enough static web edition",

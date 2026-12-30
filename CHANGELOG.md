@@ -11,6 +11,22 @@ the exact diff; this file records why the project changed.
   is missing. The disclosure of each release holds the section, and the release
   build refuses a disclosure without it.
 
+- Lint symbolic links for an explicit type with
+  `fs-safety/explicit-symlink-type`. Without a type, Node guesses on
+  Windows from the target whether to link a file or a directory. The 27 calls
+  without a type in this repository's own files now pass `"file"`, `"dir"` or
+  `"junction"`. Four calls remain in `tools/markdownlint/verify.mjs`, which the
+  Praetor engine writes; a lint exception covers them until 2027-01-09.
+
+- Run every required check on merge groups, so `main` can use a merge queue.
+  `ci.yml` and `codeql.yml` check the merge-group commit; `pr-title.yml` and
+  `labeler.yml` report that the pull request decided their check.
+  `npm run validate:policy` refuses a required check whose workflow lacks the
+  trigger, or whose job can be skipped or replaces its shell. The CI job
+  `merge-group-api` compares the Go API with the merge-group base. The
+  queue itself is not switched on by this change
+  ([decision 0141](decisions/0141-run-required-checks-on-merge-groups.md)).
+
 - Lint file handling with two local ESLint rules in
   `scripts/eslint-rules/fs-safety.mjs`. `fs-safety/check-then-use`
   refuses a check of a path followed by a read, write, open, rename or
@@ -247,9 +263,48 @@ the exact diff; this file records why the project changed.
 
 - Name the experiment images under `ghcr.io/tekmora`, where the release
   workflow publishes them. Images of v0.4.0 and v0.4.1 stay
-  under `ghcr.io/cordanallm`, those of v0.3.0 under `ghcr.io/lusoris`. `20w experiment release-plan --image-repository`
-  refuses a manifest that names another registry path, and both CI and the
-  release build run it.
+  under `ghcr.io/cordanallm`, those of v0.3.0 under `ghcr.io/lusoris`.
+  `20w experiment release-plan --image-repository` refuses a manifest that
+  names another registry path, and both CI and the release build run it.
+
+- The Praetor engine pin moves to `159e6ea61`. The documentation workflow
+  now lints only the Markdown changed since the merge-group base on
+  merge-queue runs; an event without a base commit lints the whole tree. The
+  hook scripts are split into smaller modules, and the coding-agent
+  settings gain hooks that save and restore state when a session is compacted.
+  The dev container's engine source is rebuilt from the same commit, because
+  its earlier engine did not know these hooks. The secrets gate program now
+  reads the checked-out commit too, and a ref with a missing object no longer
+  ends its history scan early.
+
+- Move the locked runtime and build pins to Node.js 26.15.1, npm 12.2.3,
+  CPython 3.15.3, NumPy 2.5.5, Goldmark v2.2.1, Docker Buildx 0.39.1 and
+  cosign v3.1.7, and refresh the Semgrep 1.190.0 and auxiliary Go module locks.
+  Every bound copy in the runtime locks, workflows, experiment manifests and
+  container definitions, release metadata, policy checks and contributor guide
+  moves with them.
+
+- Hold the Candidate 001 arms on client-go v0.36, the minor release of the
+  cluster they run against. Check that the recorded `go.sum` digest matches
+  the module lock and document how to rebuild both arms after a patch update.
+  The update bot no longer proposes single pins of the Semgrep lock, which
+  Semgrep's own version limits refuse.
+
+- Split the Fixture 019 workstation test job into two whole-file shards at
+  creation ranks 2 and 3, and remove it from the packed `short-fixtures` job.
+  The locked Python and NumPy runtime in CI follows both shards, and policy
+  checks cover the twelve allowlisted shard scripts and the Fixture 019
+  manifest inventory, including `python-runtime.test.mjs`.
+  Two processes that prepare the Python environment at once now share one copy,
+  and the cache keeps one environment for each locked Python and NumPy version.
+  Before a cached environment is replaced, it is checked again under a lock.
+  When that check runs out of time, is stopped from outside or cannot start
+  although the interpreter is there, or when the directory of the
+  environment or the cache cannot be read, the environment is kept and the
+  command stops with an error. The identity of a run now also covers
+  `execution-receipt.mjs`; a run started before this change can be resumed,
+  analysed or validated only from its own revision
+  ([decision 0142](decisions/0142-split-fixture-019-into-two-shards.md)).
 
 - The update bot now moves approved action commits with the workflows, and the
   Trivy version with its checksum, in one pull request each.
@@ -809,6 +864,16 @@ the exact diff; this file records why the project changed.
 
 ### Fixed
 
+- Correct code comments that promised more than a test shows. A comment
+  names the tests that check it; its other sentences describe the code.
+  The Fixture 026 digests move because they cover the comments of the
+  checkpoint library. No code behaviour changes.
+
+- The Pages development server no longer warms up files that Tailwind only
+  scans. It loaded about 2,200 repository files, tests included, as browser
+  modules before it reported ready. One gate run stopped in that warm-up with
+  "Dynamic imports still reaching new modules after 8 rounds"; the extra
+  files are the likely cause, but the failure was not reproduced.
 - The research-watch publisher names the GitHub step that failed and an
   allow-listed cause code, such as an HTTP status or a GraphQL error type.
   Before this change every failure printed one fixed sentence, so a failing

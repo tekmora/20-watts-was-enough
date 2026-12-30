@@ -8,12 +8,13 @@ import { fileURLToPath } from "node:url";
 
 // Runs after `npm run build`: the validator accepts a copy of the built Pages
 // artifact and refuses the same copy once a defect is planted in it.
+// Test: "Pages build validator accepts the built artifact and refuses planted defects"
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const validatorName = "validate-github-pages-build.mjs";
 const outputName = "dist-github-pages";
 const validatorTimeoutMs = 300_000;
-// Evidence readers refuse paths that resolve outside the repository root, so
+// Evidence readers fail on paths that resolve outside the repository root, so
 // the repository is copied; only dependencies and local-only state are linked.
 const linkedEntries = new Set([
   ".cache", ".claude", ".standards", ".vite", ".workingdir", ".workingdir2",
@@ -26,7 +27,7 @@ async function withBuiltArtifactCopy(callback) {
     for (const entry of await readdir(projectRoot)) {
       if (entry === ".git") continue;
       const source = path.join(projectRoot, entry);
-      if (linkedEntries.has(entry)) await symlink(source, path.join(root, entry));
+      if (linkedEntries.has(entry)) await symlink(source, path.join(root, entry), "junction");
       else await cp(source, path.join(root, entry), { recursive: true, verbatimSymlinks: true });
     }
     await callback(root, path.join(root, outputName));
@@ -79,7 +80,7 @@ test("Pages build validator accepts the built artifact and refuses planted defec
         page,
         async () => {
           await rm(page);
-          await symlink(path.join(output, "index.html"), page);
+          await symlink(path.join(output, "index.html"), page, "file");
         },
         () => assertRefused(runValidator(root), /help\/index\.html must be a regular file/u),
       );

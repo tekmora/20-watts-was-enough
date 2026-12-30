@@ -5,20 +5,35 @@ const uses = new Set([
   "rename", "renameSync", "copyFile", "copyFileSync", "appendFile", "appendFileSync",
 ]);
 
-function callName({ callee }) {
-  if (callee.type === "Identifier") return callee.name;
-  if (callee.type === "MemberExpression" && !callee.computed) return callee.property.name;
+function staticString(node) {
+  if (!node) return undefined;
+  if (node.type === "Literal" && typeof node.value === "string") return node.value;
+  if (node.type === "TemplateLiteral" && node.expressions.length === 0) return node.quasis[0].value.cooked;
   return undefined;
 }
 
+function staticKey(key, computed) {
+  return !computed && key.type === "Identifier" ? key.name : staticString(key);
+}
+
+function callName({ callee }) {
+  if (callee.type === "Identifier") return callee.name;
+  return callee.type === "MemberExpression" ? staticKey(callee.property, callee.computed) : undefined;
+}
+
 // Scope references exclude property keys and distinguish shadowed bindings.
-function pathReferences(sourceCode, path) {
+function resolvedVariable(sourceCode, identifier) {
   let reference;
   // The scope of a switch covers its condition, but the condition's references belong to the scope around it.
-  for (let scope = sourceCode.getScope(path); scope && !reference; scope = scope.upper) {
-    reference = scope.references.find((entry) => entry.identifier === path);
+  for (let scope = sourceCode.getScope(identifier); scope && !reference; scope = scope.upper) {
+    reference = scope.references.find((entry) => entry.identifier === identifier);
   }
-  if (reference?.resolved) return reference.resolved.references;
+  return reference?.resolved;
+}
+
+function pathReferences(sourceCode, path) {
+  const variable = resolvedVariable(sourceCode, path);
+  if (variable) return variable.references;
   // Undeclared globals have no Variable object. Match only other unresolved uses.
   return sourceCode.scopeManager.globalScope.through.filter((entry) => entry.identifier.name === path.name);
 }
@@ -186,7 +201,53 @@ const checkThenUse = {
   },
 };
 
+const symlinkNames = new Set(["symlink", "symlinkSync"]);
+const symlinkTypes = new Set(["file", "dir", "junction"]);
+// These expressions never yield a link type (typeof yields a string, but none of the three types).
+const neverLinkTypes = new Set([
+  "ArrowFunctionExpression", "FunctionExpression", "ClassExpression",
+  "ObjectExpression", "ArrayExpression", "UnaryExpression", "UpdateExpression", "NewExpression",
+]);
+
+// A callback passed by name (fs.symlink(a, b, done)) looks like a type and passes;
+// a call under another name (import { symlink as s }) is not checked.
+function isValidSymlinkType(type) {
+  if (!type || neverLinkTypes.has(type.type)) return false;
+  if (type.type === "Identifier") return type.name !== "undefined";
+  if (type.type === "Literal") return symlinkTypes.has(type.value);
+  if (type.type === "TemplateLiteral" && type.expressions.length === 0) {
+    return symlinkTypes.has(type.quasis[0].value.cooked);
+  }
+  return true;
+}
+
+const explicitSymlinkType = {
+  meta: {
+    type: "problem",
+    schema: [],
+    messages: {
+      type: 'Pass "file", "dir", or "junction" as the symlink type; without it Windows guesses the kind of link from the target.',
+    },
+  },
+  create(context) {
+    return {
+      CallExpression(node) {
+        const name = callName(node);
+        if (!symlinkNames.has(name)) return;
+        if (node.arguments.slice(0, 3).some((argument) => argument.type === "SpreadElement")) return;
+        if (!isValidSymlinkType(node.arguments[2])) {
+          context.report({ node, messageId: "type" });
+        }
+      },
+    };
+  },
+};
+
 export default {
   meta: { name: "fs-safety" },
-  rules: { "temporary-cleanup": temporaryCleanup, "check-then-use": checkThenUse },
+  rules: {
+    "temporary-cleanup": temporaryCleanup,
+    "check-then-use": checkThenUse,
+    "explicit-symlink-type": explicitSymlinkType,
+  },
 };

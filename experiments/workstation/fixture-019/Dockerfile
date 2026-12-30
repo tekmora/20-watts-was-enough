@@ -1,6 +1,6 @@
-FROM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS node-runtime
+FROM node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS node-runtime
 
-FROM python:3.15.2-slim-trixie@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928
+FROM python:3.15.3-slim-trixie@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 
 ARG IMAGE_VERSION=development
 ARG IMAGE_NAME=ghcr.io/tekmora/20-watts-was-enough-fixture-019
@@ -71,9 +71,9 @@ RUN set -eu; \
     python -m pip install --no-deps --require-hashes -r requirements-ci.txt; \
     python -m pip uninstall --yes pip; \
     ln -sf libatomic.so.1.2.0 /usr/lib/x86_64-linux-gnu/libatomic.so.1; \
-    test "$(node --version)" = "v26.15.0"; \
-    test "$(python --version)" = "Python 3.15.2"; \
-    python -c 'import numpy; assert numpy.__version__ == "2.5.4"'; \
+    test "$(node --version)" = "v26.15.1"; \
+    test "$(python --version)" = "Python 3.15.3"; \
+    python -c 'import numpy; assert numpy.__version__ == "2.5.5"'; \
     groupadd --gid 1000 experiment; \
     useradd --create-home --uid 1000 --gid experiment --shell /usr/sbin/nologin experiment; \
     install --directory --owner=experiment --group=experiment /workspace/results; \

@@ -30,6 +30,8 @@ tester.run("temporary-cleanup", fsSafety.rules["temporary-cleanup"], {
     'function create(paths) { return open(paths.temp, "wx"); }',
     'function save(tmp) { try { open(tmp, "wx"); } finally { retry(() => unlink(tmp)); } }',
     'function keep(pendingPath) { return open(pendingPath, "wx"); }',
+    // A private method is not a file-system call.
+    'class Store { #open() {} save(tmp) { this.#open(tmp, "wx"); } }',
     `async function save(tmp) {
       const handle = await open(tmp, "wx");
       let renamed = false, failure;
@@ -47,6 +49,10 @@ tester.run("temporary-cleanup", fsSafety.rules["temporary-cleanup"], {
     }`,
   ],
   invalid: [
+    {
+      code: 'function save(tmp) { fs["openSync"](tmp, "wx"); }',
+      errors: [{ messageId: "cleanup", data: { path: "tmp" } }],
+    },
     {
       code: `async function publish(temporary, final) {
         const handle = await open(temporary, "wx", 0o600);
@@ -166,6 +172,8 @@ tester.run("check-then-use", fsSafety.rules["check-then-use"], {
       "stat(file); for (const part of parts) appendFile(file, part);",
       "while (more()) { if (ready) stat(file); else readFile(file); }",
       "try { start(); stat(file); return finish(); } catch { unlink(file); }",
+      // A quoted member name calls the same function.
+      'fs["statSync"](file); fs["readFileSync"](file);',
     ].map((body) => ({ code: `async function change(file) { ${body} }`, errors: [{ messageId: "race" }] })),
     ...["rmSync", "unlinkSync", "chmodSync", "renameSync", "copyFileSync", "appendFileSync"].map((name) => ({
       code: `function change(file) { if (existsSync(file)) fs.${name}(file, value); }`,
@@ -190,4 +198,66 @@ tester.run("check-then-use", fsSafety.rules["check-then-use"], {
     "function read() { let file; while (more()) { stat(file); readFile(file, (file = next())); } }",
     "function read(file) { stat(file); file++; readFile(file); }",
   ].map((code) => ({ code, errors: [{ messageId: "reassigned" }] }))),
+});
+
+tester.run("explicit-symlink-type", fsSafety.rules["explicit-symlink-type"], {
+  valid: [
+    'async function link(target, dest) { await symlink(target, dest, "file"); }',
+    'async function link(target, dest) { await fs.symlink(target, dest, "dir"); }',
+    'function link(target, dest) { symlinkSync(target, dest, "junction"); }',
+    'function link(target, dest) { fs.symlinkSync(target, dest, "file"); }',
+    "async function link(target, dest) { await symlink(target, dest, `file`); }",
+    'function link(target, dest, done) { fs.symlink(target, dest, "junction", (error) => done(error)); }',
+    'async function link(target, dest, type) { await symlink(target, dest, type); }',
+    "async function link(target, dest, kind) { await symlink(target, dest, `${kind}`); }",
+    'async function link(source, dest, entry) { await symlink(source, dest, entry.isDirectory() ? "junction" : "file"); }',
+    "function link(target, dest, type) { symlinkSync(target, dest, type); }",
+    "function link(target, dest, type, done) { fs.symlink(target, dest, type, done); }",
+    "function link(target, dest, types) { symlinkSync(target, dest, types.leaf); }",
+    'function link(target, dest, type) { symlinkSync(target, dest, type ?? "file"); }',
+    "function link(...args) { return symlink(...args); }",
+    "function link(target, ...rest) { return symlinkSync(target, ...rest); }",
+    "function link(target, dest, ...rest) { return fs.symlink(target, dest, ...rest); }",
+    "async function link(target, dest) { await createSymlink(target, dest); await fs.link(target, dest); }",
+    "function link(api, method, target, dest) { return api[method](target, dest); }",
+    "function link(api, symlink, target, dest) { return api[symlink](target, dest); }",
+    // Known limits.
+    'import fs from "node:fs"; function link(done) { fs.symlink("a", "b", done); }',
+    'import { symlink as s } from "node:fs/promises"; s("a", "b");',
+  ],
+  invalid: [
+    {
+      // Planted review finding: a directory link without a type lets Windows guess the kind of link.
+      code: `async function stage(repositoryRoot) {
+        await mkdir(path.join(repositoryRoot, "app"));
+        await symlink(path.join(repositoryRoot, "app"), path.join(repositoryRoot, "tmp"));
+      }`,
+      errors: [{ messageId: "type", line: 3 }],
+    },
+    ...[
+      "await fs.symlink(target, dest);",
+      "symlinkSync(target, dest);",
+      "fs.symlinkSync(target, dest);",
+      'await symlink(target, dest, "directory");',
+      'symlinkSync(target, dest, "");',
+      "fs.symlinkSync(target, dest, null);",
+      "symlinkSync(target, dest, 1);",
+      "await symlink(target, dest, `directory`);",
+      "await symlink(target, dest, undefined);",
+      "fs.symlinkSync(target, dest, undefined);",
+      "fs.symlink(target, dest, (error) => { if (error) throw error; });",
+      "symlink(target, dest, function (error) { return error; });",
+      "symlinkSync(target, dest, void 0);",
+      "symlinkSync(target, dest, -1);",
+      "symlinkSync(target, dest, !0);",
+      "symlinkSync(target, dest, {});",
+      "symlinkSync(target, dest, []);",
+      "symlinkSync(target, dest, class {});",
+      "symlinkSync(target, dest, new String(dest));",
+      "symlinkSync(target, dest, dest++);",
+      "symlinkSync(target, dest, typeof dest);",
+      'fs["symlink"](target, dest);',
+      'symlinkSync(target, dest, "directory", ...rest);',
+    ].map((body) => ({ code: `async function link(target, dest) { ${body} }`, errors: [{ messageId: "type" }] })),
+  ],
 });

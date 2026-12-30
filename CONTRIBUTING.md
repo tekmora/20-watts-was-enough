@@ -38,9 +38,9 @@ The complete validation gate currently binds these development tools:
 
 - Git;
 - Go 1.27.5 from `tooling/go.mod`;
-- the official Node.js 26.15.0 distribution or a pinned project container;
-- npm 12.2.2 with the committed `package-lock.json`;
-- CPython 3.15.2 with NumPy 2.5.4;
+- the official Node.js 26.15.1 distribution or a pinned project container;
+- npm 12.2.3 with the committed `package-lock.json`;
+- CPython 3.15.3 with NumPy 2.5.5;
 - Semgrep from `tooling/.semgrep/requirements.txt`, which the Go read guard
   runs; and
 - an OCI runtime with Docker Buildx for container changes and authoritative PDF
