@@ -470,6 +470,11 @@ the exact diff; this file records why the project changed.
 
 ### Security
 
+- Update two development packages of the linter: `js-yaml` to 4.3.3
+  (GHSA-2xrw-5p2q-h55j, high) and `minimatch` to 11.0.25 (GHSA-p9q2-3w37-w9wr,
+  medium). Both advisories describe input that exhausts the processor. Neither
+  package is part of the site, the book or a release image.
+
 - `wcmatch` moves from 11.2 to 13.0 for the Go read guard
   (GHSA-5fhc-4v76-7q52, moderate, slow matching of crafted paths against
   patterns with several `**`). Semgrep still pins 8.x, so the existing
