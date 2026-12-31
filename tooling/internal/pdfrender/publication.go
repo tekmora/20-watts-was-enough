@@ -186,7 +186,7 @@ func publishRenderPair(repositoryRoot string, artifacts []renderedArtifact) (ret
 }
 
 func writePublicationStage(file *os.File, body []byte) error {
-	if err := file.Chmod(0o644); err != nil {
+	if err := file.Chmod(0o644); err != nil { //#nosec G302 -- book PDF and manifest are published files that every reader may open
 		return err
 	}
 	if _, err := file.Write(body); err != nil {

@@ -76,7 +76,7 @@ func openChild(directory *os.Root, name string, create bool) (*os.Root, error) {
 		return nil, fmt.Errorf("invalid directory component %q", name)
 	}
 	if create {
-		if err := directory.Mkdir(name, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+		if err := directory.Mkdir(name, 0o755); err != nil && !errors.Is(err, os.ErrExist) { //#nosec G301 -- visual baseline directory holds tracked images that review tools read
 			return nil, fmt.Errorf("create %s: %w", name, err)
 		}
 	}
@@ -157,7 +157,7 @@ func replaceFile(directory *os.Root, name string, body []byte) (returnError erro
 		return fmt.Errorf("name temporary visual file: %w", err)
 	}
 	temporary := ".visual-" + hex.EncodeToString(identity[:]) + ".tmp"
-	file, err := directory.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	file, err := directory.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) //#nosec G302 -- visual baseline image is a tracked file that review tools read
 	if err != nil {
 		return fmt.Errorf("create temporary visual file: %w", err)
 	}

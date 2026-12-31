@@ -368,7 +368,7 @@ func finishStagedCandidateArtifact(
 		size <= 0 || !rawDigestPattern.MatchString(sha256) {
 		return errors.New("candidate output identity is invalid")
 	}
-	if err := file.Chmod(0o644); err != nil {
+	if err := file.Chmod(0o644); err != nil { //#nosec G302 -- candidate output is a published artifact; the check below requires mode 0644
 		return fmt.Errorf("normalise candidate output mode: %w", err)
 	}
 	if err := file.Sync(); err != nil {

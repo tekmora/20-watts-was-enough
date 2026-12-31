@@ -75,7 +75,7 @@ func writeAndVerifyStagedContext(ctx context.Context, s stagedContextFile, paren
 	if err := s.file.Sync(); err != nil {
 		return Result{}, err
 	}
-	if err := s.file.Chmod(0o644); err != nil {
+	if err := s.file.Chmod(0o644); err != nil { //#nosec G302 -- build context archive is read by the container builder
 		return Result{}, err
 	}
 	if err := s.file.Close(); err != nil {
