@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -854,30 +855,56 @@ func TestAdmissionWakesAtMeasuredFitExpiryAndFailsClosed(t *testing.T) {
 }
 
 func TestAdmissionRechecksCancellationAfterTimerWake(t *testing.T) {
-	policy := testPolicy(t)
-	at := time.Now()
-	observations := testReadiness(policy, at, time.Second)
-	targetID := "exact-" + string(TaskInsertionSort)
-	observations[readinessIndex(t, observations, targetID)].State = ReadinessLoading
-	limits := testAdmissionLimits()
-	limits.MaxWait = 20 * time.Millisecond
-	admission := mustAdmission(t, policy, limits, observations, at)
-	request := testRequest(TaskInsertionSort)
-	request.IssuedAt = at.Add(-time.Millisecond)
-	request.Deadline = at.Add(time.Second)
-	ctx, cancel := context.WithCancel(context.Background())
-	result := make(chan admissionResult, 1)
-	go acquireInto(result, admission, ctx, request, time.Now)
-	waitForPending(t, admission, 1)
+	synctest.Test(t, func(t *testing.T) {
+		policy := testPolicy(t)
+		at := time.Now()
+		observations := testReadiness(policy, at, time.Second)
+		targetID := "exact-" + string(TaskInsertionSort)
+		observations[readinessIndex(t, observations, targetID)].State = ReadinessLoading
+		limits := testAdmissionLimits()
+		limits.MaxWait = 20 * time.Millisecond
+		admission := mustAdmission(t, policy, limits, observations, at)
+		request := testRequest(TaskInsertionSort)
+		request.IssuedAt = at.Add(-time.Millisecond)
+		request.Deadline = at.Add(time.Second)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		result := make(chan admissionResult, 1)
 
-	admission.mu.Lock()
-	time.Sleep(2 * limits.MaxWait)
-	cancel()
-	admission.mu.Unlock()
-	got := <-result
-	if got.lease != nil || got.decision.State != AdmissionRejected || got.decision.Reason != AdmissionReasonCancelled {
-		t.Fatalf("Acquire(cancelled after timer wake) = %#v, want cancellation rejection", got.decision)
-	}
+		timerFired := make(chan struct{})
+		resume := make(chan struct{})
+		paused := false
+		now := func() time.Time {
+			if !paused && !time.Now().Before(at.Add(limits.MaxWait)) {
+				paused = true
+				close(timerFired)
+				<-resume
+			}
+			return time.Now()
+		}
+
+		go acquireInto(result, admission, ctx, request, now)
+		synctest.Wait()
+
+		// Wait establishes that Acquire has armed its timer. Pause its next
+		// clock read so cancellation happens after wake and before adjudication.
+		waitForPending(t, admission, 1)
+		time.Sleep(2 * limits.MaxWait)
+		synctest.Wait()
+
+		select {
+		case <-timerFired:
+		default:
+			t.Fatal("timer did not fire before cancellation")
+		}
+
+		cancel()
+		close(resume)
+		got := <-result
+		if got.lease != nil || got.decision.State != AdmissionRejected || got.decision.Reason != AdmissionReasonCancelled {
+			t.Fatalf("Acquire(cancelled after timer wake) = %#v, want cancellation rejection", got.decision)
+		}
+	})
 }
 
 func TestAdmissionEnforcesAggregatePendingAndActiveLimits(t *testing.T) {

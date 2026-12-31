@@ -118,6 +118,10 @@ export function partitionTargetKey(arm) {
 }
 
 // requireArm refuses an absent run arm before any guest or counter effects.
+// Test: experiments/workstation/candidate-001/guest.test.mjs
+// "R46 guest: missing arm refused before any effect"
+// Test: experiments/workstation/candidate-001/vm-run.test.mjs
+// "R46 counters: missing arm refused before any pull"
 export function requireArm(arm) {
   if (typeof arm !== 'string' || arm.length === 0) throw new HarnessError('arm', 'explicit run arm required');
   return arm;

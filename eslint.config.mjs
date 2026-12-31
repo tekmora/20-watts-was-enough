@@ -34,6 +34,7 @@ const baseConfig = [
     rules: {
       "fs-safety/temporary-cleanup": "error",
       "fs-safety/check-then-use": "error",
+      "fs-safety/explicit-symlink-type": "error",
     },
   },
   // ESLint 10 adds these three to its recommended set. Enabling them on 9

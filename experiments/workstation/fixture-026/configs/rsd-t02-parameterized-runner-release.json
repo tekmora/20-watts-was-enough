@@ -75,12 +75,12 @@
     {
       "role": "checkpoint-ledger-library",
       "path": "../lib/checkpoint-ledger.mjs",
-      "sha256_exact_bytes": "cc3153302c10bef5eaf688cb2f9248524e04a60b7b31732a44107957b9f90dbe"
+      "sha256_exact_bytes": "aa4ed84374b80dad3a5ba4151d44675901a1b3869a4d742b16c8e037a4b7c2b7"
     },
     {
       "role": "node-runtime-policy",
       "path": "../lib/node-runtime-policy.mjs",
-      "sha256_exact_bytes": "4d66ed61a3653d9dcf20d5d0ff588e6697c7a6652c34c8cc17c009e27e13db50"
+      "sha256_exact_bytes": "425c03e3aea1cb10f2a4bf8c138ad7352e20d2f3bc9e3f28d93b67186afa519e"
     },
     {
       "role": "population-contract",

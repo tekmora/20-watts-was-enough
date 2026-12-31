@@ -1,4 +1,5 @@
 // R38 delegated-scope accounting; NO_RESULT development code. Never throttles CPU or memory.
+// Test: "R38 cgroup setup: delegated account-only subtree and PID moves"
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve, relative, isAbsolute } from 'node:path';
 import { deadline, readBounded, HarnessError } from './io.mjs';

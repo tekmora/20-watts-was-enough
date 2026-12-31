@@ -90,7 +90,7 @@ jobs:
       - name: Use the locked Python runtime
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.15.2'
+          python-version: '3.15.3'
       - name: Install the locked scientific runtime
         run: python -m pip install --disable-pip-version-check --no-deps --require-hashes -r requirements-ci.txt
       - name: Install the pinned Go read guard
@@ -103,10 +103,10 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
-      - name: Install locked npm 12.2.2
+      - name: Install locked npm 12.2.3
         run: node scripts/install-locked-npm.mjs
-      - name: Verify locked npm 12.2.2
-        run: test "$(npm --version)" = "12.2.2"
+      - name: Verify locked npm 12.2.3
+        run: test "$(npm --version)" = "12.2.3"
       - name: Install locked dependencies
         run: npm ci --no-audit
       - name: Reject high-severity dependency advisories
@@ -116,7 +116,7 @@ jobs:
       - name: Set up the locked PDF Docker Buildx client
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          version: v0.39.0
+          version: v0.39.1
           driver-opts: image=moby/buildkit:v0.32.2@sha256:28a898719c18a33f4e8000685287fa36fd0dd9560c6440227d3a732d79bb41d8
       - name: Render the immutable tag-bound book
         env:
@@ -194,7 +194,7 @@ jobs:
       - name: Install the pinned cosign client
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
-          cosign-release: v3.1.4
+          cosign-release: v3.1.7
       - name: Preflight the remote release without mutation
         id: release-preflight
         env:
@@ -371,7 +371,7 @@ jobs:
         if: steps.release-preflight.outputs.release_state != 'published'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          version: v0.39.0
+          version: v0.39.1
           driver-opts: image=moby/buildkit:v0.32.2@sha256:28a898719c18a33f4e8000685287fa36fd0dd9560c6440227d3a732d79bb41d8
       - name: Authenticate to GitHub Container Registry
         if: steps.release-preflight.outputs.release_state != 'published'
@@ -655,14 +655,14 @@ jobs:
           fixture_007_node="$(docker run --rm --pull never --network none --read-only \
             --cap-drop ALL --security-opt no-new-privileges \
             --entrypoint node "$fixture_007" --version)"
-          if [[ "$fixture_007_node" != "v26.15.0" ]]; then
-            echo "::error::admitted Fixture 007 Node.js runtime is $fixture_007_node, want v26.15.0"
+          if [[ "$fixture_007_node" != "v26.15.1" ]]; then
+            echo "::error::admitted Fixture 007 Node.js runtime is $fixture_007_node, want v26.15.1"
             exit 1
           fi
           docker run --rm --pull never --network none --read-only \
             --cap-drop ALL --security-opt no-new-privileges \
             --entrypoint sh "$fixture_019" -c \
-            'test "$(node --version)" = "v26.15.0" && test "$(python --version)" = "Python 3.15.2" && python -c "import numpy; assert numpy.__version__ == \"2.5.4\""'
+            'test "$(node --version)" = "v26.15.1" && test "$(python --version)" = "Python 3.15.3" && python -c "import numpy; assert numpy.__version__ == \"2.5.5\""'
           volume_007="20w-release-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-007"
           volume_019="20w-release-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-019"
           docker volume create "$volume_007"

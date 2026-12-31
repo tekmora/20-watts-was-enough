@@ -220,7 +220,7 @@ test("canonical inventory is sorted and prunes ignored links without following t
   await symlink(path.join(root, "missing"), path.join(root, ".workingdir"), "dir");
   const inventory = await collectMathMarkdown(root);
   assert.deepEqual(inventory.files.map((file) => relativePosix(root, file)), ["README.md", "docs/a.md", "docs/z.md", "tooling/README.md"]);
-  await symlink(path.join(root, "README.md"), path.join(root, "linked.md"));
+  await symlink(path.join(root, "README.md"), path.join(root, "linked.md"), "file");
   await assert.rejects(collectMathMarkdown(root), /must not be linked/);
   await rm(path.join(root, "linked.md"));
   await symlink(path.join(root, "docs"), path.join(root, "linked-docs"), "dir");
@@ -277,7 +277,7 @@ test("atomic replacement rejects changed bytes, same-byte replacement and linked
     }
     if (change === "file link") {
       await rm(document.file);
-      await symlink(path.join(root, "other/a.md"), document.file);
+      await symlink(path.join(root, "other/a.md"), document.file, "file");
     }
     if (change === "directory link") {
       await rename(path.join(root, "docs"), path.join(root, "old-docs"));
@@ -310,7 +310,7 @@ test("stage and rename failures preserve the original and clean only owned stage
             if (failure === "close") throw new Error("fixture close");
             if (failure === "stage substitution") {
               await rm(file);
-              await symlink(path.join(root, "README.md"), file);
+              await symlink(path.join(root, "README.md"), file, "file");
             }
           },
         };

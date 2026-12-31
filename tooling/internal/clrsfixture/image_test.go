@@ -15,7 +15,7 @@ const (
 	expectedGeneratorLockInputSHA256  = "1b65eef5f7b95eace3bf623a4c21325f76afe6c01fc2c42c7aa9d0107ec7da31"
 	expectedGeneratorDependencySHA256 = "43e7c607591c8cc298ac82d538b895daf15a635027d4591827a79664eaf154af"
 	expectedGeneratorWheelhouseSHA256 = "d1aa8d96260ed632dd5f54147a56cc4acfe17c87c796480c15f736cd183e1481"
-	expectedGeneratorImageSHA256      = "258309306d536cf9359f76df714e1de48af5dd14cc691c8be820178b2659cf84"
+	expectedGeneratorImageSHA256      = "0f7de3e202ef34b49e72b565db0630778f045b395b7df4d572a0ed4797482d56"
 )
 
 func TestTrackedGeneratorImageFoundationIsClosedAndBlocked(t *testing.T) {

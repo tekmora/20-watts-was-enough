@@ -68,7 +68,7 @@ function parseStylesheet(source, from) {
 }
 
 // Stylesheet entries are parsed, so comments and nested at-rules, which a
-// browser never loads as imports, do not count; script entries stay regex-matched.
+// browser does not load as imports, do not count; script entries stay regex-matched.
 function stylesheetImportMatches(source, contract, path) {
   const root = parseStylesheet(source, contract.name);
   return root.nodes.flatMap((node, index) => {

@@ -247,6 +247,9 @@ export async function runReplica(replica, pidFile, dependencies = {}) {
 }
 
 // partitionHandler isolates only replica UIDs; arms never consult the A0 election lease.
+// Test: "R38 partition: arms isolate replica one without lease read; A0 keeps lease holder"
+// Test: experiments/workstation/candidate-001/vm-run.test.mjs
+// "VM config: pinned launch argv, binary-only cluster, scheduler profile and UID partition"
 export async function partitionHandler(api, replicas, { arm, config, ...dependencies } = {}) {
   requireArm(arm);
   const e = { ...guestEffects, ...dependencies }, clock = e.clock;

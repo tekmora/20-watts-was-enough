@@ -78,7 +78,7 @@ test("paired replacement rejects a symlinked destination before publication", as
       writeFile(second.staged, "new second"),
       writeFile(second.destination, "old second"),
     ]);
-    await symlink(target, first.destination);
+    await symlink(target, first.destination, "file");
     await assert.rejects(
       replaceFilePair([first, second]),
       /regular non-symlink file/u,
@@ -149,7 +149,7 @@ test("exclusive publication lock keeps every lock it cannot prove stale", async 
       const body = lockOwner(exitedProcessId(), os.hostname(), "stale");
       await writeFile(target, body);
       const file = path.join(root, "symlinked.lock");
-      await symlink(target, file);
+      await symlink(target, file, "file");
       await assert.rejects(acquireExclusiveFileLock(file, "book render"), /not a small regular file/u);
       assert.equal(await readFile(target, "utf8"), body);
     }

@@ -3,15 +3,15 @@ import { canonicalize, sha256Hex } from "../lib/checkpoint-ledger.mjs";
 export const FIXTURE_026_RSD_T02_NULL_MATURATION_DESIGN_VERSION =
   "fixture-026.rsd-t02-null-maturation-design.v1";
 export const FIXTURE_026_RSD_T02_NULL_MATURATION_DESIGN_SHA256 =
-  "7403645208332a60e714091fc02c7eabd372446d8b4d6a785dd9433504099e72";
+  "20faf04e300fa011d1b5b218ff1a49fa8ad28460abcf65be7be9375ec7b0253a";
 export const FIXTURE_026_RSD_T02_NULL_PROTOTYPE_IMPLEMENTATION_SHA256 =
   "2a0440334adfc51b50ff22848ac0f675d1efa600b384462ad39dfa6068a0b405";
 export const FIXTURE_026_RSD_T02_PARAMETERIZED_RUNNER_RELEASE_VERSION =
   "fixture-026.rsd-t02-parameterized-runner-release.v1";
 export const FIXTURE_026_RSD_T02_PARAMETERIZED_RUNNER_RELEASE_SHA256 =
-  "4222d205c7e92bfb85c0a1d0e38077d6d9c6019d46cee8e4d0204de49fe760f2";
+  "d5b0d1ae4a7d2bf077127d413d22ac5b96fc6ce4f425b6dec2edebaf619688cf";
 export const FIXTURE_026_RSD_T02_PARAMETERIZED_RUNNER_RELEASE_EXACT_BYTES_SHA256 =
-  "c88a7240ca81feafa38950bc5c9ebaa91f653cc127362812066cd4326d5cdc1e";
+  "c1851d0c7c5410ac66e4ac32b6ebb91073281979467705b182dbbbd1b0bae513";
 
 const REQUIRED_NULLS = Object.freeze(["B-STATE-SPACE", "B-RECURRENT"]);
 const REQUIRED_PRIMARY_PROPERTIES = Object.freeze([
@@ -101,20 +101,7 @@ export function assertFixture026RsdT02ParameterizedRunnerRelease(release) {
   return release;
 }
 
-export function deriveFixture026RsdT02NullAuthority({
-  promotion_gates: promotionGates,
-  active_fitting_blockers: activeFittingBlockers,
-  measured_energy_claim: measuredEnergyClaim,
-}) {
-  const scopes = ["null_maturity", "comparison_release", "energy_comparison_conditional"];
-  if (
-    !exactKeys(promotionGates, scopes)
-    || typeof measuredEnergyClaim !== "boolean"
-    || !Array.isArray(activeFittingBlockers)
-    || activeFittingBlockers.some((blocker) => typeof blocker !== "string" || blocker.length < 3)
-    || new Set(activeFittingBlockers).size !== activeFittingBlockers.length
-  ) refuse("gate derivation needs closed scopes, unique blockers, and an explicit energy-claim boolean");
-
+function assertClosedPromotionGates(promotionGates, scopes) {
   const gateIds = new Set();
   for (const scope of scopes) {
     const gates = promotionGates[scope];
@@ -133,6 +120,23 @@ export function deriveFixture026RsdT02NullAuthority({
       gateIds.add(gate);
     }
   }
+}
+
+export function deriveFixture026RsdT02NullAuthority({
+  promotion_gates: promotionGates,
+  active_fitting_blockers: activeFittingBlockers,
+  measured_energy_claim: measuredEnergyClaim,
+}) {
+  const scopes = ["null_maturity", "comparison_release", "energy_comparison_conditional"];
+  if (
+    !exactKeys(promotionGates, scopes)
+    || typeof measuredEnergyClaim !== "boolean"
+    || !Array.isArray(activeFittingBlockers)
+    || activeFittingBlockers.some((blocker) => typeof blocker !== "string" || blocker.length < 3)
+    || new Set(activeFittingBlockers).size !== activeFittingBlockers.length
+  ) refuse("gate derivation needs closed scopes, unique blockers, and an explicit energy-claim boolean");
+
+  assertClosedPromotionGates(promotionGates, scopes);
 
   const affectedFittingPermitted = activeFittingBlockers.length === 0;
   const intrinsicNullGatesSatisfied = promotionGates.null_maturity
@@ -177,29 +181,28 @@ export function deriveFixture026RsdT02NullAuthority({
   });
 }
 
-export function assertFixture026RsdT02NullMaturationDesign(design) {
-  const ladderStatuses = design?.maturity_ladder?.map(({ status }) => status);
-  const currentArms = design?.current_implementations?.map(({ arm_id: armId }) => armId);
-  const targetArms = design?.target_null_contract?.required_arm_ids;
-  const prototypeParent = design?.parent_artifacts?.find(({ path }) => (
-    path === "rsd-t02-null-prototypes.mjs"
-  ));
-  const runnerReleaseParent = design?.parent_artifacts?.find(({ path }) => (
-    path === "configs/rsd-t02-parameterized-runner-release.json"
-  ));
-  const currentAuthority = deriveFixture026RsdT02NullAuthority({
-    promotion_gates: design?.promotion_gates,
-    active_fitting_blockers: design?.fit_contract?.affected_fitting_blockers,
-    measured_energy_claim: false,
-  });
-  if (
+// The checks below run in order: the first one binds the digest, so the later
+// ones read a design of known shape.
+function identityDiffers(design) {
+  return (
     digest(design) !== FIXTURE_026_RSD_T02_NULL_MATURATION_DESIGN_SHA256
     || design?.schema !== 1
     || design.contract_version !== FIXTURE_026_RSD_T02_NULL_MATURATION_DESIGN_VERSION
     || design.artifact !== "fixture-026"
     || design.track !== "RSD-T02"
     || design.authority !== "prospective-null-maturation-design-only"
-    || !Array.isArray(design.parent_artifacts)
+  );
+}
+
+function parentsDiffer(design) {
+  const prototypeParent = design.parent_artifacts?.find(({ path }) => (
+    path === "rsd-t02-null-prototypes.mjs"
+  ));
+  const runnerReleaseParent = design.parent_artifacts?.find(({ path }) => (
+    path === "configs/rsd-t02-parameterized-runner-release.json"
+  ));
+  return (
+    !Array.isArray(design.parent_artifacts)
     || design.parent_artifacts.length !== 12
     || new Set(design.parent_artifacts.map(({ path }) => path)).size !== 12
     || prototypeParent?.role !== "level-two-null-prototype-implementation"
@@ -208,7 +211,15 @@ export function assertFixture026RsdT02NullMaturationDesign(design) {
     || runnerReleaseParent?.role !== "parameterized-runner-release-closure"
     || runnerReleaseParent.sha256_exact_bytes
       !== FIXTURE_026_RSD_T02_PARAMETERIZED_RUNNER_RELEASE_EXACT_BYTES_SHA256
-    || !Array.isArray(ladderStatuses)
+  );
+}
+
+function ladderOrArmsDiffer(design) {
+  const ladderStatuses = design.maturity_ladder?.map(({ status }) => status);
+  const currentArms = design.current_implementations?.map(({ arm_id: armId }) => armId);
+  const targetArms = design.target_null_contract?.required_arm_ids;
+  return (
+    !Array.isArray(ladderStatuses)
     || ladderStatuses.join("|") !== [
       "fixed-conformance-reference",
       "trainable-public-prototype",
@@ -230,7 +241,12 @@ export function assertFixture026RsdT02NullMaturationDesign(design) {
       || arm.calibrated_probability_output_exists !== false
       || arm.satisfies_mature_null_gate !== false
     ))
-    || design.target_null_contract.primary_property_keys.join("|")
+  );
+}
+
+function targetNullContractDiffers(design) {
+  return (
+    design.target_null_contract.primary_property_keys.join("|")
       !== REQUIRED_PRIMARY_PROPERTIES.join("|")
     || design.target_null_contract.same_fixed_parameter_packet_schema !== true
     || design.target_null_contract.same_allowlisted_causal_fields !== true
@@ -238,7 +254,12 @@ export function assertFixture026RsdT02NullMaturationDesign(design) {
       .join("|") !== REQUIRED_PRIMARY_PROPERTIES.join("|")
     || design.target_null_contract.joint_property_vector_domain_after_causal_memory_activation
       .join("|") !== [...REQUIRED_PRIMARY_PROPERTIES, "causal_memory"].join("|")
-    || design.development_role_contract.assignment_unit !== "canonical-system-instance-id"
+  );
+}
+
+function fitContractDiffers(design) {
+  return (
+    design.development_role_contract.assignment_unit !== "canonical-system-instance-id"
     || design.development_role_contract.current_public_plan_role_assignment_state
       !== "not-created"
     || design.fit_contract.affected_fitting_permitted_now !== false
@@ -249,19 +270,29 @@ export function assertFixture026RsdT02NullMaturationDesign(design) {
     || design.fit_contract.endpoint_aggregation_weight_constraints
       !== "nonnegative-and-sum-over-active-properties-equals-one"
     || design.fit_contract.endpoint_aggregation_weights_used_for_training !== false
-    || design.fit_contract.objective_coefficient_domains?.lambda_E?.lower_bound !== 0
-    || design.fit_contract.objective_coefficient_domains.lambda_E.lower_bound_inclusive !== false
-    || design.fit_contract.objective_coefficient_domains.lambda_E.unit !== "1"
-    || design.fit_contract.objective_coefficient_domains.lambda_E.selection_role !== "fit-only"
+  );
+}
+
+function objectiveCoefficientsDiffer(fitContract) {
+  return (
+    fitContract.objective_coefficient_domains?.lambda_E?.lower_bound !== 0
+    || fitContract.objective_coefficient_domains.lambda_E.lower_bound_inclusive !== false
+    || fitContract.objective_coefficient_domains.lambda_E.unit !== "1"
+    || fitContract.objective_coefficient_domains.lambda_E.selection_role !== "fit-only"
     || ["lambda_P", "lambda_R"].some((coefficient) => (
-      design.fit_contract.objective_coefficient_domains?.[coefficient]?.lower_bound !== 0
-      || design.fit_contract.objective_coefficient_domains[coefficient].lower_bound_inclusive
+      fitContract.objective_coefficient_domains?.[coefficient]?.lower_bound !== 0
+      || fitContract.objective_coefficient_domains[coefficient].lower_bound_inclusive
         !== true
-      || design.fit_contract.objective_coefficient_domains[coefficient].unit !== "1"
-      || design.fit_contract.objective_coefficient_domains[coefficient].selection_role
+      || fitContract.objective_coefficient_domains[coefficient].unit !== "1"
+      || fitContract.objective_coefficient_domains[coefficient].selection_role
         !== "fit-only"
     ))
-    || ![
+  );
+}
+
+function fitSelectionDiffers(design) {
+  return (
+    ![
       "equivalence-mass-coefficient-lambda_E",
       "predictive-loss-coefficient-lambda_P",
       "regularizer-coefficient-lambda_R",
@@ -270,7 +301,12 @@ export function assertFixture026RsdT02NullMaturationDesign(design) {
     ))
     || design.fit_contract.deterministic_tie_break_frozen_before_trial_outcomes !== true
     || design.fit_contract.affected_fitting_blockers?.length !== 3
-    || design.calibration_and_abstention_contract.calibration_may_change_model_weights
+  );
+}
+
+function calibrationOrFreezeOrderDiffers(design) {
+  return (
+    design.calibration_and_abstention_contract.calibration_may_change_model_weights
       !== false
     || design.calibration_and_abstention_contract.final_numeric_common_resource_caps_frozen_before_calibration
       !== true
@@ -287,12 +323,22 @@ export function assertFixture026RsdT02NullMaturationDesign(design) {
     || design.freeze_order[9] !== "one-pass-development-evaluation-and-pilot-variance"
     || design.freeze_order[10]
       !== "null-work-ledger-and-resource-accounting-audited"
-    || design.promotion_gates?.null_maturity?.length !== 10
+  );
+}
+
+function gateCountsDiffer(design) {
+  return (
+    design.promotion_gates?.null_maturity?.length !== 10
     || design.promotion_gates?.comparison_release?.length !== 10
     || design.promotion_gates?.energy_comparison_conditional?.length !== 1
     || Object.values(design.promotion_gates).flat()
       .filter(({ satisfied }) => satisfied).length !== 5
-    || design.promotion_gates.null_maturity.some(({ gate, satisfied }) => (
+  );
+}
+
+function gateStatesDiffer(design) {
+  return (
+    design.promotion_gates.null_maturity.some(({ gate, satisfied }) => (
       satisfied && ![
         "validated-parameterized-transcript-policy-resource-runner",
         "trainable-state-space-prototype-passes",
@@ -321,7 +367,12 @@ export function assertFixture026RsdT02NullMaturationDesign(design) {
     ))
     || design.promotion_gates.energy_comparison_conditional[0].gate
       !== "measured-energy-meter-protocol-frozen"
-    || currentAuthority.active_fitting_blocker_count !== 3
+  );
+}
+
+function authorityDiffers(design, currentAuthority) {
+  return (
+    currentAuthority.active_fitting_blocker_count !== 3
     || currentAuthority.applicable_gate_count !== 20
     || currentAuthority.registered_gate_count !== 21
     || currentAuthority.satisfied_gate_count !== 5
@@ -331,6 +382,27 @@ export function assertFixture026RsdT02NullMaturationDesign(design) {
     || design.comparison_inference_permitted !== false
     || design.claim_eligible !== false
     || design.result_label !== "NO_RESULT"
+  );
+}
+
+export function assertFixture026RsdT02NullMaturationDesign(design) {
+  const currentAuthority = deriveFixture026RsdT02NullAuthority({
+    promotion_gates: design?.promotion_gates,
+    active_fitting_blockers: design?.fit_contract?.affected_fitting_blockers,
+    measured_energy_claim: false,
+  });
+  if (
+    identityDiffers(design)
+    || parentsDiffer(design)
+    || ladderOrArmsDiffer(design)
+    || targetNullContractDiffers(design)
+    || fitContractDiffers(design)
+    || objectiveCoefficientsDiffer(design.fit_contract)
+    || fitSelectionDiffers(design)
+    || calibrationOrFreezeOrderDiffers(design)
+    || gateCountsDiffer(design)
+    || gateStatesDiffer(design)
+    || authorityDiffers(design, currentAuthority)
   ) refuse("design differs from the closed prospective NO_RESULT contract");
   return design;
 }

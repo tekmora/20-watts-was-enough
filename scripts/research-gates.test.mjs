@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -12,6 +12,17 @@ import { fileURLToPath } from "node:url";
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const gateTimeoutMs = 120_000;
 
+// stat follows a root entry that is itself a link, such as a shared node_modules.
+// A link whose target is missing has no directory to point at, so it stays a file link.
+async function linkType(source) {
+  try {
+    return (await stat(source)).isDirectory() ? "junction" : "file";
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    return "file";
+  }
+}
+
 async function withSandbox(copied, callback) {
   const root = await mkdtemp(path.join(os.tmpdir(), "research-gates-"));
   try {
@@ -20,13 +31,15 @@ async function withSandbox(copied, callback) {
       await mkdir(path.dirname(path.join(root, entry)), { recursive: true });
       await cp(path.join(projectRoot, entry), path.join(root, entry), { recursive: true });
     }
-    // Manifest validation refuses symbolic-link traversal for root files such
-    // as lockfiles, so root files are copied and only directories are linked.
+    // Manifest validation fails on a symbolic link at a root file such as a
+    // lockfile, so root files are copied and only directories are linked.
     for (const entry of await readdir(projectRoot, { withFileTypes: true })) {
       if (entry.name === ".git" || copiedTops.has(entry.name)) continue;
       const source = path.join(projectRoot, entry.name);
       if (entry.isFile()) await cp(source, path.join(root, entry.name));
-      else await symlink(source, path.join(root, entry.name));
+      else {
+        await symlink(source, path.join(root, entry.name), await linkType(source));
+      }
     }
     await callback(root);
   } finally {
@@ -69,6 +82,22 @@ function assertRefused(run, pattern) {
   assert.notEqual(run.status, 0, `gate accepted a planted defect:\n${run.output}`);
   assert.match(run.output, pattern);
 }
+
+test("a root entry link gets the type of its target, and a dangling one counts as a file", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "research-gates-link-"));
+  try {
+    await symlink(path.join(root, "missing"), path.join(root, "dangling"), "file");
+    await symlink(root, path.join(root, "directory"), "junction");
+    await symlink(path.join(root, "loop"), path.join(root, "loop"), "file");
+    await writeFile(path.join(root, "plain"), "");
+    assert.equal(await linkType(path.join(root, "dangling")), "file");
+    assert.equal(await linkType(path.join(root, "directory")), "junction");
+    assert.equal(await linkType(path.join(root, "plain")), "file");
+    await assert.rejects(linkType(path.join(root, "loop")), { code: "ELOOP" });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("science taxonomy validator accepts the tree and refuses planted taxonomy defects", async (t) => {
   await withSandbox(

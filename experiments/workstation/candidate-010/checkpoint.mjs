@@ -41,7 +41,7 @@ export async function replaceDurableCheckpoint(file, body) {
     }
     await rename(temporaryPath, file);
     renamed = true;
-    // Windows rejects fsync on a read-only handle. Open the renamed file for
+    // Windows cannot fsync a read-only handle. Open the renamed file for
     // update without modifying it so the final pathname is explicitly synced.
     const destination = await open(file, "r+");
     try {
@@ -121,6 +121,8 @@ function verifyCheckpoint(document) {
  * Opens an append-only scientific ledger and derives resume state from the raw
  * events, never from the checkpoint alone. A checkpoint may safely lag the
  * ledger when a process stops after append and before checkpoint replacement.
+ * The test covers the resume.
+ * Test: "resume reproduces the uninterrupted scientific payload and hash chain"
  */
 export async function openCheckpointLedger({
   rawPath,

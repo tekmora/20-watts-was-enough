@@ -67,8 +67,8 @@
   ],
   "timezone": "Europe/Berlin",
   "constraints": {
-    "node": "26.15.0",
-    "npm": "12.2.2"
+    "node": "26.15.1",
+    "npm": "12.2.3"
   },
   "schedule": [
     "before 6am on monday"
@@ -200,6 +200,20 @@
       "allowedVersions": "<10"
     },
     {
+      "description": "Hold the Candidate 001 arms on the client-go minor of the cluster they run against (v1.36). Pause new VM runs and wait for active runs to finish. From the repository root, run `go -C experiments/workstation/candidate-001/arms mod download` to fill the module cache. Back up harness.config.json and config.identity.json in candidate-001. Move any existing .workingdir/c001-arm-build aside, then run `node experiments/workstation/candidate-001/arm-build.mjs --out .workingdir/c001-arm-build --write-config`. If the refresh fails, restore the previous configuration, module files and build directory together. Resume VM runs only with matching configuration and binaries.",
+      "matchManagers": ["gomod"],
+      "matchFileNames": ["experiments/workstation/candidate-001/arms/go.mod"],
+      "matchPackageNames": ["k8s.io/api", "k8s.io/apimachinery", "k8s.io/client-go"],
+      "allowedVersions": "<0.37"
+    },
+    {
+      "description": "The Semgrep lock is written by uv from requirements.in and overrides.txt, and semgrep limits most of its dependencies. Only semgrep itself gets a proposal; its other pins move when the lock is written again.",
+      "matchManagers": ["pip_requirements"],
+      "matchFileNames": ["tooling/.semgrep/requirements.txt"],
+      "matchPackageNames": ["!semgrep"],
+      "enabled": false
+    },
+    {
       "description": "praetor-managed files: praetorctl adopt ships their updates and praetorctl audit locks them byte for byte",
       "matchFileNames": [
         ".github/workflows/praetor-docs.yml",
@@ -243,6 +257,7 @@
         "tekmora/praetor",
         "tekmora/praetor/**"
       ],
+      "minimumReleaseAge": "7 days",
       "enabled": false
     },
     {

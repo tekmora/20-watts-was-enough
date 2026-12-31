@@ -203,7 +203,7 @@ print(json.dumps({"accepted": accepted, "rejected": rejected}))
   });
   assert.equal(
     t02IdentityDigest(validT02),
-    "41df9daf333f5430fbd0e4fc8dbd1b05e65465bd44085aa6be2eeb8df65402eb",
+    "c7e20ec0481b426402a4f9d4d10e1d565b793987338b4c42d47e98ccc46a3796",
   );
   assertValidT02Checks(validT02.checks);
 });

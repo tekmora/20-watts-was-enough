@@ -58,6 +58,8 @@ const baseRuntimeExpression = "import json, platform; print(json.dumps({'python_
 
 // assertFixture019Runtime refuses a worker environment record that does not match the lock,
 // naming the interpreter, what it reported and what the lock pins.
+// Test: experiments/workstation/fixture-019/python-runtime.test.mjs
+// "a runtime matching the lock passes and every mismatched field is refused"
 export function assertFixture019Runtime(actual, lock, command) {
   if (
     actual?.python_implementation === lock.python_implementation
@@ -98,18 +100,52 @@ function configuredFixture019Python(environment) {
   return configured;
 }
 
-// readPythonEnvironmentLock loads python-environment.lock.json and requires python_version.
 function readPythonEnvironmentLock() {
-  const lock = JSON.parse(readFileSync(lockFilePath, "utf8"));
+  return parsePythonEnvironmentLock(readFileSync(lockFilePath, "utf8"));
+}
+
+// parsePythonEnvironmentLock requires python_version and the NumPy version, which name the
+// cached venv.
+export function parsePythonEnvironmentLock(text) {
+  const lock = JSON.parse(text);
   if (typeof lock.python_version !== "string" || lock.python_version === "") {
     throw new Error("python-environment.lock.json has no python_version.");
+  }
+  if (typeof lock.packages?.numpy !== "string" || lock.packages.numpy === "") {
+    throw new Error("python-environment.lock.json has no NumPy version.");
   }
   return lock;
 }
 
-// matchesLockedRuntime probes command via worker.py's environment action under environment
-// with a 5 s SIGKILL timeout and returns true only when assertFixture019Runtime accepts it.
-function matchesLockedRuntime(command, lock, environment) {
+// cachedVenvDir names the venv after both locked versions, which gives worktrees that pin
+// different versions separate venvs in a shared cache.
+function cachedVenvDir(cacheRoot, lock) {
+  return path.join(cacheRoot, `venv-${lock.python_version}-numpy-${lock.packages.numpy}`);
+}
+
+// brokenRuntimeCodes are the only spawnSync errors that show a broken runtime: its interpreter
+// is missing or its path leads nowhere, or it printed more than spawnSync accepts. Any other
+// error, such as ETIMEDOUT, EAGAIN, EIO or EACCES, says nothing about the probed runtime.
+const brokenRuntimeCodes = new Set(["ENOENT", "ENOTDIR", "ELOOP", "ENOBUFS"]);
+
+// stopSignals end a probe on request from outside, for example when memory ran out or the
+// host shuts down. A crash of the runtime itself has another signal, such as SIGSEGV.
+const stopSignals = new Set(["SIGHUP", "SIGINT", "SIGQUIT", "SIGKILL", "SIGTERM"]);
+
+// unfinishedProbeReason names the error code or signal that ended a probe before it could judge
+// the runtime, and returns null when it did judge it. EPIPE means only that the runtime ended
+// without reading its input, so its signal decides.
+function unfinishedProbeReason(probe) {
+  if (probe.error && probe.error.code !== "EPIPE") {
+    return brokenRuntimeCodes.has(probe.error.code) ? null : probe.error.code ?? probe.error.message;
+  }
+  return stopSignals.has(probe.signal) ? probe.signal : null;
+}
+
+// probeLockedRuntime probes command via worker.py's environment action under environment with a
+// 5 s SIGKILL timeout. It returns "match" only when assertFixture019Runtime accepts the answer,
+// the unfinishedProbeReason when there is one, and "mismatch" otherwise.
+function probeLockedRuntime(command, lock, environment) {
   const probe = spawnSync(command, ["-B", workerScriptPath], {
     cwd: fixtureRoot,
     env: environment,
@@ -119,33 +155,46 @@ function matchesLockedRuntime(command, lock, environment) {
     killSignal: "SIGKILL",
     windowsHide: true,
   });
-  if (probe.error || probe.status !== 0 || typeof probe.stdout !== "string") return false;
+  const unfinished = unfinishedProbeReason(probe);
+  if (unfinished !== null) return unfinished;
+  if (probe.error || probe.status !== 0 || typeof probe.stdout !== "string") return "mismatch";
   try {
     const response = JSON.parse(probe.stdout.trim());
-    if (response?.ok !== true) return false;
+    if (response?.ok !== true) return "mismatch";
     assertFixture019Runtime(response.result, lock, command);
-    return true;
+    return "match";
   } catch {
-    return false;
+    return "mismatch";
   }
 }
 
-// isOwnedDirectory requires target under lstatSync to be a real directory (not a symlink)
-// owned by process.getuid().
+function matchesLockedRuntime(command, lock, environment) {
+  return probeLockedRuntime(command, lock, environment) === "match";
+}
+
+// strictIsOwnedDirectory requires target under lstatSync to be a real directory (not a symlink)
+// owned by process.getuid(). It returns false when target does not exist and throws when it
+// cannot be read.
+function strictIsOwnedDirectory(target) {
+  const info = lstatSync(target, { throwIfNoEntry: false });
+  if (info === undefined) return false;
+  return info.isDirectory() && (process.getuid === undefined || info.uid === process.getuid());
+}
+
+// isOwnedDirectory returns false also when target cannot be read.
 function isOwnedDirectory(target) {
   try {
-    const info = lstatSync(target);
-    return info.isDirectory() && (process.getuid === undefined || info.uid === process.getuid());
+    return strictIsOwnedDirectory(target);
   } catch {
     return false;
   }
 }
 
-// isValidVenv checks that both cacheRoot and venvDir are real user-owned directories and
-// that venvBin passes the locked worker runtime probe.
-function isValidVenv(cacheRoot, venvDir, venvBin, lock, environment) {
-  if (!isOwnedDirectory(cacheRoot) || !isOwnedDirectory(venvDir)) return false;
-  return matchesLockedRuntime(venvBin, lock, environment);
+// probeCachedVenv returns the probeLockedRuntime outcome of venvBin, or "mismatch" when
+// isOwned returns false for cacheRoot or venvDir.
+function probeCachedVenv(cacheRoot, venvDir, venvBin, lock, environment, isOwned = isOwnedDirectory) {
+  if (!isOwned(cacheRoot) || !isOwned(venvDir)) return "mismatch";
+  return probeLockedRuntime(venvBin, lock, environment);
 }
 
 // versionedPythonName derives python{major}.{minor} from a major.minor.micro version string.
@@ -157,19 +206,27 @@ function versionedPythonName(version) {
 // fixture019PythonCommand returns the interpreter Fixture 019 spawns in lookup order:
 // (1) the absolute path in TWENTYW_FIXTURE_019_PYTHON (relative paths are refused so the
 // choice cannot depend on the working directory); (2) a valid user-owned cached venv at
-// <XDG_CACHE_HOME or ~/.cache>/fixture-019-python/venv-<version>/bin/python accepted by the
-// worker runtime probe; (3) python{major}.{minor} on environment.PATH when accepted by the
-// worker runtime probe; or (4) bare `python` as last resort. Never provisions a venv; call
-// provisionFixture019Python for that. Callers still check the runtime against
+// <XDG_CACHE_HOME or ~/.cache>/fixture-019-python/venv-<version>-numpy-<version>/bin/python
+// accepted by the worker runtime probe; (3) python{major}.{minor} on environment.PATH when accepted by the
+// worker runtime probe; or (4) bare `python` as last resort. It does not
+// provision a venv; provisionFixture019Python does. Callers still check the runtime against
 // python-environment.lock.json.
+// Test: experiments/workstation/fixture-019/python-runtime.test.mjs
+// "a relative interpreter path is refused with the variable name"
+// Test: experiments/workstation/fixture-019/python-runtime.test.mjs
+// "an absolute interpreter path is used as given"
+// Test: experiments/workstation/fixture-019/python-runtime.test.mjs
+// "unset or empty interpreter override resolves cached venv, matching PATH python, then bare python"
+// Test: experiments/workstation/fixture-019/python-runtime.test.mjs
+// "a cached venv is refused when venvDir or cache root is a symbolic link to a matching venv"
 export function fixture019PythonCommand(environment = process.env) {
   const configured = configuredFixture019Python(environment);
   if (configured !== null) return configured;
   const lock = readPythonEnvironmentLock();
   const cacheRoot = fixture019CacheRoot(environment);
-  const venvDir = path.join(cacheRoot, `venv-${lock.python_version}`);
+  const venvDir = cachedVenvDir(cacheRoot, lock);
   const venvBin = path.join(venvDir, "bin", "python");
-  if (isValidVenv(cacheRoot, venvDir, venvBin, lock, environment)) return venvBin;
+  if (probeCachedVenv(cacheRoot, venvDir, venvBin, lock, environment) === "match") return venvBin;
   const versioned = versionedPythonName(lock.python_version);
   if (matchesLockedRuntime(versioned, lock, environment)) return versioned;
   return "python";
@@ -261,8 +318,99 @@ function publishStagedVenv(staging, venvDir) {
   if (movedExisting) rmSync(oldDir, { recursive: true, force: true });
 }
 
-// assertProvisionTimeout rejects non-integer or non-positive millisecond bounds before any
-// provisioning probe or child process starts.
+// strictEntryIdentity returns the device, inode and creation time of target, because a file
+// system may give the inode of a removed directory to a new one. It returns null only when
+// target does not exist and throws when it cannot be read.
+function strictEntryIdentity(target) {
+  const info = lstatSync(target, { bigint: true, throwIfNoEntry: false });
+  return info === undefined ? null : `${info.dev}:${info.ino}:${info.birthtimeNs}`;
+}
+
+// entryIdentity returns null also when target cannot be read, so an unusable cache does not
+// stop the lookup of a matching interpreter on PATH.
+function entryIdentity(target) {
+  try {
+    return strictEntryIdentity(target);
+  } catch {
+    return null;
+  }
+}
+
+// acquirePublicationLock creates lockDir, which only one process can do, and returns its
+// identity. It waits up to timeoutMs while another process holds the lock and leaves that
+// process's lock in place. A lock whose identity cannot be read could not be released later, so
+// that case throws before anything is published.
+function acquirePublicationLock(lockDir, timeoutMs) {
+  const deadline = performance.now() + timeoutMs;
+  while (performance.now() < deadline) {
+    try {
+      mkdirSync(lockDir, { mode: 0o700 });
+      const identity = entryIdentity(lockDir);
+      if (identity !== null) return identity;
+      throw new Error(
+        `Fixture 019 venv publication lock ${lockDir} was created but could not be read. `
+        + "Remove that directory if it is still there and no other process is preparing the environment.",
+      );
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+  }
+  throw new Error(
+    `Fixture 019 venv publication lock ${lockDir} was still held after ${timeoutMs} ms. `
+    + "It may be left over from a process that was killed or could not read its lock again. "
+    + "Remove that directory if no other process is preparing the environment.",
+  );
+}
+
+// assertReplaceable throws when the venv at venvDir has to stay in place: the check with the
+// given outcome did not finish, so workers may be using a valid venv, or the entry is not the
+// one named by identityBefore, because another process published it or the first read failed.
+// An entry that cannot be read now also throws.
+function assertReplaceable(venvDir, identityBefore, outcome) {
+  if (outcome !== "mismatch") {
+    throw new Error(
+      `The locked runtime check of the Fixture 019 venv ${venvDir} ran out of time, was stopped from outside or could not start (${outcome}), so the venv was left in place. `
+      + "Run the command again when the host is less busy. "
+      + "If the same error returns, remove that directory when no other process uses it.",
+    );
+  }
+  const current = strictEntryIdentity(venvDir);
+  if (current !== null && current !== identityBefore) {
+    throw new Error(
+      `Fixture 019 venv ${venvDir} failed the locked runtime check and was left in place, because it is not known to be the one from before the build. `
+      + "Another process published it in the meantime, or the first read of the directory failed. "
+      + "If the same error returns, remove that directory when no other process uses it.",
+    );
+  }
+}
+
+// publishUnlessUsable publishes staging under the publication lock and returns true. It
+// returns false when probe matches the venv at venvDir, which running workers may already
+// use: another process published it, or its first check failed for a passing reason. A venv
+// that does not match is replaced only when assertReplaceable accepts that.
+function publishUnlessUsable(staging, venvDir, identityBefore, lockTimeoutMs, probe) {
+  const lockDir = `${venvDir}.lock`;
+  const ownLock = acquirePublicationLock(lockDir, lockTimeoutMs);
+  try {
+    const outcome = probe();
+    if (outcome === "match") return false;
+    assertReplaceable(venvDir, identityBefore, outcome);
+    publishStagedVenv(staging, venvDir);
+    return true;
+  } finally {
+    // Someone may have removed the lock by hand, and another process may have taken a new one.
+    // The check and the removal are two steps, so a lock taken exactly between them is still
+    // removed. Decision 0142 records this limit; a lock file would have it too.
+    if (entryIdentity(lockDir) === ownLock) rmSync(lockDir, { recursive: true, force: true });
+  }
+}
+
+// assertProvisionTimeout rejects non-integer or non-positive millisecond bounds.
+// provisionFixture019Python calls it first; the test sees that no cache directory
+// is made.
+// Test: experiments/workstation/fixture-019/python-runtime.test.mjs
+// "provisionFixture019Python rejects non-positive or non-integer timeout bounds before any subprocess"
 function assertProvisionTimeout(name, value) {
   if (!Number.isSafeInteger(value) || value <= 0) {
     throw new Error(`${name} must be a positive integer, got ${String(value)}.`);
@@ -275,8 +423,8 @@ function isKillablePid(pid) {
 
 // killProvisionProcessGroup sends SIGKILL to a POSIX child's process group,
 // ignoring ESRCH when the group already exited.
-function killProvisionProcessGroup(pid) {
-  // POSIX kill(-1) signals every user process; a spawned child pid is always above 1.
+export function killProvisionProcessGroup(pid) {
+  // POSIX kill(-1) signals every user process; a spawned child's pid is above 1.
   if (process.platform === "win32" || !isKillablePid(pid)) return;
   try {
     process.kill(-pid, "SIGKILL");
@@ -347,21 +495,26 @@ function buildStagedVenv(baseCommand, staging, lock, environment, { venvTimeoutM
 // verifies a base interpreter (python{major}.{minor}, then python) for exact implementation
 // and version, builds and validates in staging under optional positive-integer millisecond
 // bounds (60 s venv and 120 s pip install by default, killing the step's process group on
-// timeout or signal), and publishes atomically. Intended for test setup, not the runner CLI
-// execution path.
+// timeout or signal), and publishes under a lock it waits for at most lockTimeoutMs (30 s by
+// default), keeping a venv that passes a second check there and refusing to replace one whose
+// second check did not finish, whose directory or cache root cannot be read, or that another
+// process published. Intended for test setup, not the runner CLI execution path.
 export function provisionFixture019Python(
   environment = process.env,
-  { venvTimeoutMs = 60000, installTimeoutMs = 120000 } = {},
+  { venvTimeoutMs = 60000, installTimeoutMs = 120000, lockTimeoutMs = 30000 } = {},
 ) {
   assertProvisionTimeout("venvTimeoutMs", venvTimeoutMs);
   assertProvisionTimeout("installTimeoutMs", installTimeoutMs);
+  assertProvisionTimeout("lockTimeoutMs", lockTimeoutMs);
   const configured = configuredFixture019Python(environment);
   if (configured !== null) return configured;
   const lock = readPythonEnvironmentLock();
   const cacheRoot = fixture019CacheRoot(environment);
-  const venvDir = path.join(cacheRoot, `venv-${lock.python_version}`);
+  const venvDir = cachedVenvDir(cacheRoot, lock);
   const venvBin = path.join(venvDir, "bin", "python");
-  if (isValidVenv(cacheRoot, venvDir, venvBin, lock, environment)) return venvBin;
+  // Read before the check: a venv published after this line must count as another one.
+  const identityBefore = entryIdentity(venvDir);
+  if (probeCachedVenv(cacheRoot, venvDir, venvBin, lock, environment) === "match") return venvBin;
   const versioned = versionedPythonName(lock.python_version);
   if (matchesLockedRuntime(versioned, lock, environment)) return versioned;
   const baseCommand = selectBaseInterpreter(versioned, lock, environment);
@@ -374,17 +527,22 @@ export function provisionFixture019Python(
   let published = false;
   try {
     buildStagedVenv(baseCommand, staging, lock, environment, { venvTimeoutMs, installTimeoutMs });
-    publishStagedVenv(staging, venvDir);
-    published = true;
+    // A directory that cannot be read here may be a valid venv in use, so the read is strict.
+    const probe = () => probeCachedVenv(cacheRoot, venvDir, venvBin, lock, environment, strictIsOwnedDirectory);
+    published = publishUnlessUsable(staging, venvDir, identityBefore, lockTimeoutMs, probe);
   } finally {
     if (!published) rmSync(staging, { recursive: true, force: true });
   }
   return venvBin;
 }
 
-const coreSources = [
+// coreSources lists the runner, the worker, every module of this repository that they import,
+// tracks.mjs, the output schema and the Python lock. Their hashes bind a run to them, so a new
+// import belongs in this list. runIdentity binds the configuration and the seeds separately.
+export const coreSources = [
   "../lib/checkpoint-ledger.mjs",
   "../lib/exact-keys.mjs",
+  "../lib/execution-receipt.mjs",
   "../lib/output-lock.mjs",
   "analysis.py",
   "contract.mjs",
@@ -1534,9 +1692,11 @@ async function isNonemptyRawWithoutCheckpoint(rawPath, checkpointPath) {
   }
 }
 
-// openRunLedger opens the checkpoint ledger bound to the supplied run identity and Fixture
-// 019 record contract, refuses adopting a nonempty ledger without checkpoint.json, and
+// openRunLedger opens the checkpoint ledger bound to the supplied run identity
+// and the Fixture 019 record contract, refuses adopting a nonempty ledger without checkpoint.json, and
 // writes an initial 0-record identity-bound checkpoint before the first append.
+// The test covers the checkpoint.
+// Test: "fresh run writes initial checkpoint before first append and resume refuses missing or mismatched stale checkpoint"
 async function openRunLedger(rawPath, checkpointPath, identity, track) {
   let ledger;
   try {
@@ -1569,8 +1729,10 @@ async function openRunLedger(rawPath, checkpointPath, identity, track) {
   return ledger;
 }
 
-// prepareRunDirectory requires the output's existence to match the resume request and
-// rejects unsafe paths or non-regular run files before execution can write evidence.
+// prepareRunDirectory rejects an output redirected outside the repository. It
+// also throws when the output's existence does not match the resume request or
+// a run file is not a regular file. The test covers the redirected output.
+// Test: "output creation refuses a repository junction redirected outside the repository"
 async function prepareRunDirectory(directory, resume) {
   await assertSafeOutputPath(directory);
   await mkdir(path.dirname(directory), { recursive: true });
@@ -1591,8 +1753,10 @@ async function prepareRunDirectory(directory, resume) {
   ].map((name) => assertRegularOutputFile(path.join(directory, name), { allowMissing: true })));
 }
 
-// simulateRemainingUnits runs only unfinished work, refuses responses for another unit, and
-// refreshes a stale checkpoint even when no units remain.
+// simulateRemainingUnits runs only unfinished work, throws when the worker
+// answers for another unit, and refreshes a stale checkpoint even when no units
+// remain. The test covers the refresh.
+// Test: "resume refreshes stale checkpoint when no units remain, refuses missing checkpoint, and leaves current checkpoint untouched"
 async function simulateRemainingUnits(worker, ledger, units, track) {
   const remaining = remainingWorkUnits(units, ledger.completedWorkKeys(), track.unitWorkKey);
   for (const unit of remaining) {

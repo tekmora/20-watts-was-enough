@@ -24,8 +24,10 @@ function processExited(pid) {
   }
 }
 
-// Opens the lock without following a symlink; the owner record and identity
-// come from this handle, never from a second lookup of the path.
+// Opens the lock without following a symlink where the platform has O_NOFOLLOW.
+// removeStaleLock takes the owner record and the identity from this handle.
+// The test shows that a symlink to a stale record is refused and its target kept.
+// Test: "exclusive publication lock keeps every lock it cannot prove stale"
 async function openLockRecord(file) {
   try {
     return await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
