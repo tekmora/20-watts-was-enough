@@ -11,6 +11,9 @@ import {
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
 import { parseDocument } from "yaml";
 
 import { assertBookManifestContract } from "./lib/book-manifest-contract.mjs";
@@ -246,6 +249,19 @@ export function validateResearchDisclosure(disclosure, version, relativePath = `
 
 const releaseStatusHeading = "## What this release shows";
 const releaseStatusParts = ["### Evidence", "### Plan", "### Missing"];
+const disclosureParser = unified().use(remarkParse).use(remarkGfm);
+const referenceNodeTypes = new Set([
+  "definition", "footnoteDefinition", "footnoteReference", "imageReference", "linkReference",
+]);
+
+function holdsReferenceNode(nodes) {
+  const pending = [...nodes];
+  for (let index = 0; index < pending.length; index += 1) {
+    if (referenceNodeTypes.has(pending[index].type)) return true;
+    pending.push(...(pending[index].children ?? []));
+  }
+  return false;
+}
 
 // The status section opens the release notes, so a reader learns what is shown,
 // planned and missing before the change list. Its links are relative in the
@@ -255,11 +271,25 @@ export function extractReleaseStatus(disclosure, tag, relativePath) {
     !/<[!?]|^\s*(?:```|~~~|<(?!https:\/\/))/mu.test(disclosure),
     `${relativePath} may hold no HTML block or code fence, because either can hide the status section`,
   );
-  const lines = disclosure.replaceAll("\r\n", "\n").split("\n");
-  const starts = lines.flatMap((line, index) => (line === releaseStatusHeading ? [index] : []));
+  // A lone CR ends a line for the parser too, so both must count lines alike.
+  const normalized = disclosure.replace(/\r\n?/gu, "\n");
+  const lines = normalized.split("\n");
+  // The whole record is parsed, so a reference defined after the section still counts as one.
+  const blocks = disclosureParser.parse(normalized).children;
+  const starts = blocks.flatMap((node, index) => (
+    node.type === "heading" && lines[node.position.start.line - 1] === releaseStatusHeading ? [index] : []
+  ));
   invariant(starts.length === 1, `${relativePath} must contain exactly one ${releaseStatusHeading}`);
-  const next = lines.findIndex((line, index) => index > starts[0] && line.startsWith("## "));
-  const section = lines.slice(starts[0], next === -1 ? lines.length : next);
+  const next = blocks.findIndex((node, index) => index > starts[0] && node.type === "heading" && node.depth <= 2);
+  const end = next === -1 ? blocks.length : next;
+  invariant(
+    !holdsReferenceNode(blocks.slice(starts[0], end)),
+    `${relativePath} ${releaseStatusHeading} may hold only inline links to https:// or ../../ targets`,
+  );
+  const section = lines.slice(
+    blocks[starts[0]].position.start.line - 1,
+    next === -1 ? lines.length : blocks[next].position.start.line - 1,
+  );
 
   const headings = section.filter((line) => line.startsWith("### "));
   invariant(

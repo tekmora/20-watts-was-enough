@@ -335,7 +335,7 @@ func runRendererOnce(
 	if err != nil {
 		return err
 	}
-	_, err = executor.run(ctx, commandRequest{
+	output, err := executor.run(ctx, commandRequest{
 		operation:      "run pinned PDF renderer image",
 		renderSequence: renderSequence,
 		directory:      configuration.RepositoryRoot,
@@ -347,6 +347,9 @@ func runRendererOnce(
 	})
 	if err != nil {
 		return errors.Join(err, cleanupContainer(executor, containerName, configuration.Lock.Limits.OutputBytes))
+	}
+	if err := rejectUnenforcedMemoryLimit(output); err != nil {
+		return err
 	}
 	return checkAuthorityUnchanged(ctx, configuration)
 }
@@ -388,6 +391,19 @@ func rejectTimestampRewriteWarnings(output []byte) error {
 		strings.Contains(message, " to match source-date-epoch ")
 	if strings.Contains(message, missingEpoch) || rewriteFailure {
 		return errors.New("BuildKit did not apply the required PDF renderer timestamp rewrite")
+	}
+	return nil
+}
+
+// rejectUnenforcedMemoryLimit fails a container run whose memory or swap limit
+// the Docker daemon dropped. The daemon then only warns (moby
+// daemon/daemon_unix.go, verifyPlatformContainerResources). Without a memory
+// limit it drops the swap limit too and prints only the memory warning.
+func rejectUnenforcedMemoryLimit(output []byte) error {
+	for _, limit := range []string{"memory", "swap"} {
+		if strings.Contains(string(output), "kernel does not support "+limit+" limit capabilities") {
+			return fmt.Errorf("the Docker daemon cannot limit %s on this host, so the PDF renderer limits do not hold; enable cgroup memory and swap accounting", limit)
+		}
 	}
 	return nil
 }

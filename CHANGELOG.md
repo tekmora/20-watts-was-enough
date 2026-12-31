@@ -258,6 +258,7 @@ the exact diff; this file records why the project changed.
 - Give the book renderer 8 GiB of memory and no swap. The 4 GiB limit held only
   on a host with swap: Docker allows as much swap again when no swap limit is
   set. On a clean machine without swap the browser was killed during printing.
+  The render now fails on a host where Docker cannot limit memory or swap.
   The need varies between runs: six renders on a host with 32 CPUs peaked at
   4.8 to 6.2 GiB, page cache included.
 

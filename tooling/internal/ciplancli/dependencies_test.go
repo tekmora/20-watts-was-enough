@@ -19,7 +19,8 @@ const toolingImport = "github.com/cordanaLLM/20-watts-was-enough/tooling/"
 
 // dependencyListBudget bounds one go list run. Each subtest owns its budget, so a slow
 // first command (cold GOCACHE on a loaded runner) cannot spend the next command's time.
-const dependencyListBudget = 30 * time.Second
+// A Windows runner has needed more than 30 s for the first listing.
+const dependencyListBudget = 2 * time.Minute
 
 // Both workflow executables must remain outside experiment package initialisation.
 // List production dependencies, not test imports; reject every unknown non-standard

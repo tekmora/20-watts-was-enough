@@ -226,7 +226,9 @@ test("release preparation binds versions, the locked graph, licence material, no
   assert.ok(notes.includes(
     `- One sourced claim in the [ledger](https://github.com/cordanaLLM/20-watts-was-enough/blob/${tag}/research/claims.md).\n`,
   ));
-  assert.ok(notes.indexOf("### Missing") < notes.indexOf("## [0.1.0] - 2026-08-05"));
+  const missingIndex = notes.indexOf("\n### Missing\n\n- No result.\n");
+  assert.notEqual(missingIndex, -1);
+  assert.ok(missingIndex < notes.indexOf("## [0.1.0] - 2026-08-05"));
   assert.match(notes, /^## \[0\.1\.0\] - 2026-08-05/mu);
   assert.doesNotMatch(await readFile(path.join(outputRoot, "release-notes.md"), "utf8"), /0\.0\.9/u);
   assert.match(
@@ -691,6 +693,13 @@ test("release preparation refuses notes that do not separate evidence, plan and 
     ["](../../research/claims.md)", "](../claims.md)", /only inline links to https/u],
     ["](../../research/claims.md)", "](#plan)", /only inline links to https/u],
     ["- No result.\n", "- No [result][r].\n\n[r]: ../claims.md\n", /only inline links to https/u],
+    ["### Plan\n", "# Appendix\n\n### Plan\n", /must hold ### Evidence, ### Plan, ### Missing in that order/u],
+    ["### Plan\n", "Appendix\n===\n\n### Plan\n", /must hold ### Evidence, ### Plan, ### Missing in that order/u],
+    [
+      "- No result.\n\n## Contributors and responsibility\n",
+      "- No [result].\n\n## Contributors and responsibility\n\n[result]: https://example.org/claims\n",
+      /only inline links to https/u,
+    ],
   ]) {
     await writeFile(disclosurePath, complete.replace(from, to));
     await assert.rejects(prepareReleaseAssets({
@@ -707,6 +716,10 @@ test("release status reads a disclosure with Windows line ends", () => {
     extractReleaseStatus(disclosure.replaceAll("\n", "\r\n"), tag, disclosureRelativePath),
     extractReleaseStatus(disclosure, tag, disclosureRelativePath),
   );
+  const loneReturn = extractReleaseStatus(
+    disclosure.replace("- No result.\n", "- No result.\r- No figure.\n"), tag, disclosureRelativePath,
+  );
+  assert.ok(loneReturn.endsWith("- No result.\n- No figure."));
 });
 
 test("rc version agreement requires the base manifests and dated changelog", async (t) => {
