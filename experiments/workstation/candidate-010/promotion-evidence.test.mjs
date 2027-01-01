@@ -621,7 +621,8 @@ function createFixtureEnergyReading(index, interval, arm) {
     calibration: {
       calibration_id: "temporary-contract-test-calibration",
       calibrated_at: "2026-01-01T00:00:00.000Z",
-      valid_until: "2027-01-01T00:00:00.000Z",
+      // The run is timed by the real clock, so a fixed end date would expire.
+      valid_until: new Date(Date.parse(interval.ended_at) + 86_400_000).toISOString(),
       relative_standard_uncertainty: 0.01,
       coverage_factor: 2,
       traceability_reference: "test-only contract fixture; no empirical claim",
