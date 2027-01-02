@@ -70,8 +70,8 @@ and admission-emulation accounting are described in the artifact README.
 ## CI scheduling
 
 `npm run check` remains the complete local merge floor and runs the workstation
-inventory through one bounded Go aggregate with four active commands by
-default and a hard ceiling of eight. GitHub full CI separately runs the
+inventory through one bounded Go aggregate with eight active commands, which
+is also the hard ceiling. GitHub full CI separately runs the
 non-workstation quality gate, workstation core, and a closed test matrix. Under
 [decision 0065](../../decisions/0065-isolate-fixture-026-ledger-semantics.md),
 Fixture 026 uses eight fixed file-level jobs and Fixture 029 uses two. The
