@@ -262,6 +262,10 @@ the exact diff; this file records why the project changed.
   The need varies between runs: six renders on a host with 32 CPUs peaked at
   4.8 to 6.2 GiB, page cache included.
 
+- The local workstation suite runs eight jobs at once instead of four. In two
+  rounds on a 32-thread host it took 768 and 724 s, against 1070 and 901 s
+  with four jobs. CI starts these jobs separately and is unchanged.
+
 - Name the experiment images under `ghcr.io/tekmora`, where the release
   workflow publishes them. Images of v0.4.0 and v0.4.1 stay
   under `ghcr.io/cordanallm`, those of v0.3.0 under `ghcr.io/lusoris`.
