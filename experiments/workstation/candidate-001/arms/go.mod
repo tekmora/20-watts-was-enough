@@ -3,9 +3,9 @@ module github.com/cordanaLLM/20-watts-was-enough/experiments/workstation/candida
 go 1.27.5
 
 require (
-	k8s.io/api v0.36.6
-	k8s.io/apimachinery v0.36.6
-	k8s.io/client-go v0.36.6
+	k8s.io/api v0.36.8
+	k8s.io/apimachinery v0.36.8
+	k8s.io/client-go v0.36.8
 )
 
 require (
