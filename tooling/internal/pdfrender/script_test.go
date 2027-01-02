@@ -28,6 +28,48 @@ func (executor *visualExecutor) run(ctx context.Context, request commandRequest)
 	return nil, nil
 }
 
+// dockerSwapWarning is the warning a daemon without swap accounting prints for a
+// container run that still exits 0.
+const dockerSwapWarning = "WARNING: Your kernel does not support swap limit capabilities or the cgroup is not mounted. Memory limited without swap.\n"
+
+type swapWarningExecutor struct{ recordingExecutor }
+
+func (executor *swapWarningExecutor) run(ctx context.Context, request commandRequest) ([]byte, error) {
+	output, err := executor.recordingExecutor.run(ctx, request)
+	if err == nil && len(request.arguments) > 0 && request.arguments[0] == "run" {
+		output = append([]byte(dockerSwapWarning), output...)
+	}
+	return output, err
+}
+
+func TestContainerRunsRejectADroppedSwapLimit(t *testing.T) {
+	for name, run := range map[string]func(Configuration, commandExecutor, string) error{
+		"PDF": func(configuration Configuration, executor commandExecutor, _ string) error {
+			_, err := renderWithDependencies(context.Background(), configuration, "main", "", noOpPreparer{}, executor)
+			return err
+		},
+		"visual capture": func(configuration Configuration, executor commandExecutor, directory string) error {
+			_, err := captureVisualWithDependencies(context.Background(), configuration, directory, noOpPreparer{}, executor)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			executor := &swapWarningExecutor{recordingExecutor{imageID: testImageID}}
+			err := run(renderConfiguration(t), executor, t.TempDir())
+			if err == nil || !strings.Contains(err.Error(), "cannot limit swap") {
+				t.Fatalf("error=%v; want the dropped swap limit named", err)
+			}
+		})
+	}
+	memoryWarning := "WARNING: Your kernel does not support memory limit capabilities or the cgroup is not mounted. Limitation discarded.\n"
+	if err := rejectUnenforcedMemoryLimit([]byte(memoryWarning)); err == nil || !strings.Contains(err.Error(), "cannot limit memory") {
+		t.Fatalf("error=%v; want the dropped memory limit named", err)
+	}
+	if err := rejectUnenforcedMemoryLimit([]byte("WARNING: unrelated\n")); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestVisualArgumentsReuseThePDFHardening(t *testing.T) {
 	configuration := renderConfiguration(t)
 	directory := t.TempDir()
@@ -45,6 +87,12 @@ func TestVisualArgumentsReuseThePDFHardening(t *testing.T) {
 	for _, flag := range []string{"--read-only", "--cap-drop", "--security-opt", "--network", "--memory", "--pids-limit"} {
 		if !slices.Contains(prefix, flag) {
 			t.Fatalf("missing hardening %s", flag)
+		}
+	}
+	want := decimal(configuration.Lock.Limits.MemoryBytes)
+	for _, flag := range []string{"--memory", "--memory-swap"} {
+		if at := slices.Index(prefix, flag); at < 0 || prefix[at+1] != want {
+			t.Fatalf("%s is not the locked memory limit in %v", flag, prefix)
 		}
 	}
 }

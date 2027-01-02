@@ -295,17 +295,28 @@ be pulled without credentials from a fresh, empty Docker configuration. GitHub
 [creates a new package as private by
 default](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility),
 even when its linked repository is public. GitHub also warns that changing a
-package from private to public is irreversible. For the v0.3.0 release, this
-one-time settings action is limited to these three package identities:
+package from private to public is irreversible. The first release after the
+move to the `tekmora` organisation creates new packages, so this one-time
+settings action is needed again, limited to these three package identities:
 
-- `ghcr.io/cordanallm/20-watts-was-enough-20w`
-- `ghcr.io/cordanallm/20-watts-was-enough-fixture-007`
-- `ghcr.io/cordanallm/20-watts-was-enough-fixture-019`
+- `ghcr.io/tekmora/20-watts-was-enough-20w`
+- `ghcr.io/tekmora/20-watts-was-enough-fixture-007`
+- `ghcr.io/tekmora/20-watts-was-enough-fixture-019`
 
-The first run that creates them can therefore stop at this gate. Set only these
-packages to **Public** in GitHub's package settings, then manually rerun the
-same exact release tag. Do not create or move a replacement tag to pass the
-visibility gate.
+Images of v0.4.0 and v0.4.1 stay under `ghcr.io/cordanallm/`, those of v0.3.0
+under `ghcr.io/lusoris/`. The manifests of the release candidates `v0.5.0-rc.1`
+and `v0.5.0-rc.2` also name `ghcr.io/cordanallm/`.
+
+A fork publishes under its own name, so its CI stops until these places name the
+fork: `ImageRepository` in `tooling/internal/experiment/catalog.go`, the `image`
+pattern in the [manifest schema](../experiments/workstation/manifest.schema.json),
+and the `image` field of each manifest in `experiments/workstation/manifests/`
+that declares a release image.
+
+The first run that creates the new packages can therefore stop at this gate.
+Set only these packages to **Public** in GitHub's package settings, then
+manually rerun the same exact release tag. Do not create or move a replacement
+tag to pass the visibility gate.
 
 Repository [immutable releases must be
 enabled](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)
@@ -324,7 +335,7 @@ adds that file to `SHA256SUMS`, verifies the complete checksum inventory, and
 attests every asset before publication. Release notes remain presentation;
 editing prose cannot change the persisted container authority.
 
-Tags published before the transfer to `cordanaLLM` (`v0.2.0`, `v0.3.0`) cannot be rerun: their recorded image identities carry the previous owner, and the read-only preflight rejects the identity prefix by design. Their published assets and digests remain valid as released.
+Tags published before the move to `tekmora` (`v0.4.1` and earlier, `v0.5.0-rc.1` and `v0.5.0-rc.2`) cannot be rerun: their recorded image identities carry the previous owner, and the read-only preflight rejects the identity prefix by design. Their published assets and digests remain valid as released.
 
 A same-tag run begins with a read-only preflight. The Go release command reads
 every source asset twice, binds initial and final directory snapshots, and

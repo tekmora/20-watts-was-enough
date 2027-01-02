@@ -26,7 +26,7 @@ import (
 const (
 	expectedArtifactJobs         = 23
 	maximumSuiteJobs             = 32
-	defaultConcurrency           = 4
+	defaultConcurrency           = 8
 	maximumConcurrency           = 8
 	maximumJobDuration           = 30 * time.Minute
 	maximumJobOutputBytes        = 2 << 20

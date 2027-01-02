@@ -617,7 +617,7 @@ func writeManifestFileContent(parentRoot *os.Root, name string, body []byte) (wr
 	if err := file.Sync(); err != nil {
 		return nil, true, fmt.Errorf("synchronise CLRS generator wheelhouse manifest: %w", err)
 	}
-	if err := file.Chmod(0o644); err != nil {
+	if err := file.Chmod(0o644); err != nil { //#nosec G302 -- wheelhouse manifest is a tracked file that review tools read
 		return nil, true, fmt.Errorf("set CLRS generator wheelhouse manifest mode: %w", err)
 	}
 	writtenState, err = file.Stat()

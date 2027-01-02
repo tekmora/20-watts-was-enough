@@ -27,9 +27,11 @@ assignment exactly.
 
 ## Run the released image
 
-A v0.3.0 or later release whose source contains and passes the release workflow
+A v0.5.0 or later release whose source contains and passes the release workflow
 publishes the scoped Linux `amd64` image at
-`ghcr.io/cordanallm/20-watts-was-enough-fixture-019`. It binds Node.js 26.15.1,
+`ghcr.io/tekmora/20-watts-was-enough-fixture-019`. Earlier
+images keep their [former addresses](../README.md#run-a-released-experiment-image).
+The image binds Node.js 26.15.1,
 CPython 3.15.3 and NumPy 2.5.5 for this fixture only at this source revision;
 an earlier release binds the versions in its own
 `python-environment.lock.json`. The Go packager gives the

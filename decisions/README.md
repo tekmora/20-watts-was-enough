@@ -74,7 +74,7 @@ than silently changing its outcome.
 | [0067](0067-bind-public-research-objects-to-exact-maintained-identity.md) | Bind public research objects to exact maintained identity | accepted |
 | [0068](0068-run-workstation-tests-through-the-bounded-go-catalogue.md) | Run workstation tests through the bounded Go catalogue | accepted; clause 2's eight-command local default partly superseded by [0070](0070-default-the-local-workstation-aggregate-to-four-commands.md) |
 | [0069](0069-map-ci-deletions-through-their-owning-lanes.md) | Map CI deletions through their owning lanes | superseded by [0088](0088-impact-scope-ci-and-local-validation.md) |
-| [0070](0070-default-the-local-workstation-aggregate-to-four-commands.md) | Default the local workstation aggregate to four commands | accepted |
+| [0070](0070-default-the-local-workstation-aggregate-to-four-commands.md) | Default the local workstation aggregate to four commands | accepted; clause 1's four-command default partly superseded by [0143](0143-default-the-local-workstation-aggregate-to-eight-commands.md) |
 | [0071](0071-lock-the-clrs-generator-wheel-selection.md) | Lock the CLRS generator wheel selection | accepted |
 | [0072](0072-run-browser-contracts-in-isolated-processes.md) | Run browser contracts in isolated processes | accepted |
 | [0073](0073-publish-pdf-tools-evidence-from-unnamed-pinned-files.md) | Publish each PDF-tools candidate as one atomic bundle | accepted |
@@ -144,3 +144,4 @@ than silently changing its outcome.
 | [0140](0140-let-the-update-bot-move-every-copy-of-a-pin.md) | Let the update bot move every copy of a pin | accepted |
 | [0141](0141-run-required-checks-on-merge-groups.md) | Run every required check on merge groups | accepted |
 | [0142](0142-split-fixture-019-into-two-shards.md) | Split Fixture 019 into two shards | accepted |
+| [0143](0143-default-the-local-workstation-aggregate-to-eight-commands.md) | Default the local workstation aggregate to eight commands | accepted |

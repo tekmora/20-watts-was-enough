@@ -620,7 +620,7 @@ func writeUnnamedReceiptContents(temporary *os.File, temporaryInformation os.Fil
 	if _, err := temporary.Write(body); err != nil {
 		return nil, fmt.Errorf("write unnamed PDF-tools reproduction receipt: %w", err)
 	}
-	if err := temporary.Chmod(0o644); err != nil {
+	if err := temporary.Chmod(0o644); err != nil { //#nosec G302 -- reproduction receipt is a published record that review tools read
 		return nil, fmt.Errorf("normalise unnamed PDF-tools reproduction receipt: %w", err)
 	}
 	if err := temporary.Sync(); err != nil {

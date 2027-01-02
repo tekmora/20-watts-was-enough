@@ -64,6 +64,7 @@ func runExperimentReleasePlan(arguments []string, stdout, stderr io.Writer) int 
 	flags.SetOutput(stderr)
 	root := flags.String("root", ".", "repository root")
 	jsonOutput := flags.Bool("json", false, "write the plan as JSON")
+	imageRepository := flags.String("image-repository", "", "refuse a plan that names images outside this registry path")
 	if err := flags.Parse(arguments); err != nil || flags.NArg() != 0 {
 		return 2
 	}
@@ -72,7 +73,24 @@ func runExperimentReleasePlan(arguments []string, stdout, stderr io.Writer) int 
 		fmt.Fprintf(stderr, "Load experiment release plan: %v\n", err)
 		return 1
 	}
-	if *jsonOutput {
+	if flagGiven(flags, "image-repository") {
+		if err := experiment.CheckImageRepository(plan, *imageRepository); err != nil {
+			fmt.Fprintf(stderr, "Check release image names: %v\n", err)
+			return 1
+		}
+	}
+	return writeReleasePlan(plan, *jsonOutput, stdout, stderr)
+}
+
+// flagGiven separates an empty value, which must fail, from an absent flag.
+func flagGiven(flags *flag.FlagSet, name string) bool {
+	given := false
+	flags.Visit(func(set *flag.Flag) { given = given || set.Name == name })
+	return given
+}
+
+func writeReleasePlan(plan []experiment.Entry, jsonOutput bool, stdout, stderr io.Writer) int {
+	if jsonOutput {
 		encoder := json.NewEncoder(stdout)
 		encoder.SetIndent("", "  ")
 		if err := encoder.Encode(plan); err != nil {

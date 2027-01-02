@@ -80,6 +80,19 @@ const fixture019ImagePolicy = Object.freeze({
   packageCommand: "go -C tooling run ./cmd/20w experiment package-node-image --root .. --artifact fixture-019 --output ../build/container-contexts/fixture-019",
 });
 
+// Compared whole: a comment, a second flag, `|| true` or a new assignment of
+// GITHUB_REPOSITORY would each keep the text and lose the comparison.
+const releasePlanScript = [
+  "set -euo pipefail",
+  "./build/release-inputs/20w-linux-amd64 version --json",
+  "./build/release-inputs/20w-linux-amd64 validate docs --root .",
+  'go -C tooling run ./cmd/20w experiment release-plan --root .. --json --image-repository "ghcr.io/${GITHUB_REPOSITORY,,}" > build/release-inputs/experiment-release-plan.json',
+].join("\n");
+const ciImageNameStep = Object.freeze({
+  name: "Compare the manifest image names with this repository",
+  run: 'go -C tooling run ./cmd/20w experiment release-plan --root .. --image-repository "ghcr.io/${GITHUB_REPOSITORY,,}"',
+});
+
 const canonicalRepositoryUrl = "https://github.com/cordanaLLM/20-watts-was-enough";
 
 // Container definitions whose bytes no digest contract pins (decision 0085).
@@ -2907,7 +2920,20 @@ function validateNativeReleaseBuild(steps, indices, relativePath) {
   return findings;
 }
 
-function validateReleasePreparation(steps, indices, relativePath) {
+// A plain step has a name and a script and nothing else. A condition, shell,
+// environment, directory or tolerated failure can each disarm the script, on
+// the step as well as on its job. What an earlier step does to the runner is not
+// checked here.
+function isPlainScriptStep(workflow, jobName, step, script) {
+  return typeof step?.run === "string"
+    && step.run.trim() === script
+    && Object.keys(step).every((key) => key === "name" || key === "run")
+    && workflow.defaults === undefined
+    && Object.keys(workflow.env ?? {}).every((key) => key === "PRAETOR_REF")
+    && ["container", "continue-on-error", "defaults", "env"].every((key) => workflow.jobs[jobName][key] === undefined);
+}
+
+function validateReleasePreparation(workflow, steps, indices, relativePath) {
   const findings = [];
   const preparationFollowsBinary = indices.prepare >= 0
     && indices.binary >= 0
@@ -2927,6 +2953,9 @@ function validateReleasePreparation(steps, indices, relativePath) {
     "> build/release-inputs/experiment-release-plan.json",
   )) {
     findings.push(`${relativePath}: the release plan redirect must stay inside the repository release-input directory`);
+  }
+  if (indices.execute >= 0 && !isPlainScriptStep(workflow, "release", steps[indices.execute], releasePlanScript)) {
+    findings.push(`${relativePath}: the release plan step must be exactly the reviewed script that compares the image names with the repository`);
   }
   return findings;
 }
@@ -3323,7 +3352,7 @@ export function validateReleaseWorkflowObject(
   const indices = releaseVerificationStepIndices(steps);
   findings.push(...validateReleasePDFBuilder(steps, indices, relativePath, authority));
   findings.push(...validateNativeReleaseBuild(steps, indices, relativePath));
-  findings.push(...validateReleasePreparation(steps, indices, relativePath));
+  findings.push(...validateReleasePreparation(workflow, steps, indices, relativePath));
   findings.push(...validateReleaseAssetProvenance(workflow, relativePath));
   return findings;
 }
@@ -3739,6 +3768,16 @@ function validateCiImageRuntimeSteps(steps, relativePath, findings) {
   validateHardenedDockerRuns(smokeSource, 3, relativePath, "Fixture 019", findings);
 }
 
+function validateCiImageNameStep(workflow, relativePath, findings) {
+  const { steps } = workflow.jobs["container-smoke"];
+  const step = findStepByName(steps, ciImageNameStep.name);
+  recordExpectation(
+    findings,
+    isPlainScriptStep(workflow, "container-smoke", step, ciImageNameStep.run),
+    `${relativePath}: container-smoke must compare the manifest image names with the repository it runs in`,
+  );
+}
+
 export function validateCiExperimentImageWorkflowObject(
   workflow,
   relativePath = ".github/workflows/ci.yml",
@@ -3752,6 +3791,7 @@ export function validateCiExperimentImageWorkflowObject(
   }
   validateBuildxSetup(steps, relativePath, authority, findings);
   validateRegistryRepositoryDerivation(steps, relativePath, findings, "Build the CLRS shakedown specialist image");
+  validateCiImageNameStep(workflow, relativePath, findings);
   validateCiManifestReleaseImageParity(root, workflow, relativePath, findings);
   validateCiFixture007Image(steps, relativePath, findings);
   validateCiFixture019Context(steps, relativePath, findings);

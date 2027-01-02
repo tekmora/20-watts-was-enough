@@ -7,6 +7,10 @@ the exact diff; this file records why the project changed.
 
 ### Added
 
+- Open the release notes with a section that separates evidence, plan and what
+  is missing. The disclosure of each release holds the section, and the release
+  build refuses a disclosure without it.
+
 - Lint symbolic links for an explicit type with
   `fs-safety/explicit-symlink-type`. Without a type, Node guesses on
   Windows from the target whether to link a file or a directory. The 27 calls
@@ -251,6 +255,23 @@ the exact diff; this file records why the project changed.
 
 ### Changed
 
+- Give the book renderer 8 GiB of memory and no swap. The 4 GiB limit held only
+  on a host with swap: Docker allows as much swap again when no swap limit is
+  set. On a clean machine without swap the browser was killed during printing.
+  The render now fails on a host where Docker cannot limit memory or swap.
+  The need varies between runs: six renders on a host with 32 CPUs peaked at
+  4.8 to 6.2 GiB, page cache included.
+
+- The local workstation suite runs eight jobs at once instead of four
+  (decision 0143). In two rounds on a 32-thread host it took 768 and 724 s,
+  against 1070 and 901 s with four jobs. CI is unchanged.
+
+- Name the experiment images under `ghcr.io/tekmora`, where the release
+  workflow publishes them. Images of v0.4.0 and v0.4.1 stay
+  under `ghcr.io/cordanallm`, those of v0.3.0 under `ghcr.io/lusoris`.
+  `20w experiment release-plan --image-repository` refuses a manifest that
+  names another registry path, and both CI and the release build run it.
+
 - The Praetor engine pin moves to `159e6ea61`. The documentation workflow
   now lints only the Markdown changed since the merge-group base on
   merge-queue runs; an event without a base commit lints the whole tree. The
@@ -453,6 +474,11 @@ the exact diff; this file records why the project changed.
   ([Decision 0138](decisions/0138-drop-the-declared-verify-skip.md)).
 
 ### Security
+
+- Update two development packages of the linter: `js-yaml` to 4.3.3
+  (GHSA-2xrw-5p2q-h55j, high) and `minimatch` to 11.0.25 (GHSA-p9q2-3w37-w9wr,
+  medium). Both advisories describe input that exhausts the processor. Neither
+  package is part of the site, the book or a release image.
 
 - `wcmatch` moves from 11.2 to 13.0 for the Go read guard
   (GHSA-5fhc-4v76-7q52, moderate, slow matching of crafted paths against

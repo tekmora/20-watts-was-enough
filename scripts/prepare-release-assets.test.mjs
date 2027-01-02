@@ -20,6 +20,7 @@ import {
   extractChangelogSection,
   parseReleaseArguments,
   parseReleaseTag,
+  extractReleaseStatus,
   prepareReleaseAssets,
   unwrapMarkdownProse,
   validateVersionAgreement,
@@ -45,6 +46,21 @@ function fixtureDisclosure(outputVersion = version) {
     `- **Output:** repository snapshot \`v${outputVersion}\``,
     "- **Record date:** 2026-08-05",
     "- **Authority:** fixture release boundary; no scientific result",
+    "",
+    "## What this release shows",
+    "",
+    "### Evidence",
+    "",
+    "- One sourced claim in the",
+    "  [ledger](../../research/claims.md).",
+    "",
+    "### Plan",
+    "",
+    "- One written protocol.",
+    "",
+    "### Missing",
+    "",
+    "- No result.",
     "",
     "## Contributors and responsibility",
     "",
@@ -205,7 +221,15 @@ test("release preparation binds versions, the locked graph, licence material, no
 
   assert.equal(result.version, version);
   assert.deepEqual(result.assetNames, [...result.assetNames].sort());
-  assert.match(await readFile(path.join(outputRoot, "release-notes.md"), "utf8"), /^## \[0\.1\.0\] - 2026-08-05/mu);
+  const notes = await readFile(path.join(outputRoot, "release-notes.md"), "utf8");
+  assert.ok(notes.startsWith("## What this release shows\n\n### Evidence\n"));
+  assert.ok(notes.includes(
+    `- One sourced claim in the [ledger](https://github.com/cordanaLLM/20-watts-was-enough/blob/${tag}/research/claims.md).\n`,
+  ));
+  const missingIndex = notes.indexOf("\n### Missing\n\n- No result.\n");
+  assert.notEqual(missingIndex, -1);
+  assert.ok(missingIndex < notes.indexOf("## [0.1.0] - 2026-08-05"));
+  assert.match(notes, /^## \[0\.1\.0\] - 2026-08-05/mu);
   assert.doesNotMatch(await readFile(path.join(outputRoot, "release-notes.md"), "utf8"), /0\.0\.9/u);
   assert.match(
     await readFile(path.join(outputRoot, "release-notes.md"), "utf8"),
@@ -640,6 +664,62 @@ test("rc tags bind to the version before the first hyphen", () => {
   for (const tag of ["", "0.5.0", "v0.5.0-rc", "v0.5.0-rc.01", "v0.5.0-rc.1.2", "v0.5.0-beta.1", "v0.5.0-RC.1", "v05.0.0", "v0.05.0", "v0.5.00", "v0.5.0+meta", "v0.5.0-rc.1-x", "v0.5.0-rc.-1", "v0.5.0-rc.", "v0.5.0\n", " v0.5.0", "v0.5.0 "]) {
     assert.throws(() => parseReleaseTag(tag), /exact form/u);
   }
+});
+
+test("release preparation refuses notes that do not separate evidence, plan and gaps", async (t) => {
+  const fixture = await createFixture(t);
+  const disclosurePath = path.join(fixture.root, disclosureRelativePath);
+  const complete = fixtureDisclosure();
+  for (const [from, to, message] of [
+    ["## What this release shows\n", "", /exactly one ## What this release shows/u],
+    ["### Missing\n\n- No result.\n\n", "", /must hold ### Evidence, ### Plan, ### Missing in that order/u],
+    ["- No result.\n", "", /### Missing must contain text/u],
+    ["- No result.\n", "-\n", /### Missing must contain text/u],
+    ["- No result.\n", "<!-- none -->\n", /no HTML block or code fence/u],
+    ["## What this release shows\n", "```\n## What this release shows\n", /no HTML block or code fence/u],
+    ["- No result.\n", "- No <a href=\"../claims.md\">result</a>.\n", /only inline links to https/u],
+    ["- No result.\n", "- No [result][outside].\n", /only inline links to https/u],
+    ["- No result.\n", "&nbsp;\n", /only inline links to https/u],
+    ["- No result.\n", "- No [result].\n\n> [result]: ../claims.md\n", /only inline links to https/u],
+    ["- No result.\n", "- No [result](../../../issues).\n", /only inline links to https/u],
+    ["## What this release shows\n", "<![CDATA[\n## What this release shows\n", /no HTML block or code fence/u],
+    ["## What this release shows\n", "<details>\n## What this release shows\n", /no HTML block or code fence/u],
+    ["### Plan", "### Evidence", /in that order/u],
+    [
+      "## Contributors and responsibility",
+      "## What this release shows\n\n## Contributors and responsibility",
+      /exactly one ## What this release shows/u,
+    ],
+    ["](../../research/claims.md)", "](../claims.md)", /only inline links to https/u],
+    ["](../../research/claims.md)", "](#plan)", /only inline links to https/u],
+    ["- No result.\n", "- No [result][r].\n\n[r]: ../claims.md\n", /only inline links to https/u],
+    ["### Plan\n", "# Appendix\n\n### Plan\n", /must hold ### Evidence, ### Plan, ### Missing in that order/u],
+    ["### Plan\n", "Appendix\n===\n\n### Plan\n", /must hold ### Evidence, ### Plan, ### Missing in that order/u],
+    [
+      "- No result.\n\n## Contributors and responsibility\n",
+      "- No [result].\n\n## Contributors and responsibility\n\n[result]: https://example.org/claims\n",
+      /only inline links to https/u,
+    ],
+  ]) {
+    await writeFile(disclosurePath, complete.replace(from, to));
+    await assert.rejects(prepareReleaseAssets({
+      root: fixture.root,
+      outputRoot: path.join(fixture.root, "build", "release"),
+      tag,
+    }), message);
+  }
+});
+
+test("release status reads a disclosure with Windows line ends", () => {
+  const disclosure = fixtureDisclosure();
+  assert.equal(
+    extractReleaseStatus(disclosure.replaceAll("\n", "\r\n"), tag, disclosureRelativePath),
+    extractReleaseStatus(disclosure, tag, disclosureRelativePath),
+  );
+  const loneReturn = extractReleaseStatus(
+    disclosure.replace("- No result.\n", "- No result.\r- No figure.\n"), tag, disclosureRelativePath,
+  );
+  assert.ok(loneReturn.endsWith("- No result.\n- No figure."));
 });
 
 test("rc version agreement requires the base manifests and dated changelog", async (t) => {

@@ -142,13 +142,16 @@ func runVisualCapture(ctx context.Context, configuration Configuration, executor
 	if err != nil {
 		return err
 	}
-	_, err = executor.run(ctx, commandRequest{
+	output, err := executor.run(ctx, commandRequest{
 		operation: "run pinned visual capture", directory: configuration.RepositoryRoot,
 		timeout: time.Duration(configuration.Lock.Limits.RenderSeconds) * time.Second, outputSize: configuration.Lock.Limits.OutputBytes,
 		arguments: visualRunArguments(configuration, imageID, name, directory),
 	})
 	if err != nil {
 		return errors.Join(err, cleanupContainer(executor, name, configuration.Lock.Limits.OutputBytes))
+	}
+	if err := rejectUnenforcedMemoryLimit(output); err != nil {
+		return err
 	}
 	return checkAuthorityUnchanged(ctx, configuration)
 }

@@ -194,7 +194,7 @@ func writePromiseFile(root *os.Root, name string, body []byte) error {
 	if err := file.Sync(); err != nil {
 		return err
 	}
-	if err := file.Chmod(0o444); err != nil {
+	if err := file.Chmod(0o444); err != nil { //#nosec G302 -- finished evidence is read-only, and the container account reads the wheels
 		return err
 	}
 	if err := file.Close(); err != nil {

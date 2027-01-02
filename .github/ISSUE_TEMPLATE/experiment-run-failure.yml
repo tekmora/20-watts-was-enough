@@ -22,7 +22,7 @@ body:
     attributes:
       label: Image digest or release tag
       description: If available, paste the complete image@sha256 identity. Otherwise give the release tag or image tag you used.
-      placeholder: "ghcr.io/cordanallm/20-watts-was-enough-fixture-007@sha256:... or v0.3.0"
+      placeholder: "ghcr.io/tekmora/20-watts-was-enough-fixture-007@sha256:... or v0.3.0"
 
   - type: input
     id: platform

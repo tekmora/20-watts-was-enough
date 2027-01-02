@@ -70,8 +70,8 @@ and admission-emulation accounting are described in the artifact README.
 ## CI scheduling
 
 `npm run check` remains the complete local merge floor and runs the workstation
-inventory through one bounded Go aggregate with four active commands by
-default and a hard ceiling of eight. GitHub full CI separately runs the
+inventory through one bounded Go aggregate with eight active commands, which
+is also the hard ceiling. GitHub full CI separately runs the
 non-workstation quality gate, workstation core, and a closed test matrix. Under
 [decision 0065](../../decisions/0065-isolate-fixture-026-ledger-semantics.md),
 Fixture 026 uses eight fixed file-level jobs and Fixture 029 uses two. The
@@ -99,15 +99,20 @@ go -C tooling run ./cmd/20w experiment validate --root ..
 
 Containers are the public execution default. Release automation now admits one
 image per released experiment instead of one image containing unrelated
-harnesses. Releases from v0.3.0 whose source contains and passes the release
+harnesses. Releases from v0.5.0 whose source contains and passes the release
 workflow publish the two Linux `amd64` images below. The runtime column names
 the runtime of this source revision; an earlier release binds the runtime in
 its own `python-environment.lock.json` and `oci-images.json`:
 
 | Artifact | Image | Runtime boundary |
 | --- | --- | --- |
-| Fixture 007 | `ghcr.io/cordanallm/20-watts-was-enough-fixture-007` | Node.js 26.15.1 and the closed Fixture 007 runtime files |
-| Fixture 019 | `ghcr.io/cordanallm/20-watts-was-enough-fixture-019` | Node.js 26.15.1, CPython 3.15.3, NumPy 2.5.5 and the closed Fixture 019 runtime files |
+| Fixture 007 | `ghcr.io/tekmora/20-watts-was-enough-fixture-007` | Node.js 26.15.1 and the closed Fixture 007 runtime files |
+| Fixture 019 | `ghcr.io/tekmora/20-watts-was-enough-fixture-019` | Node.js 26.15.1, CPython 3.15.3, NumPy 2.5.5 and the closed Fixture 019 runtime files |
+
+Earlier images keep the owner they were published under:
+`ghcr.io/cordanallm/20-watts-was-enough-…` for v0.4.0 and v0.4.1, and
+`ghcr.io/lusoris/20-watts-was-enough-…` for v0.3.0. The
+`oci-images.json` of each release names the exact address.
 
 For an admitted release, download its checksum-bound and attested
 `oci-images.json` asset and copy the complete `image@sha256:...` identity from
@@ -116,7 +121,7 @@ tag or substitute `latest`. Release notes may repeat the identity but are not
 its authority:
 
 ```bash
-image='ghcr.io/cordanallm/20-watts-was-enough-fixture-007@sha256:...'
+image='ghcr.io/tekmora/20-watts-was-enough-fixture-007@sha256:...'
 docker pull "$image"
 digest=${image##*@}
 docker image inspect \
@@ -169,7 +174,7 @@ Copy Fixture 019's complete identity separately from the same
 Fixture 007:
 
 ```bash
-image='ghcr.io/cordanallm/20-watts-was-enough-fixture-019@sha256:...'
+image='ghcr.io/tekmora/20-watts-was-enough-fixture-019@sha256:...'
 docker pull "$image"
 digest=${image##*@}
 docker image inspect \

@@ -850,7 +850,8 @@ test("runner binds external energy provenance without allocating it to arms", as
       calibration: {
         calibration_id: "fixture-not-a-certificate",
         calibrated_at: "2026-01-01T00:00:00.000Z",
-        valid_until: "2027-01-01T00:00:00.000Z",
+        // The run is timed by the real clock, so a fixed end date would expire.
+        valid_until: new Date(Date.parse(result.run.completed_utc) + 86_400_000).toISOString(),
         relative_standard_uncertainty: 0.01,
         coverage_factor: 2,
         traceability_reference: "test fixture only",

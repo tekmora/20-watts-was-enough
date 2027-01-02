@@ -686,6 +686,8 @@ jobs:
         with:
           go-version-file: tooling/go.mod
           cache: false
+      - name: Compare the manifest image names with this repository
+        run: go -C tooling run ./cmd/20w experiment release-plan --root .. --image-repository "ghcr.io/${GITHUB_REPOSITORY,,}"
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:

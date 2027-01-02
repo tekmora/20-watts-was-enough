@@ -22,6 +22,10 @@ func TestParseAcceptsTheTrackedRendererAuthorityAndRejectsDrift(t *testing.T) {
 	if lock.Schema != 3 || lock.Platform != "linux/amd64" || !lock.Exporter.RewriteTimestamp {
 		t.Fatalf("Parse() lock = %+v", lock)
 	}
+	// Renders of the book peaked at up to 6.23 GiB, and one was killed at 6 GiB.
+	if lock.Limits.MemoryBytes < 8<<30 {
+		t.Fatalf("memory_bytes = %d, want at least 8 GiB for a render", lock.Limits.MemoryBytes)
+	}
 	for name, candidate := range map[string][]byte{
 		"duplicate": []byte(strings.Replace(string(body), `"schema": 3`, `"schema": 3, "schema": 3`, 1)),
 		"unknown":   []byte(strings.Replace(string(body), "{", `{"unknown": true,`, 1)),

@@ -346,10 +346,10 @@ func stagePromiseWheels(bundle *os.Root, name string, inputs promiseInputs) (*os
 	if err != nil {
 		return nil, err
 	}
-	if err := staging.Mkdir("wheelhouse", 0o755); err != nil {
+	if err := staging.Mkdir("wheelhouse", 0o755); err != nil { //#nosec G301 -- container account must enter the staged wheel directory
 		return nil, errors.Join(err, removePromiseStaging(bundle, name, staging))
 	}
-	if err := staging.Chmod("wheelhouse", 0o755); err != nil {
+	if err := staging.Chmod("wheelhouse", 0o755); err != nil { //#nosec G302 -- container account must enter the staged wheel directory
 		return nil, errors.Join(err, removePromiseStaging(bundle, name, staging))
 	}
 	for index, wheel := range inputs.manifest.SourceBuild.BuildRequirements {

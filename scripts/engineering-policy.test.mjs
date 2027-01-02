@@ -4157,6 +4157,44 @@ test("release policy binds native binaries and ingests them after the PDF render
     ".github/workflows/release-build.yml: the release plan redirect must stay inside the repository release-input directory",
   ));
 
+  const ownerArgument = ' --image-repository "ghcr.io/${GITHUB_REPOSITORY,,}"';
+  const planOutput = " > build/release-inputs/experiment-release-plan.json";
+  for (const [reason, from, to] of [
+    ["argument removed", ownerArgument, ""],
+    ["argument in a comment", `${ownerArgument}${planOutput}`, `${planOutput} #${ownerArgument}`],
+    ["second argument wins", ownerArgument, `${ownerArgument} --image-repository "ghcr.io/owner/project"`],
+    ["failure ignored", planOutput, `${planOutput} || true`],
+    ["repository replaced", "set -euo pipefail", "set -euo pipefail\nGITHUB_REPOSITORY=owner/project"],
+  ]) {
+    const uncheckedImageOwner = structuredClone(valid);
+    const planStep = uncheckedImageOwner.jobs.release.steps.find((step) => (
+      typeof step.run === "string" && step.run.includes("experiment release-plan")
+    ));
+    assert.ok(planStep.run.includes(from), reason);
+    planStep.run = planStep.run.replace(from, () => to);
+    assert.ok(validateReleaseWorkflowObject(uncheckedImageOwner).includes(
+      ".github/workflows/release-build.yml: the release plan step must be exactly the reviewed script that compares the image names with the repository",
+    ), reason);
+  }
+  for (const [reason, change] of [
+    ["step skipped", (step) => { step.if = "false"; }],
+    ["other shell", (step) => { step.shell = "true {0}"; }],
+    ["step environment", (step) => { step.env = { BASH_ENV: "other" }; }],
+    ["job shell", (step, job) => { job.defaults = { run: { shell: "true {0}" } }; }],
+    ["workflow shell", (step, job, root) => { root.defaults = { run: { shell: "true {0}" } }; }],
+    ["job environment", (step, job) => { job.env = { GOFLAGS: "-exec=/bin/true" }; }],
+    ["job container", (step, job) => { job.container = { env: { GOFLAGS: "-exec=/bin/true" } }; }],
+    ["workflow environment", (step, job, root) => { root.env = { GOFLAGS: "-exec=/bin/true" }; }],
+    ["job failure allowed", (step, job) => { job["continue-on-error"] = true; }],
+  ]) {
+    const disarmed = structuredClone(valid);
+    const { release } = disarmed.jobs;
+    change(release.steps.find((step) => step.run?.includes("experiment release-plan")), release, disarmed);
+    assert.ok(validateReleaseWorkflowObject(disarmed).includes(
+      ".github/workflows/release-build.yml: the release plan step must be exactly the reviewed script that compares the image names with the repository",
+    ), reason);
+  }
+
   const ambientPDFBuilder = structuredClone(valid);
   ambientPDFBuilder.jobs.release.steps.find(
     (step) => step.name === "Set up the locked PDF Docker Buildx client",
@@ -4635,6 +4673,29 @@ test("CI and release image policy preserve separate tooling and experiment ident
   const ciWorkflow = workflow("ci");
   const releaseWorkflow = workflow("release-build");
   assert.deepEqual(validateCiExperimentImageWorkflowObject(ciWorkflow), []);
+
+  const comparison = "Compare the manifest image names with this repository";
+  for (const [reason, change] of [
+    ["step removed", (steps, index) => steps.splice(index, 1)],
+    ["failure ignored", (steps, index) => { steps[index].run += " || true"; }],
+    ["failure allowed", (steps, index) => { steps[index]["continue-on-error"] = true; }],
+    ["step skipped", (steps, index) => { steps[index].if = "false"; }],
+    ["other shell", (steps, index) => { steps[index].shell = "true {0}"; }],
+    ["step environment", (steps, index) => { steps[index].env = { GOFLAGS: "-exec=/bin/true" }; }],
+    ["name from an earlier step", (steps, index) => {
+      steps[index].run = steps[index].run.replace("GITHUB_REPOSITORY,,", "IMAGE_REPOSITORY");
+    }],
+    ["job environment", (steps, index, job) => { job.env = { GOFLAGS: "-exec=/bin/true" }; }],
+    ["job container", (steps, index, job) => { job.container = { env: { GOFLAGS: "-exec=/bin/true" } }; }],
+    ["job failure allowed", (steps, index, job) => { job["continue-on-error"] = true; }],
+  ]) {
+    const uncheckedNames = structuredClone(ciWorkflow);
+    const job = uncheckedNames.jobs["container-smoke"];
+    change(job.steps, job.steps.findIndex(({ name }) => name === comparison), job);
+    assert.ok(validateCiExperimentImageWorkflowObject(uncheckedNames).includes(
+      ".github/workflows/ci.yml: container-smoke must compare the manifest image names with the repository it runs in",
+    ), reason);
+  }
   assert.deepEqual(validateReleaseExperimentImageWorkflowObject(releaseWorkflow), []);
 
   const sharedCiImage = structuredClone(ciWorkflow);

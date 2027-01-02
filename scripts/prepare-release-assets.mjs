@@ -11,6 +11,9 @@ import {
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
 import { parseDocument } from "yaml";
 
 import { assertBookManifestContract } from "./lib/book-manifest-contract.mjs";
@@ -242,6 +245,72 @@ export function validateResearchDisclosure(disclosure, version, relativePath = `
     );
   }
   return disclosure;
+}
+
+const releaseStatusHeading = "## What this release shows";
+const releaseStatusParts = ["### Evidence", "### Plan", "### Missing"];
+const disclosureParser = unified().use(remarkParse).use(remarkGfm);
+const referenceNodeTypes = new Set([
+  "definition", "footnoteDefinition", "footnoteReference", "imageReference", "linkReference",
+]);
+
+function holdsReferenceNode(nodes) {
+  const pending = [...nodes];
+  for (let index = 0; index < pending.length; index += 1) {
+    if (referenceNodeTypes.has(pending[index].type)) return true;
+    pending.push(...(pending[index].children ?? []));
+  }
+  return false;
+}
+
+// The status section opens the release notes, so a reader learns what is shown,
+// planned and missing before the change list. Its links are relative in the
+// repository and point at the tagged file in the notes.
+export function extractReleaseStatus(disclosure, tag, relativePath) {
+  invariant(
+    !/<[!?]|^\s*(?:```|~~~|<(?!https:\/\/))/mu.test(disclosure),
+    `${relativePath} may hold no HTML block or code fence, because either can hide the status section`,
+  );
+  // A lone CR ends a line for the parser too, so both must count lines alike.
+  const normalized = disclosure.replace(/\r\n?/gu, "\n");
+  const lines = normalized.split("\n");
+  // The whole record is parsed, so a reference defined after the section still counts as one.
+  const blocks = disclosureParser.parse(normalized).children;
+  const starts = blocks.flatMap((node, index) => (
+    node.type === "heading" && lines[node.position.start.line - 1] === releaseStatusHeading ? [index] : []
+  ));
+  invariant(starts.length === 1, `${relativePath} must contain exactly one ${releaseStatusHeading}`);
+  const next = blocks.findIndex((node, index) => index > starts[0] && node.type === "heading" && node.depth <= 2);
+  const end = next === -1 ? blocks.length : next;
+  invariant(
+    !holdsReferenceNode(blocks.slice(starts[0], end)),
+    `${relativePath} ${releaseStatusHeading} may hold only inline links to https:// or ../../ targets`,
+  );
+  const section = lines.slice(
+    blocks[starts[0]].position.start.line - 1,
+    next === -1 ? lines.length : blocks[next].position.start.line - 1,
+  );
+
+  const headings = section.filter((line) => line.startsWith("### "));
+  invariant(
+    headings.join("\n") === releaseStatusParts.join("\n"),
+    `${relativePath} ${releaseStatusHeading} must hold ${releaseStatusParts.join(", ")} in that order`,
+  );
+  for (const heading of releaseStatusParts) {
+    const start = section.indexOf(heading) + 1;
+    const end = section.findIndex((line, index) => index >= start && line.startsWith("### "));
+    invariant(
+      section.slice(start, end === -1 ? section.length : end).some((line) => /\p{L}/u.test(line)),
+      `${relativePath} ${heading} must contain text`,
+    );
+  }
+  const status = section.join("\n").trimEnd()
+    .replaceAll("](../../", `](https://github.com/cordanaLLM/20-watts-was-enough/blob/${tag}/`);
+  invariant(
+    !/\]\((?!https:\/\/)|\]\[|\]:|\.\.\/|[<&]/u.test(status),
+    `${relativePath} ${releaseStatusHeading} may hold only inline links to https:// or ../../ targets`,
+  );
+  return status;
 }
 
 export function extractChangelogSection(changelog, version) {
@@ -601,8 +670,10 @@ async function loadReleaseInputs(root, version) {
 }
 
 // Release notes are forge text: one line per paragraph and list item.
-function releaseNotesWithDisclosureLink(releaseNotes, tag, disclosureAssetName) {
+function releaseNotesWithDisclosureLink(releaseNotes, releaseStatus, tag, disclosureAssetName) {
   const notes = [
+    unwrapMarkdownProse(releaseStatus).trimEnd(),
+    "",
     releaseNotes.trimEnd(),
     "",
     "## Research-output disclosure",
@@ -688,8 +759,9 @@ export async function prepareReleaseAssets({
     changelog,
   });
   const disclosureBytes = bytesByPath.get(disclosureRelativePath);
-  validateResearchDisclosure(disclosureBytes.toString("utf8"), version, disclosureRelativePath);
-  const releaseNotesWithDisclosure = releaseNotesWithDisclosureLink(releaseNotes, tag, disclosureAssetName);
+  const disclosure = validateResearchDisclosure(disclosureBytes.toString("utf8"), version, disclosureRelativePath);
+  const releaseStatus = extractReleaseStatus(disclosure, tag, disclosureRelativePath);
+  const releaseNotesWithDisclosure = releaseNotesWithDisclosureLink(releaseNotes, releaseStatus, tag, disclosureAssetName);
   const bookManifest = parseJson(bytesByPath.get(bookManifestRelativePath), bookManifestRelativePath);
   assertBookManifestContract({
     manifest: bookManifest,
