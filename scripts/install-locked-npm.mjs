@@ -31,10 +31,10 @@ const verifyOutputBytes = 4_096;
 
 export const EXPECTED_NPM_RUNTIME_LOCK = Object.freeze({
   schema: 1,
-  version: "12.2.2",
-  url: "https://registry.npmjs.org/npm/-/npm-12.2.2.tgz",
-  size: 3_069_597,
-  sha256: "07fecbf753e2c3bc10ebeb3e9ed8738f6a0cc1292998b79e2e9f1dd2a5525e0c",
+  version: "12.2.3",
+  url: "https://registry.npmjs.org/npm/-/npm-12.2.3.tgz",
+  size: 3_072_353,
+  sha256: "fa0711dd513fa1386bbad3962a292cb813461cb57dedf07d6eb7efe76dffe897",
 });
 
 function refuse(reason) {

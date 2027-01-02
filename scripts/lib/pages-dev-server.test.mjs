@@ -5,7 +5,51 @@ import path from "node:path";
 import test from "node:test";
 
 import { waitForCondition } from "./browser-wait.mjs";
-import { pagesDevServerNotReady, startReadyPagesDevServer } from "./pages-dev-server.mjs";
+import { pagesDevServerNotReady, startReadyPagesDevServer, warmDynamicImports } from "./pages-dev-server.mjs";
+
+// A stand-in for the Vite client module graph: warmupRequest marks a module
+// transformed and adds the imports listed for it in `imports`.
+function fakeWarmupServer(imports, transformed) {
+  const modules = new Map();
+  const node = (url) => {
+    if (!modules.has(url)) modules.set(url, { url, transformResult: null, importedModules: new Set() });
+    return modules.get(url);
+  };
+  const transform = (url) => {
+    const module = node(url);
+    module.transformResult = {};
+    for (const imported of imports[url] ?? []) module.importedModules.add(node(imported));
+  };
+  for (const url of transformed) transform(url);
+  const warmed = [];
+  return {
+    warmed,
+    environments: { client: { moduleGraph: { idToModuleMap: modules } } },
+    warmupRequest: async (url) => {
+      warmed.push(url);
+      transform(url);
+    },
+    waitForRequestsIdle: async () => {},
+  };
+}
+
+test("dev-server warm-up compiles lazy imports but not the files a stylesheet scans", async () => {
+  const server = fakeWarmupServer({
+    "/main.tsx": ["/app/globals.css", "/app/lazy-route.tsx"],
+    "/app/lazy-route.tsx": ["/app/lazy-child.tsx"],
+    "/app/globals.css": ["/eslint.config.mjs", "/scripts/a.test.mjs"],
+  }, ["/main.tsx", "/app/globals.css"]);
+  await warmDynamicImports(server);
+  assert.deepEqual(server.warmed, ["/app/lazy-route.tsx", "/app/lazy-child.tsx"]);
+});
+
+test("dev-server warm-up stops with an error when new modules keep appearing", async () => {
+  const chain = Object.fromEntries(Array.from({ length: 9 }, (_, index) => [`/m${index}.ts`, [`/m${index + 1}.ts`]]));
+  await assert.rejects(
+    warmDynamicImports(fakeWarmupServer(chain, ["/m0.ts"])),
+    /Dynamic imports still reaching new modules after 8 rounds/u,
+  );
+});
 
 test("a readiness timeout names host starvation only above two runnable tasks per CPU", () => {
   assert.doesNotMatch(pagesDevServerNotReady(1000, 2).message, /UNDECIDED/u);

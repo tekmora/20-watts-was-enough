@@ -19,7 +19,7 @@
     "validate": "node experiments/workstation/fixture-019/runner.mjs validate --output <run-directory>"
   },
   "environment": {
-    "runtime": "Node.js 26.15.0 plus CPython 3.15.2 and NumPy 2.5.4 in the release-admitted Linux amd64 scoped OCI image; published only by a passing v0.3.0 or later release workflow",
+    "runtime": "Node.js 26.15.1 plus CPython 3.15.3 and NumPy 2.5.5 in the release-admitted Linux amd64 scoped OCI image; published only by a passing v0.3.0 or later release workflow",
     "lockfiles": [
       "package-lock.json",
       "experiments/workstation/fixture-019/python-environment.lock.json"
@@ -65,6 +65,7 @@
       "experiments/workstation/fixture-019/contract.test.mjs",
       "experiments/workstation/fixture-019/evaluator-agreement.test.mjs",
       "experiments/workstation/fixture-019/promotion-evidence.test.mjs",
+      "experiments/workstation/fixture-019/python-runtime.test.mjs",
       "experiments/workstation/fixture-019/scoring.test.mjs",
       "experiments/workstation/fixture-019/simulator-boundaries.test.mjs",
       "experiments/workstation/fixture-019/runner.test.mjs",
@@ -79,6 +80,7 @@
       "experiments/workstation/fixture-019/contract.test.mjs",
       "experiments/workstation/fixture-019/evaluator-agreement.test.mjs",
       "experiments/workstation/fixture-019/promotion-evidence.test.mjs",
+      "experiments/workstation/fixture-019/python-runtime.test.mjs",
       "experiments/workstation/fixture-019/scoring.test.mjs",
       "experiments/workstation/fixture-019/simulator-boundaries.test.mjs",
       "experiments/workstation/fixture-019/runner.test.mjs",

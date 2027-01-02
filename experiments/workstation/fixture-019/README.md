@@ -29,8 +29,8 @@ assignment exactly.
 
 A v0.3.0 or later release whose source contains and passes the release workflow
 publishes the scoped Linux `amd64` image at
-`ghcr.io/cordanallm/20-watts-was-enough-fixture-019`. It binds Node.js 26.15.0,
-CPython 3.15.2 and NumPy 2.5.4 for this fixture only at this source revision;
+`ghcr.io/cordanallm/20-watts-was-enough-fixture-019`. It binds Node.js 26.15.1,
+CPython 3.15.3 and NumPy 2.5.5 for this fixture only at this source revision;
 an earlier release binds the versions in its own
 `python-environment.lock.json`. The Go packager gives the
 build only the declared Fixture 019 files and a checked closure manifest; it
@@ -69,6 +69,14 @@ Confirm that no fixture-019 runner or worker is still active for this run.
 Only then delete the lock file. Resume an
 unfinished run with `--resume true`, then rerun `analyze` followed by `validate`.
 
+A run is bound to the files that `coreSources` in `runner.mjs` lists: the
+runner, the worker, every module of this repository that they import,
+`tracks.mjs`, the output schema and the Python lock. It is also bound to its
+configuration and its seeds. After a change to one of them, in either direction,
+`run`, `analyze` and `validate` refuse the older run and leave its files
+unchanged. A completed run is also bound to its recorded execution environment.
+Use a checkout of the revision that started the run to finish or verify it.
+
 If `SIGKILL` interrupts a ledger append, the last record in `raw-events.jsonl`
 can be incomplete. The runner rejects this torn tail on `--resume true`.
 Rename the damaged run directory to preserve it as evidence. Do not edit its
@@ -86,11 +94,15 @@ run directory, so it needs write access to the run's parent. When that parent is
 read-only (`EACCES`, `EPERM`, or `EROFS`), `validate` fails and names
 `--scratch <dir>`; pass another existing non-symlink directory outside the run.
 
-The runner and the fixture tests spawn `python` from `PATH`. Set
+The runner and the fixture tests use a matching cached environment first, then
+a matching `python<major>.<minor>` of the locked version on `PATH`, then
+`python` on `PATH`. When neither of the first two matches, the tests build the
+cached environment from a command of either name that has the locked CPython
+version, and stop when there is none; the runner builds nothing. Set
 `TWENTYW_FIXTURE_019_PYTHON` to an absolute interpreter path to use another
 one; a relative path is refused. The bounded workstation suite behind
-`npm test` passes this variable to its jobs. Either interpreter must report
-the CPython, NumPy and bit-generator versions in
+`npm test` passes this variable to its jobs. The chosen interpreter must
+report the CPython, NumPy and bit-generator versions in
 `python-environment.lock.json`, or the runner and the tests stop and name
 what it reported and what the lock pins. A virtual environment on that
 CPython version with `pip install --require-hashes -r requirements-ci.txt`

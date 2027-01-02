@@ -455,7 +455,8 @@ function requireSchedulePreflightAgreement(preflight, schedule, components) {
 
 /**
  * Freeze the identity of a paired block-acquisition rehearsal. This is a plan,
- * not an acquisition or analysis result, and can never carry promotion authority.
+ * not an acquisition or analysis result: its authority is
+ * "fixture-rehearsal-only" and claim_eligible is false.
  */
 export function buildFixturePairedEnergyAcquisitionPlan(options) {
   requireExact(options, ["confirmationPreflight", "energyBlockSchedule"], "Fixture energy-plan options");

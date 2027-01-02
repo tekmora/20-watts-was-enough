@@ -135,8 +135,8 @@ export function renovateActionNames(actionPins) {
   return new Set([...actionPins.keys()].flatMap((action) => [action, action.split("/", 2).join("/")]));
 }
 
-// The whole script is fixed: a pattern would accept a comparison that never
-// runs, for example in a comment, in a heredoc or before "|| true".
+// The whole script is fixed: a pattern would accept a comparison that does
+// not run, for example in a comment, in a heredoc or before "|| true".
 const trivyInstallScript = `set -euo pipefail
 archive="$RUNNER_TEMP/trivy.tar.gz"
 curl --fail --silent --show-error --location --max-time 120 --output "$archive" \\

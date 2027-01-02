@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { parseStrictJson } from "./strict-json.mjs";
 import renderFreeSources from "../book-render-free-sources.json" with { type: "json" };
 
-// Dependency records whose change always selects the CI renderer job with two
+// Dependency records whose change selects the CI renderer job with two
 // independent builds; that job compares the fresh renders with the published
 // pair. The planner test TestRenderFreeBookSourcesSelectTheIndependentBuildProof
 // reads the same list. Every other book source still needs a local render.

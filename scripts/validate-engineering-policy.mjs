@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
 import { parseDocument } from "yaml";
@@ -29,15 +30,15 @@ const defaultRoot = path.resolve(scriptDirectory, "..");
 const runtimePolicy = Object.freeze({
   goVersion: "1.27.5",
   nodeVersion: REQUIRED_NODE_VERSION,
-  npmArchiveBytes: 3_069_597,
-  npmArchiveSha256: "07fecbf753e2c3bc10ebeb3e9ed8738f6a0cc1292998b79e2e9f1dd2a5525e0c",
-  npmArchiveUrl: "https://registry.npmjs.org/npm/-/npm-12.2.2.tgz",
-  npmVersion: "12.2.2",
-  numpyDigest: "56733449d2544178beaa4545cee357370440cf056c197f9c7bfb19dbfdd0e86d",
-  numpyFilename: "numpy-2.5.4-cp315-cp315-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
-  numpyVersion: "2.5.4",
+  npmArchiveBytes: 3_072_353,
+  npmArchiveSha256: "fa0711dd513fa1386bbad3962a292cb813461cb57dedf07d6eb7efe76dffe897",
+  npmArchiveUrl: "https://registry.npmjs.org/npm/-/npm-12.2.3.tgz",
+  npmVersion: "12.2.3",
+  numpyDigest: "9c3e1ac3cd5d3329f4d38709ff4c21f0621bbe8779c094d6de8ec8347246fcdc",
+  numpyFilename: "numpy-2.5.5-cp315-cp315-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+  numpyVersion: "2.5.5",
   pythonImplementation: "CPython",
-  pythonVersion: "3.15.2",
+  pythonVersion: "3.15.3",
 });
 
 // Workflows read the Node version from this file. runtimePolicy.nodeVersion
@@ -375,6 +376,94 @@ function pullRequestTypes(workflow) {
   if (!workflowTriggersOnPullRequest(workflow)) return null;
   const types = workflow.on.pull_request?.types;
   return Array.isArray(types) ? types : [];
+}
+
+function mergeGroupTriggerIsExact(trigger) {
+  return JSON.stringify(trigger?.branches) === '["main"]'
+    && JSON.stringify(trigger?.types) === '["checks_requested"]'
+    && Object.keys(trigger).length === 2;
+}
+
+// A second job with the same name would report "skipped" on the pull request,
+// which GitHub accepts as a passed required check. So the notice is a step.
+function mergeGroupNoticeStepIsExact(step, message) {
+  return step?.name === "Report that the pull request decided this check"
+    && step?.if === "github.event_name == 'merge_group'"
+    && step?.run === `echo "::notice::${message}"`
+    && Object.keys(step).length === 3;
+}
+
+function requiredCheckNames(root, findings) {
+  const relativePath = ".github/rulesets/main.json";
+  let ruleset;
+  try {
+    ruleset = JSON.parse(readText(root, relativePath));
+  } catch (error) {
+    findings.push(`${relativePath}: cannot read the required checks: ${error.message}`);
+    return [];
+  }
+  const names = (Array.isArray(ruleset?.rules) ? ruleset.rules : [])
+    .filter((rule) => rule?.type === "required_status_checks")
+    .flatMap((rule) => rule.parameters?.required_status_checks ?? [])
+    .map((check) => check?.context);
+  if (names.length === 0) findings.push(`${relativePath}: the ruleset requires no check`);
+  return names;
+}
+
+// GitHub fills in an expression later, so a computed name counts for every
+// check that its literal start and end allow.
+function jobNameCanBe(name, check) {
+  const text = String(name);
+  if (!text.includes("${{")) return text === check;
+  return check.startsWith(text.slice(0, text.indexOf("${{")))
+    && check.endsWith(text.slice(text.lastIndexOf("}}") + 2));
+}
+
+// A replaced shell or container can report success without running the script.
+// Bash runs the file that BASH_ENV names before the script.
+function jobKeepsHostedShell(workflow, job) {
+  return workflow.defaults === undefined && job?.defaults === undefined && job?.container === undefined
+    && [workflow, job, ...(job?.steps ?? [])].every((level) => level?.env?.BASH_ENV === undefined)
+    && (job?.steps ?? []).every((step) => [undefined, "bash"].includes(step?.shell));
+}
+
+// The merge queue waits for every required check on its own run, so a workflow
+// without the trigger blocks every merge.
+export function validateRequiredCheckMergeGroups(workflows, requiredChecks) {
+  const findings = [];
+  for (const check of requiredChecks) {
+    const carriers = [...workflows].flatMap(([relativePath, workflow]) => (
+      Object.values(workflow?.jobs ?? {})
+        .filter((job) => jobNameCanBe(job?.name, check))
+        .map((job) => ({ relativePath, workflow, job }))
+    ));
+    if (carriers.length !== 1) {
+      findings.push(`.github/workflows: required check ${check} needs exactly one job with that name, found ${carriers.length}`);
+      continue;
+    }
+    const [{ relativePath, workflow, job }] = carriers;
+    // GitHub adds the matrix values or the called job to the reported name.
+    if (job.name !== check || job.strategy !== undefined || job.uses !== undefined) {
+      findings.push(`${relativePath}: required check ${check} needs a literal job name, no matrix and no called workflow`);
+    }
+    const trigger = workflow.on?.merge_group;
+    // A bare `merge_group:` parses to null and covers every merge group.
+    if (!Object.hasOwn(workflow.on ?? {}, "merge_group") || (trigger !== null && !mergeGroupTriggerIsExact(trigger))) {
+      findings.push(`${relativePath}: required check ${check} needs a merge_group trigger, bare or with branches [main] and types [checks_requested]`);
+    }
+    // GitHub reports a skipped job as successful. A job is skipped by its own
+    // condition, or when a job it needs is skipped.
+    if (job.if !== "always()" && (job.if !== undefined || job.needs !== undefined)) {
+      findings.push(`${relativePath}: required check ${check} must not be skippable by a job condition or a needed job`);
+    }
+    if (![job, ...(job.steps ?? [])].every(continueOnErrorIsDisabled)) {
+      findings.push(`${relativePath}: required check ${check} must not continue on error`);
+    }
+    if (!jobKeepsHostedShell(workflow, job)) {
+      findings.push(`${relativePath}: required check ${check} must not replace the shell or run in a container`);
+    }
+  }
+  return findings;
 }
 
 function validatePullRequestTrigger(workflow, relativePath) {
@@ -1228,13 +1317,14 @@ export function validateCiCodeShapeResetWorkflowObject(
   const step = Array.isArray(steps)
     ? steps.find((candidate) => candidate?.name === "Reject a code-shape baseline reset")
     : undefined;
-  // Every event compares against a base: pull requests and pushes name one,
+  // Every event compares against a base: pull requests, merge groups and pushes name one,
   // and a dispatched run compares against its merge base with the default branch.
   const run = typeof step?.run === "string" ? step.run : "";
   if (
     step === undefined
     || step.if !== undefined
     || !continueOnErrorIsDisabled(step)
+    || step.env?.BASE_SHA !== "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}"
     || !run.includes('git merge-base "origin/$DEFAULT_BRANCH" HEAD')
     || !run.includes('node scripts/audit-code-shape.mjs --base-revision "$BASE_SHA"')
   ) {
@@ -1630,7 +1720,7 @@ export function validatePDFRendererReproducibilityWorkflowObject(
 const ciImpactPlanEnvironment = Object.freeze({
   ...privateGoCommandEnvironment,
   BASE_SHA: "${{ github.event.pull_request.base.sha }}",
-  BEFORE_SHA: "${{ github.event.before }}",
+  BEFORE_SHA: "${{ github.event.merge_group.base_sha || github.event.before }}",
   CURRENT_SHA: "${{ github.sha }}",
   EVENT_NAME: "${{ github.event_name }}",
   HEAD_SHA: "${{ github.event.pull_request.head.sha }}",
@@ -1643,7 +1733,7 @@ const ciImpactPlanSource = [
   "  go -C tooling run ./cmd/ci-plan plan --root .. \\",
   '    --base "$BASE_SHA" --head "$HEAD_SHA" --json \\',
   "    > build/ci-impact-plan.json",
-  'elif [[ "$EVENT_NAME" == "push" ]]; then',
+  'elif [[ "$EVENT_NAME" == "push" || "$EVENT_NAME" == "merge_group" ]]; then',
   "  zero_sha=0000000000000000000000000000000000000000",
   "  valid_commit() {",
   '    local sha="$1"',
@@ -1657,7 +1747,7 @@ const ciImpactPlanSource = [
   '      --base "$BEFORE_SHA" --head "$CURRENT_SHA" --json \\',
   "      > build/ci-impact-plan.json",
   "  else",
-  '    echo "::notice::Main-push comparison is unavailable; running the fail-closed full plan."',
+  '    echo "::notice::Comparison with the previous commit is unavailable; running the fail-closed full plan."',
   "    go -C tooling run ./cmd/ci-plan plan --root .. --full --json \\",
   "      > build/ci-impact-plan.json",
   "  fi",
@@ -1672,7 +1762,7 @@ const ciImpactPlanSource = [
 
 const ciCommitMessageEnvironment = Object.freeze({
   ...privateGoCommandEnvironment,
-  BEFORE_SHA: "${{ github.event.before }}",
+  BEFORE_SHA: "${{ github.event.merge_group.base_sha || github.event.before }}",
   CURRENT_SHA: "${{ github.sha }}",
   EVENT_NAME: "${{ github.event_name }}",
   HEAD_SHA: "${{ github.event.pull_request.head.sha }}",
@@ -1691,7 +1781,7 @@ const ciCommitMessageSource = [
   "  fi",
   "  go -C tooling run ./cmd/ci-plan messages --root .. \\",
   '    --base "$base_tip" --head "$HEAD_SHA"',
-  'elif [[ "$EVENT_NAME" == "push" && "$BEFORE_SHA" != "$zero_sha" ]] \\',
+  'elif [[ ( "$EVENT_NAME" == "push" || "$EVENT_NAME" == "merge_group" ) && "$BEFORE_SHA" != "$zero_sha" ]] \\',
   '  && git merge-base --is-ancestor "$BEFORE_SHA" "$CURRENT_SHA"; then',
   "  go -C tooling run ./cmd/ci-plan messages --root .. \\",
   '    --base "$BEFORE_SHA" --head "$CURRENT_SHA"',
@@ -1996,7 +2086,7 @@ function validateCiImpactWorkstationJobs(jobs, relativePath, findings) {
     findings,
     pythonSteps.length === 2
       && pythonSteps.every((step) => (
-        step.if === "contains(format(' {0} ', matrix.scripts), ' test:workstation:fixture-019 ')"
+        step.if === "contains(format(' {0}', matrix.scripts), ' test:workstation:fixture-019:shard-')"
       )),
     `${relativePath}: only Fixture 019 may provision the locked scientific runtime in the artifact matrix`,
   );
@@ -2020,6 +2110,7 @@ const ciImpactSuccessExpectedNeeds = [
   "container-smoke",
   "dependency-review",
   "secret-scan",
+  "merge-group-api",
 ];
 
 const ciImpactSuccessExpectedEnvironment = {
@@ -2050,6 +2141,7 @@ const ciImpactSuccessExpectedEnvironment = {
   RESULT_CONTAINER: "${{ needs.container-smoke.result }}",
   RESULT_DEPENDENCY_REVIEW: "${{ needs.dependency-review.result }}",
   RESULT_SECRET_SCAN: "${{ needs.secret-scan.result }}",
+  RESULT_MERGE_GROUP_API: "${{ needs.merge-group-api.result }}",
 };
 
 function validateCiImpactSuccessNeedsAndEnvironment(success, successStep, relativePath, findings) {
@@ -2075,7 +2167,12 @@ function validateCiImpactSuccessNeedsAndEnvironment(success, successStep, relati
 }
 
 // Exact occurrence counts: full and impact cases each name these lines a
-// fixed number of times, so a dropped or duplicated case is refused.
+// fixed number of times. The tests cover the visual-baselines and pdf-renderer
+// lines.
+// Test: scripts/engineering-policy.test.mjs
+// "CI success pins visual needs, result and exactly one check per mode"
+// Test: scripts/engineering-policy.test.mjs
+// "CI selected-lane aggregation and artifact dispatch fail closed"
 const ciImpactSuccessLineCounts = Object.freeze([
   ['require_state visual-baselines "$RESULT_VISUAL" success', 1],
   ['require_selection visual-baselines "$RESULT_VISUAL" "$visual_selected"', 1],
@@ -2105,6 +2202,14 @@ const ciImpactVisualSelectionSource = [
   '    require_selection visual-baselines "$RESULT_VISUAL" "$visual_selected"',
 ].join("\n");
 
+const ciMergeGroupApiSelectionSource = [
+  'if [[ "$EVENT_NAME" == "merge_group" ]]; then',
+  '  require_state merge-group-api "$RESULT_MERGE_GROUP_API" success',
+  "else",
+  '  require_state merge-group-api "$RESULT_MERGE_GROUP_API" skipped',
+  "fi\n",
+].join("\n");
+
 function validateCiImpactSuccessScript(successSource, relativePath, findings) {
   recordExpectation(
     findings,
@@ -2131,7 +2236,7 @@ function validateCiImpactSuccessScript(successSource, relativePath, findings) {
       'require_selection workstation-artifacts "$RESULT_WORKSTATION_ARTIFACTS" "$SELECT_WORKSTATION"',
       'require_selection container-smoke "$RESULT_CONTAINER" "$SELECT_CONTAINER"',
       'require_selection dependency-review "$RESULT_DEPENDENCY_REVIEW" "$SELECT_DEPENDENCY"',
-      'if [[ "$EVENT_NAME" != "pull_request" && "$EVENT_NAME" != "push" ]]; then\n      echo "::error::impact mode is allowed only for pull requests and pushes"\n      exit 1\n    fi',
+      'if [[ "$EVENT_NAME" != "pull_request" && "$EVENT_NAME" != "push" && "$EVENT_NAME" != "merge_group" ]]; then\n      echo "::error::impact mode is allowed only for pull requests, pushes, and merge groups"\n      exit 1\n    fi',
       'if [[ "$EVENT_NAME" == "pull_request" ]]; then\n      require_selection dependency-review "$RESULT_DEPENDENCY_REVIEW" "$SELECT_DEPENDENCY"\n    else\n      require_state dependency-review "$RESULT_DEPENDENCY_REVIEW" skipped\n    fi',
       '"$SELECT_CONTAINER" "$SELECT_DEPENDENCY" "$SELECT_GO"',
       'full plan exposed a non-false semantic selector: $selector',
@@ -2143,7 +2248,8 @@ function validateCiImpactSuccessScript(successSource, relativePath, findings) {
         countOccurrences(successSource, line) === count
       ))
       && String(successSource ?? "").includes(
-        'require_state impact-plan "$RESULT_PLAN" success\nrequire_state secret-scan "$RESULT_SECRET_SCAN" success\n',
+        'require_state impact-plan "$RESULT_PLAN" success\nrequire_state secret-scan "$RESULT_SECRET_SCAN" success\n'
+          + ciMergeGroupApiSelectionSource,
       )
       && String(successSource ?? "").includes([
         'for selector in "$SELECT_CONTAINER" "$SELECT_DEPENDENCY" "$SELECT_GO" "$SELECT_RELEASE" \\',
@@ -2184,6 +2290,39 @@ function validateCiSecretScanJob(jobs, relativePath, findings) {
   );
 }
 
+// The engine-written Go API workflow has no merge-group base, so this job
+// supplies it. An empty base would select the newest release tag instead.
+const ciMergeGroupApiCommand = 'go run tools/apicompat/gate/main.go -base="${BASE_SHA:?the merge group names no base commit}"';
+
+function validateCiMergeGroupApiJob(jobs, relativePath, findings) {
+  const job = jobs["merge-group-api"];
+  const steps = job?.steps ?? [];
+  const [checkout, go, gate] = steps;
+  recordExpectation(
+    findings,
+    [
+      Object.keys(job ?? {}).sort().join() === "if,name,permissions,runs-on,steps,timeout-minutes",
+      job?.name === "Merge-group Go API",
+      job?.if === "github.event_name == 'merge_group'",
+      job?.needs === undefined,
+      Object.keys(job?.permissions ?? {}).length === 1 && job?.permissions?.contents === "read",
+      continueOnErrorIsDisabled(job),
+      steps.length === 3,
+      steps.every((step) => continueOnErrorIsDisabled(step) && step?.if === undefined),
+      String(checkout?.uses ?? "").startsWith("actions/checkout@"),
+      checkout?.with?.["fetch-depth"] === 0,
+      checkout?.with?.["persist-credentials"] === false,
+      Object.keys(checkout?.with ?? {}).length === 2,
+      String(go?.uses ?? "").startsWith("actions/setup-go@"),
+      Object.keys(gate?.env ?? {}).sort().join() === "BASE_SHA,GOTOOLCHAIN,TMPDIR",
+      gate?.env?.BASE_SHA === "${{ github.event.merge_group.base_sha }}",
+      gate?.["working-directory"] === undefined && gate?.shell === undefined,
+      gate?.run === ciMergeGroupApiCommand,
+    ].every(Boolean),
+    `${relativePath}: merge-group-api must compare the Go API of a merge group with its base commit`,
+  );
+}
+
 function validateCiImpactSuccessJob(jobs, relativePath, findings) {
   const success = jobs["ci-success"];
   const successStep = success?.steps?.find((step) => (
@@ -2203,7 +2342,8 @@ export function validateCiImpactWorkflowObject(
   const expectedTypes = ["opened", "synchronize", "reopened", "ready_for_review"];
   recordExpectation(
     findings,
-    Object.keys(trigger ?? {}).length === 3
+    Object.keys(trigger ?? {}).length === 4
+      && mergeGroupTriggerIsExact(trigger?.merge_group)
       && Array.isArray(trigger?.push?.branches)
       && trigger.push.branches.length === 1
       && trigger.push.branches[0] === "main"
@@ -2216,7 +2356,7 @@ export function validateCiImpactWorkflowObject(
       && expectedTypes.every((type) => pullRequest.types.includes(type))
       && Object.keys(pullRequest ?? {}).length === 2
       && Object.prototype.hasOwnProperty.call(trigger ?? {}, "workflow_dispatch"),
-    `${relativePath}: CI must run on main pushes, manual dispatches, pull-request code updates, and ready_for_review`,
+    `${relativePath}: CI must run on main pushes, merge groups, manual dispatches, pull-request code updates, and ready_for_review`,
   );
   const jobs = workflow?.jobs ?? {};
   recordExpectation(
@@ -2228,6 +2368,7 @@ export function validateCiImpactWorkflowObject(
   validateCiImpactLaneJobs(jobs, relativePath, findings);
   validateCiImpactWorkstationJobs(jobs, relativePath, findings);
   validateCiSecretScanJob(jobs, relativePath, findings);
+  validateCiMergeGroupApiJob(jobs, relativePath, findings);
   validateCiImpactSuccessJob(jobs, relativePath, findings);
   return findings;
 }
@@ -2489,7 +2630,8 @@ function pullRequestMetadataTriggerIsExact(trigger) {
   const pullRequest = trigger?.pull_request;
   const expectedTypes = ["opened", "edited", "synchronize", "reopened", "closed", "ready_for_review"];
   return (
-    Object.keys(trigger ?? {}).length === 1
+    Object.keys(trigger ?? {}).length === 2
+    && mergeGroupTriggerIsExact(trigger?.merge_group)
     && Object.keys(pullRequest ?? {}).length === 1
     && Array.isArray(pullRequest?.types)
     && pullRequest.types.length === expectedTypes.length
@@ -2548,7 +2690,7 @@ function pullRequestSynchronizationIsExact(synchronization, expectedCommand) {
 function pullRequestForkNoticeStepIsExact(notice, expectedNoticeCommand) {
   return (
     notice?.name === "Report metadata to set by hand"
-    && notice?.if === "github.event.pull_request.head.repo.full_name != github.repository"
+    && notice?.if === "github.event_name != 'merge_group' && github.event.pull_request.head.repo.full_name != github.repository"
     && notice?.run === expectedNoticeCommand
     && propertiesMatch(notice?.env, {
       PULL_REQUEST: "${{ github.event.pull_request.number }}",
@@ -2558,8 +2700,8 @@ function pullRequestForkNoticeStepIsExact(notice, expectedNoticeCommand) {
 }
 
 function pullRequestMetadataStepsAreExact(steps) {
-  if (!Array.isArray(steps) || steps.length !== 5) return false;
-  const [labeler, checkout, setup, synchronization, notice] = steps;
+  if (!Array.isArray(steps) || steps.length !== 6) return false;
+  const [decided, labeler, checkout, setup, synchronization, notice] = steps;
   const expectedCommand = [
     "go -C tooling run ./cmd/20w github sync-pr-metadata",
     '--root .. --repository "$GITHUB_REPOSITORY"',
@@ -2570,7 +2712,11 @@ function pullRequestMetadataStepsAreExact(steps) {
   const expectedNoticeCommand =
     'echo "::notice::Fork pull request #${PULL_REQUEST} cannot receive automatic metadata writes; set path labels per .github/labeler.yml and milestone per .github/issue-milestones.json by hand."';
   return (
-    pullRequestLabelerStepIsExact(labeler)
+    mergeGroupNoticeStepIsExact(
+      decided,
+      "The pull-request metadata was applied on the pull request; a merge group has no labels or milestone to write.",
+    )
+    && pullRequestLabelerStepIsExact(labeler)
     && pullRequestTrustedCheckoutIsExact(checkout)
     && pullRequestGoSetupIsExact(setup)
     && pullRequestSynchronizationIsExact(synchronization, expectedCommand)
@@ -2603,7 +2749,7 @@ function pullRequestMetadataBoundaryIsExact(workflow, job) {
     && job?.["timeout-minutes"] === 5
     && job?.if === undefined
     && continueOnErrorIsDisabled(job)
-    && workflow?.concurrency?.group === "${{ github.workflow }}-${{ github.event.pull_request.number }}"
+    && workflow?.concurrency?.group === "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
     && workflow?.concurrency?.["cancel-in-progress"] === false
     && workflow?.concurrency?.queue === "max"
     && Object.keys(workflow?.concurrency ?? {}).length === 3
@@ -2616,7 +2762,7 @@ export function validatePullRequestMetadataWorkflowObject(
 ) {
   const findings = [];
   if (!pullRequestMetadataTriggerIsExact(workflow?.on)) {
-    findings.push(`${relativePath}: pull_request types for metadata must be opened, edited, synchronize, reopened, closed, and ready_for_review`);
+    findings.push(`${relativePath}: pull_request types for metadata must be opened, edited, synchronize, reopened, closed, and ready_for_review, beside the main merge_group trigger`);
   }
   const job = workflow?.jobs?.label;
   if (!pullRequestMetadataPermissionsAreExact(workflow, job)) {
@@ -4384,7 +4530,7 @@ function validateWorkstationShardManifestCoverage(
   relativePath,
 ) {
   const findings = [];
-  for (const fixture of ["026", "029"]) {
+  for (const fixture of ["019", "026", "029"]) {
     const implementation = workstationManifests?.[fixture]?.implementation;
     const tests = implementation?.tests;
     const fullTests = implementation?.full_tests;
@@ -4500,8 +4646,31 @@ function expectedFixture026SecondaryShardEntries() {
   ];
 }
 
+function expectedFixture019ShardEntries() {
+  return [
+    ["test:workstation:fixture-019:shard-1", workstationShardCommand([
+      "experiments/workstation/fixture-019/runner.test.mjs",
+      "experiments/workstation/fixture-019/python-runtime.test.mjs",
+      "experiments/workstation/fixture-019/checkpoint.test.mjs",
+      "experiments/workstation/fixture-019/contract.test.mjs",
+    ])],
+    ["test:workstation:fixture-019:shard-2", workstationShardCommand([
+      "experiments/workstation/fixture-019/t01-runner.test.mjs",
+      "experiments/workstation/fixture-019/t01-contract.test.mjs",
+      "experiments/workstation/fixture-019/t01-estimators.test.mjs",
+      "experiments/workstation/fixture-019/t01-generator.test.mjs",
+      "experiments/workstation/fixture-019/analysis.test.mjs",
+      "experiments/workstation/fixture-019/evaluator-agreement.test.mjs",
+      "experiments/workstation/fixture-019/promotion-evidence.test.mjs",
+      "experiments/workstation/fixture-019/scoring.test.mjs",
+      "experiments/workstation/fixture-019/simulator-boundaries.test.mjs",
+    ])],
+  ];
+}
+
 function expectedWorkstationShardCommands() {
   return new Map([
+    ...expectedFixture019ShardEntries(),
     ...expectedFixture026PrimaryShardEntries(),
     ...expectedFixture026SecondaryShardEntries(),
     ["test:workstation:fixture-029:shard-1", workstationShardCommand([
@@ -4522,14 +4691,14 @@ function validateWorkstationShardCommands(scripts, workstationManifests, relativ
   const findings = [];
   const expected = expectedWorkstationShardCommands();
   const actualShardNames = Object.keys(scripts)
-    .filter((name) => /^test:workstation:fixture-(026|029):shard-/.test(name))
+    .filter((name) => /^test:workstation:fixture-(019|026|029):shard-/.test(name))
     .sort();
   const expectedShardNames = [...expected.keys()].sort();
   if (
     actualShardNames.length !== expectedShardNames.length
     || actualShardNames.some((name, index) => name !== expectedShardNames[index])
   ) {
-    findings.push(`${relativePath}: workstation shard script identities must be exactly the ten allowlisted names`);
+    findings.push(`${relativePath}: workstation shard script identities must be exactly the twelve allowlisted names`);
   }
   for (const [name, command] of expected) {
     if (scripts[name] !== command) {
@@ -4635,7 +4804,7 @@ const requiredPackageScripts = [
 
 function loadWorkstationManifests(root, findings) {
   const workstationManifests = {};
-  for (const fixture of ["026", "029"]) {
+  for (const fixture of ["019", "026", "029"]) {
     const manifestPath = `experiments/workstation/manifests/fixture-${fixture}.json`;
     try {
       workstationManifests[fixture] = JSON.parse(readText(root, manifestPath));
@@ -4921,8 +5090,10 @@ function reachedTestCommands(scripts, catalogue, relativePath) {
 }
 
 /**
- * Collect only node test-runner operands from reached commands and reject bare
- * default discovery; both passes are bounded by scripts and command lengths.
+ * Collect node test-runner operands from reached commands and reject bare
+ * default discovery.
+ * Test: scripts/engineering-policy.test.mjs
+ * "test file reachability rejects unnamed npm runs and default discovery"
  */
 function reachedTestArguments(commands, findings, relativePath) {
   const arguments_ = [];
@@ -5054,7 +5225,7 @@ function validateGoModule(root, findings) {
     "",
     `go ${runtimePolicy.goVersion}`,
     "",
-    "require github.com/yuin/goldmark/v2 v2.1.15",
+    "require github.com/yuin/goldmark/v2 v2.2.1",
     "",
   ].join("\n");
   if (readText(root, relativePath).replaceAll("\r\n", "\n") !== expected) {
@@ -5063,8 +5234,8 @@ function validateGoModule(root, findings) {
     );
   }
   const expectedSums = [
-    "github.com/yuin/goldmark/v2 v2.1.15 h1:pbpN8gBduyEjATzLcsZ5pEssSKRiWf//H2MtVl3sd2I=",
-    "github.com/yuin/goldmark/v2 v2.1.15/go.mod h1:G6M4/qOFtfn01/o14BU1UR2Lo5N3S9Qo7xCuz/sHjGQ=",
+    "github.com/yuin/goldmark/v2 v2.2.1 h1:eMEwoRzgYbBlKWfk+lC0qdM60u/Vj8urUlXM0enygkk=",
+    "github.com/yuin/goldmark/v2 v2.2.1/go.mod h1:G6M4/qOFtfn01/o14BU1UR2Lo5N3S9Qo7xCuz/sHjGQ=",
     "",
   ].join("\n");
   if (readText(root, "tooling/go.sum").replaceAll("\r\n", "\n") !== expectedSums) {
@@ -5110,6 +5281,8 @@ const renovatePresetIgnorePaths = Object.freeze([
 ]);
 // The CLRS generator lock is resolved once against a fixed cutoff; it changes
 // only as a reviewed re-resolution, never as an update proposal.
+// Test: scripts/engineering-policy.test.mjs
+// "the update bot leaves the CLRS generator folder alone and keeps the preset ignore list"
 const renovateExcludedFolders = Object.freeze(["tooling/clrs-generator/**"]);
 // A tool version passed as a workflow input (the bot's dependency type
 // `uses-with`) is bound to a lock outside the workflow: Python to the
@@ -5150,6 +5323,8 @@ function renovateGroupFindings(config, rules, relativePath) {
 // The hosted bot updates lock files with tools it installs itself. Without an
 // explicit constraint it ran a newer Node than the pinned one, and the strict
 // engine check refused every lock update; the constraints name the pins.
+// Test: scripts/engineering-policy.test.mjs
+// "the update bot updates lock files with the pinned Node and npm"
 function renovateToolConstraintFindings(config, relativePath) {
   const expected = { node: runtimePolicy.nodeVersion, npm: runtimePolicy.npmVersion };
   const constraints = config?.constraints;
@@ -5224,7 +5399,8 @@ function pullRequestTitleWorkflowIsExact(workflow) {
     && Object.keys(workflow ?? {}).every((key) => [
       "name", "on", "permissions", "concurrency", "jobs",
     ].includes(key))
-    && Object.keys(workflow?.on ?? {}).length === 1
+    && Object.keys(workflow?.on ?? {}).length === 2
+    && mergeGroupTriggerIsExact(workflow?.on?.merge_group)
     && pullRequestTitleTriggerIsExact(workflow?.on?.pull_request)
     && Object.keys(workflow?.permissions ?? {}).length === 0
     && workflow?.concurrency?.group === supersededRunConcurrencyGroup
@@ -5246,7 +5422,11 @@ function pullRequestTitleJobIsExact(titleJob, expectedName = "PR title", expecte
     && titleJob?.container === undefined
     && titleJob?.services === undefined
     && Array.isArray(titleJob?.steps)
-    && titleJob.steps.length === 1
+    && titleJob.steps.length === 2
+    && mergeGroupNoticeStepIsExact(
+      titleJob.steps[0],
+      "The PR title check was decided on the pull request; a merge group has no title to check.",
+    )
     && Object.keys(titleJob ?? {}).every((key) => (
       ["name", "runs-on", "timeout-minutes", "steps"].includes(key)
       || (key === "if" && expectedIf !== undefined)
@@ -5270,10 +5450,10 @@ function pullRequestTitleStepIsExact(titleStep, expectedRun) {
     && titleStep?.run === expectedRun
     && titleStep?.env?.PR_TITLE === "${{ github.event.pull_request.title }}"
     && Object.keys(titleStep?.env ?? {}).length === 1
-    && titleStep?.if === undefined
+    && titleStep?.if === "github.event_name != 'merge_group'"
     && continueOnErrorIsDisabled(titleStep)
     && titleStep?.shell === undefined
-    && Object.keys(titleStep ?? {}).every((key) => ["name", "env", "run"].includes(key))
+    && Object.keys(titleStep ?? {}).every((key) => ["name", "if", "env", "run"].includes(key))
   );
 }
 
@@ -5296,7 +5476,7 @@ export function validatePullRequestTitleTypeAuthority(
     || managedTypes.some((type) => !/^[a-z][a-z0-9-]{0,31}$/u.test(type))
     || !pullRequestTitleWorkflowIsExact(workflow)
     || !pullRequestTitleJobIsExact(workflow?.jobs?.["pr-title"])
-    || !pullRequestTitleStepIsExact(workflow?.jobs?.["pr-title"]?.steps?.[0], expectedRun)
+    || !pullRequestTitleStepIsExact(workflow?.jobs?.["pr-title"]?.steps?.[1], expectedRun)
   ) {
     return [finding];
   }
@@ -5594,6 +5774,20 @@ function permissionsGrantWrite(permissions) {
     && Object.values(permissions).includes("write");
 }
 
+// The reviewed steps of each engine-written job without the action versions, which the
+// update bot moves. After an engine update, review the new steps and set the digest that
+// the finding names.
+const compatibilityStepsDigest = "cc57f1c7a8d896f4e1684577f5a9115ddfb4f33c37e3aa9152521676b318ca52";
+const engineManagedStepDigests = Object.freeze({
+  ".github/workflows/praetor-api.yml": compatibilityStepsDigest,
+  ".github/workflows/praetor-docs.yml": "d9aae1fd0e75038c9324d697699096f451eba00fcfea86952d5c9230d75ba7ee",
+});
+
+function engineManagedStepsDigest(steps) {
+  const text = String(JSON.stringify(steps)).replace(/("uses":"[^"@]+)@[^"]*"/gu, '$1"');
+  return createHash("sha256").update(text).digest("hex");
+}
+
 function validateEngineManagedWorkflowJob(job, jobName, relativePath) {
   if (!job || typeof job !== "object" || Array.isArray(job)) {
     return [`${relativePath}: job ${jobName} must be a mapping`];
@@ -5609,6 +5803,10 @@ function validateEngineManagedWorkflowJob(job, jobName, relativePath) {
   }
   if (job.permissions !== undefined && permissionsGrantWrite(job.permissions)) {
     findings.push(`${relativePath}: engine-managed job ${jobName} must not grant write access`);
+  }
+  const digest = engineManagedStepsDigest(job.steps);
+  if (digest !== engineManagedStepDigests[relativePath]) {
+    findings.push(`${relativePath}: job ${jobName} must keep its reviewed steps; their digest is now ${digest}`);
   }
   return findings;
 }
@@ -5644,7 +5842,9 @@ export function validateEngineManagedWorkflowObject(workflow, relativePath) {
 // A superseded pull-request run cancels so it stops holding jobs under the
 // organisation's job cap; a main run keys its group on the commit and always
 // finishes, because the main rollup needs every commit's result. Paths are
-// matched exactly; engine-managed workflows keep their carve-out.
+// compared as whole strings and engine-managed workflows are skipped.
+// Test: scripts/engineering-policy.test.mjs
+// "superseded pull-request runs cancel on branches while main runs never cancel"
 export const supersededRunConcurrencyGroup =
   "${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}";
 
@@ -5759,6 +5959,7 @@ export function validateWorkflowTree(root, scientificRuntimeLock) {
   } catch (error) {
     return [".github/workflows: cannot enumerate workflow policy surface: " + error.message];
   }
+  const workflows = new Map();
   for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
     if (!/\.ya?ml$/u.test(entry.name)) continue;
     const relativePath = path.posix.join(".github/workflows", entry.name);
@@ -5767,10 +5968,15 @@ export function validateWorkflowTree(root, scientificRuntimeLock) {
       continue;
     }
     const workflow = parseYaml(root, relativePath, findings);
-    if (workflow) {
+    // Every later rule iterates the steps, so a malformed value stops here.
+    if (Object.values(workflow?.jobs ?? {}).some((job) => job?.steps !== undefined && !Array.isArray(job.steps))) {
+      findings.push(`${relativePath}: the steps of a job must be a list`);
+    } else if (workflow) {
+      workflows.set(relativePath, workflow);
       validateWorkflowPolicy(workflow, relativePath, authorities, findings);
     }
   }
+  findings.push(...validateRequiredCheckMergeGroups(workflows, requiredCheckNames(root, findings)));
   return findings;
 }
 
@@ -5983,6 +6189,12 @@ export function validateCurrentResearchDisclosure(root = defaultRoot) {
 // scripts/dated-exceptions.json: one hook, one job, `skip: true` and an end
 // day, `expires` (decisions 0095 and 0136). After that day the skip is refused
 // like an undeclared one.
+// Test: scripts/engineering-policy.test.mjs
+// "a local hook file may skip a generated job only by a dated exception"
+// Test: scripts/engineering-policy.test.mjs
+// "the local hook file cannot change generated jobs or hook settings"
+// Test: scripts/engineering-policy.test.mjs
+// "a synthetic pre-commit exception permits only a used, unexpired skip"
 const generatedHookFile = "lefthook.yml";
 const localHookFile = "lefthook-local.yml";
 export const generatedHookJobSkips = GENERATED_HOOK_JOB_SKIPS;
@@ -6060,7 +6272,9 @@ function validateUnusedHookJobSkips(local, skips, relativePath) {
   for (const exception of skips) {
     const commands = local[exception.hook]?.commands ?? {};
     if (Object.hasOwn(commands, exception.job)) continue;
-    // The double-run diagnostic already refuses this missing gate skip.
+    // The double-run diagnostic already reports this missing gate skip.
+    // Test: scripts/engineering-policy.test.mjs
+    // "the pinned-node gate replays the generated gate line"
     if (exception.hook === pinnedNodeGate.hook && exception.job === pinnedNodeGate.generatedJob
       && Object.hasOwn(commands, pinnedNodeGate.job)) continue;
     findings.push(
@@ -6105,11 +6319,16 @@ function validateLocalHooks(root, today, findings) {
   }
 }
 
-// tsconfig.json may take a file out of the type check only through a dated
+// The exclude list of tsconfig.json may name a file only through a dated
 // entry of TYPE_CHECK_EXCEPTIONS: one path, its diagnostics, a reason and a
 // last day (decision 0095, point 10). After that day the exclude is refused
 // like an undeclared one. The include globs are pinned as well, because a
-// narrower glob would remove a file without naming it.
+// narrower glob would remove a file without naming it. compilerOptions is not
+// checked here.
+// Test: scripts/engineering-policy.test.mjs
+// "the type check leaves out a file only by a dated exception"
+// Test: scripts/engineering-policy.test.mjs
+// "the type-check configuration cannot drop a file by another route"
 const typeCheckConfigFile = "tsconfig.json";
 const typeCheckInclude = Object.freeze(["**/*.ts", "**/*.tsx", "**/*.mts"]);
 const typeCheckBaseExcludes = Object.freeze(["node_modules"]);

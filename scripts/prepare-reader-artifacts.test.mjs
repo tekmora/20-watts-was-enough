@@ -108,7 +108,7 @@ test("ignored local notes with missing targets and dangling links do not affect 
     await writeFile(path.join(root, ".gitignore"), ".workingdir/\n");
     await mkdir(path.join(root, ".workingdir"));
     await writeFile(path.join(root, ".workingdir", "notes.md"), "[missing](missing.json)\n[dangling](dangling.json)\n");
-    await symlink("missing.json", path.join(root, ".workingdir", "dangling.json"));
+    await symlink("missing.json", path.join(root, ".workingdir", "dangling.json"), "file");
     await mkdir(path.join(root, "github-pages"));
     await writeFile(path.join(root, "contract.json"), "{\"schema\":1}\n");
     await writeFile(path.join(root, "README.md"), "[contract](contract.json)\n");
@@ -133,8 +133,8 @@ test("reader artifact collection skips symlinked Markdown notes and directories"
     await writeFile(path.join(root, ".gitignore"), ".workingdir/\n");
     await mkdir(path.join(root, ".workingdir"));
     await writeFile(path.join(root, ".workingdir", "notes.md"), "[missing](missing.json)\n");
-    await symlink(".workingdir/notes.md", path.join(root, "notes.md"));
-    await symlink(".workingdir", path.join(root, "folder.md"));
+    await symlink(".workingdir/notes.md", path.join(root, "notes.md"), "file");
+    await symlink(".workingdir", path.join(root, "folder.md"), "dir");
     await mkdir(path.join(root, "github-pages"));
     await writeFile(path.join(root, "contract.json"), "{\"schema\":1}\n");
     await writeFile(path.join(root, "README.md"), "[contract](contract.json)\n");

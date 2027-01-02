@@ -4,6 +4,9 @@ on:
   pull_request:
     branches: [main]
     types: [opened, edited, synchronize, reopened, ready_for_review]
+  merge_group:
+    branches: [main]
+    types: [checks_requested]
 
 permissions: {}
 
@@ -17,7 +20,12 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5 # floor 5: hosted runner setup and checkout jitter
     steps:
+      # The merge queue needs this check name on its own run; the steps below need a pull request.
+      - name: Report that the pull request decided this check
+        if: github.event_name == 'merge_group'
+        run: echo "::notice::The PR title check was decided on the pull request; a merge group has no title to check."
       - name: Require a Conventional Commit title
+        if: github.event_name != 'merge_group'
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: |

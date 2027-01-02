@@ -3,12 +3,15 @@ name: Labeler
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened, closed, ready_for_review]
+  merge_group:
+    branches: [main]
+    types: [checks_requested]
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: false
   queue: max
 
@@ -22,6 +25,10 @@ jobs:
       issues: write
       pull-requests: write
     steps:
+      # The merge queue needs this check name on its own run; the steps below need a pull request.
+      - name: Report that the pull request decided this check
+        if: github.event_name == 'merge_group'
+        run: echo "::notice::The pull-request metadata was applied on the pull request; a merge group has no labels or milestone to write."
       # Metadata-only: never check out or execute pull-request code here.
       - name: Apply path labels
         if: github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository
@@ -57,7 +64,7 @@ jobs:
           --event-action "$PULL_REQUEST_ACTION"
           --merged "$PULL_REQUEST_MERGED"
       - name: Report metadata to set by hand
-        if: github.event.pull_request.head.repo.full_name != github.repository
+        if: github.event_name != 'merge_group' && github.event.pull_request.head.repo.full_name != github.repository
         env:
           PULL_REQUEST: ${{ github.event.pull_request.number }}
         run: >-

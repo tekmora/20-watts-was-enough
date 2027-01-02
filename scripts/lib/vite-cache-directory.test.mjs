@@ -39,7 +39,7 @@ test("Pages output rejects staging through a symlink", async (t) => {
   const repositoryRoot = await mkdtemp(path.join(os.tmpdir(), "pages-output-"));
   t.after(() => rm(repositoryRoot, { recursive: true, force: true }));
   await mkdir(path.join(repositoryRoot, "app"), { mode: 0o750 });
-  await symlink(path.join(repositoryRoot, "app"), path.join(repositoryRoot, "tmp"));
+  await symlink(path.join(repositoryRoot, "app"), path.join(repositoryRoot, "tmp"), "junction");
   assert.throws(() => resolvePagesOutputDirectory({ repositoryRoot, override: "tmp/pages" }), /PAGES_OUTPUT_DIR/u);
 });
 
@@ -55,6 +55,6 @@ test("shared directory validation preserves the locked cache boundary", async (t
   assert.throws(() => resolveViteCacheDirectory({ ...options, override: `${override}-other` }), /must be exactly/u);
   assert.throws(() => resolveViteCacheDirectory({ ...options, override: "vite-cache" }), /absolute/u);
   await rm(override, { recursive: true });
-  await symlink(temporaryRoot, override);
+  await symlink(temporaryRoot, override, "junction");
   assert.throws(() => resolveViteCacheDirectory(options), /non-symlink/u);
 });

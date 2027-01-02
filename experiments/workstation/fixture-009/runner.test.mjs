@@ -74,7 +74,7 @@ async function readRows(output) {
 }
 
 // Writes rows as the ledger with a fresh hash chain and points run.json at
-// its new terminal record, so only the checks under test can refuse it.
+// its new terminal record, so the hash checks pass on the changed rows.
 async function writeRechained(output, rows) {
   let previousHash = null;
   const forged = rows.map((row) => {
@@ -507,7 +507,9 @@ function defaultOutsideBases() {
 }
 
 // True when directory resolves to the repository or a path inside it, so a
-// temporary directory configured inside the checkout never counts as outside.
+// temporary directory configured inside the checkout does not count as outside.
+// The test covers a path inside.
+// Test: "the outside directory comes only from a writable base outside the repository"
 function resolvesInsideRepository(directory) {
   return isInside(realpathSync(testRepository), realpathSync(directory));
 }
@@ -978,7 +980,7 @@ test("analysis refuses a run record that is a symbolic link, even to identical b
   const copy = path.join(outside, "run.json");
   await writeFile(copy, await readFile(runPath));
   await unlink(runPath);
-  await symlink(copy, runPath);
+  await symlink(copy, runPath, "file");
   await assert.rejects(() => analyzeFixture009(fixture.output), /refuses non-regular file run\.json/);
 });
 

@@ -38,7 +38,7 @@ function execPython(command, args, input, environment = process.env) {
   });
 }
 
-// parseWorkerResponse returns a successful worker result and rejects malformed JSON or a
+// parseWorkerResponse returns a successful worker result and throws on malformed JSON or a
 // worker failure so tests cannot treat an error response as output.
 function parseWorkerResponse(output) {
   const response = JSON.parse(output.trim());
@@ -47,7 +47,9 @@ function parseWorkerResponse(output) {
 }
 
 // runtimeCacheKey binds command to the sorted environment entries so a cached probe
-// never covers a modified environment.
+// does not cover a modified environment.
+// Test: experiments/workstation/fixture-019/python-runtime.test.mjs
+// "a cached verification does not cover another environment"
 function runtimeCacheKey(command, environment) {
   const entries = Object.entries(environment)
     .filter(([, value]) => value !== undefined)
@@ -58,7 +60,11 @@ function runtimeCacheKey(command, environment) {
 // verifiedFixture019Python lazily provisions the cached runtime via provisionFixture019Python
 // once per process when TWENTYW_FIXTURE_019_PYTHON is unset, resolves the interpreter via
 // fixture019PythonCommand, and refuses it unless its worker environment matches the lock.
-// One probe runs per (command, environment) pair per process.
+// A (command, environment) pair that passed skips this function's own probe; while the
+// variable is unset, fixture019PythonCommand may still probe. The test covers the
+// refusal.
+// Test: experiments/workstation/fixture-019/python-runtime.test.mjs
+// "a configured interpreter that reports another runtime is refused"
 export function verifiedFixture019Python(environment = process.env) {
   const configured = environment[FIXTURE_019_PYTHON_VARIABLE];
   if (!provisionedDefaultRuntime && (configured === undefined || configured === "")) {

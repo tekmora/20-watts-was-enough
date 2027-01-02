@@ -2,14 +2,14 @@
   "schema": 1,
   "artifact": "fixture-019",
   "python_implementation": "CPython",
-  "python_version": "3.15.2",
+  "python_version": "3.15.3",
   "packages": {
-    "numpy": "2.5.4"
+    "numpy": "2.5.5"
   },
   "package_artifacts": {
     "numpy": {
-      "filename": "numpy-2.5.4-cp315-cp315-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
-      "sha256": "56733449d2544178beaa4545cee357370440cf056c197f9c7bfb19dbfdd0e86d"
+      "filename": "numpy-2.5.5-cp315-cp315-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+      "sha256": "9c3e1ac3cd5d3329f4d38709ff4c21f0621bbe8779c094d6de8ec8347246fcdc"
     }
   },
   "bit_generator": "PCG64DXSM",

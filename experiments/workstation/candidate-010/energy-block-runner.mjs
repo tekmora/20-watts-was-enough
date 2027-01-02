@@ -1194,6 +1194,8 @@ function assertSignal(signal) {
  * Records are create-only and become resumable only at complete block
  * boundaries. An abort observed during a block is honored before the next
  * block, so a persisted record never represents a partial meter interval.
+ * The test covers the abort and the resume.
+ * Test: "honors abort only at a completed block boundary and resumes without replay"
  */
 export async function runEnergyBlockFixture({
   schedulePath,
